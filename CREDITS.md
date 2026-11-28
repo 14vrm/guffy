@@ -546,6 +546,10 @@ Bittersweet adds a synthetic GPU readback test for the 3D argument path.
 It runs converted records through the translated mesh compute shader and
 checks the scratch offsets and triangle indices for two different grids.
 
+The scatter-clear batching in `victory-hle` follows the grouping approach
+in the `cool_fox` snapshot at `565f4a5`. Bittersweet joins adjacent clears
+into one unmap under its existing range lock and keeps maps in input order.
+
 Mesh fallback recording-time profiling was added locally to measure direct
 and indirect command preparation on the Linux host.
 Optional per-pipeline call counts were added locally to identify candidates

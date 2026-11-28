@@ -147,6 +147,9 @@ Guarded view refreshes store contiguous clean blocks as ranges. A write
 or remap removes its coverage. The next refresh inspects only the gaps
 and guards the changed blocks again.
 
+Adjacent page clears in `XMemMapPhysicalPagesScatter` share one unmap.
+This avoids splitting and restoring the same mapped view for each page.
+
 With `VICTORY_KEEP_COPY_WATCH=1`, the submission retains its write-watch
 snapshot across movie uploads and guest copies with known ranges. A
 movie upload reads title memory into a host buffer. A completed guest

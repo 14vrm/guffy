@@ -805,21 +805,36 @@ pub extern "system" fn XMemMapPhysicalPagesScatter(
     if addresses.is_null() {
         return 0;
     }
-    for i in 0..n {
-        // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
-        let (address, page) = unsafe {
-            (
-                *addresses.add(i),
-                if pages.is_null() || *pages.add(i) == 0 {
-                    std::ptr::null()
-                } else {
-                    pages.add(i)
-                },
-            )
+    // SAFETY: the title passes `n` addresses and, unless null, `n` pages.
+    let address_at = |i| unsafe { *addresses.add(i) };
+    let clears = |i| pages.is_null() || unsafe { *pages.add(i) == 0 };
+    let mut i = 0;
+    while i < n {
+        let address = address_at(i);
+        let mut run = 1;
+        let pages = if clears(i) {
+            // One unmap avoids repeatedly taking down and remapping the
+            // remaining part of the same view. Keep the input order.
+            if !address.is_null() && address.addr().is_multiple_of(PAGE) {
+                while run < n - i
+                    && clears(i + run)
+                    && run
+                        .checked_mul(PAGE)
+                        .and_then(|skip| address.addr().checked_add(skip))
+                        == Some(address_at(i + run).addr())
+                {
+                    run += 1;
+                }
+            }
+            std::ptr::null()
+        } else {
+            // SAFETY: `i < n` and this operation names a physical page.
+            unsafe { pages.add(i) }
         };
-        if XMemMapPhysicalPages(address, 1, page).is_null() {
+        if XMemMapPhysicalPages(address, run, pages).is_null() {
             return 0;
         }
+        i += run;
     }
     1
 }
@@ -1384,6 +1399,51 @@ mod tests {
         assert_eq!(XMemFreePhysicalPages(3, pages.as_ptr()), 1);
         assert!(section.upgrade().is_none());
         assert_eq!(XMemIsToolsMemAvailable(), 0);
+    }
+
+    #[test]
+    fn adjacent_scatter_clears_keep_other_pages_and_ordered_maps() {
+        let mut pages = [0usize; 8];
+        let mut n = pages.len();
+        assert_eq!(XMemAllocatePhysicalPages(0, &mut n, pages.as_mut_ptr()), 1);
+        assert_eq!(n, pages.len());
+        let base = XMemVirtualAlloc(
+            std::ptr::null_mut(),
+            n * PAGE,
+            MEM_RESERVE | PAGES_64K,
+            0,
+            PAGE_READWRITE,
+        );
+        assert!(!base.is_null());
+        assert_eq!(XMemMapPhysicalPages(base, n, pages.as_ptr()), base);
+        let at = |i: usize| base.wrapping_byte_add(i * PAGE);
+        // SAFETY: the entire reservation is currently mapped read-write.
+        unsafe { base.cast::<u8>().write(42) };
+
+        let addresses = [at(1), at(2), at(4), at(5), at(6)];
+        let entries = [0, 0, pages[0], 0, 0];
+        assert_eq!(
+            XMemMapPhysicalPagesScatter(addresses.as_ptr(), addresses.len(), entries.as_ptr()),
+            1
+        );
+        for i in [1, 2, 5, 6] {
+            assert_eq!(query(at(i)).host.State, MEM_RESERVE);
+        }
+        for i in [0, 3, 4, 7] {
+            assert_eq!(query(at(i)).host.State, MEM_COMMIT);
+        }
+        // SAFETY: entry 4 aliases the committed first page.
+        assert_eq!(unsafe { at(4).cast::<u8>().read() }, 42);
+
+        let addresses = (0..n).map(at).collect::<Vec<_>>();
+        assert_eq!(
+            XMemMapPhysicalPagesScatter(addresses.as_ptr(), n, std::ptr::null()),
+            1
+        );
+        for address in addresses {
+            assert_eq!(query(address).host.State, MEM_RESERVE);
+        }
+        assert_eq!(XMemFreePhysicalPages(n, pages.as_ptr()), 1);
     }
 
     /// A thread that reads a mapped page in place, as the GPU side reads a

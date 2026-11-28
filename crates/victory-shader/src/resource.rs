@@ -2400,6 +2400,9 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
     if inst.name() == "s_movk_i32" {
         return Some(Moved::Const(i32::from((*imm)? as i16) as u32));
     }
+    if let ("s_bfm_b32", 0, [Operand::Const(w), Operand::Const(at)]) = (inst.name(), k, &src[..]) {
+        return Some(Moved::Const(((1u32 << (inline(*w)? & 31)) - 1).wrapping_shl(inline(*at)? & 31)));
+    }
     if let ("s_bfm_b64", 0..=1, [Operand::Const(w), Operand::Const(at)]) =
         (inst.name(), k, &src[..])
     {
@@ -2592,6 +2595,21 @@ pub(crate) mod tests {
         let result = track_words(&words, &[param(Table, 20, 1)], HwStage::Cs);
         assert!(result.descriptors.iter().any(|d| d.role == Role::Sampler
             && d.source == Source::Constant(vec![0, 0x00c0_0000, 0x1850_0000, 0])));
+    }
+
+    #[test]
+    fn constant_sampler_from_32_bit_mask_is_tracked() {
+        let words = [
+            0xB030_0092, 0x9231_9682, // s_movk_i32 s48, 0x92; s_bfm_b32 s49, 2, 22
+            0xBEB2_04FF, 0x1450_0000, // s_mov_b64 s[50:51], literal
+            0xBE95_0380, // s_mov_b32 s21, 0
+            0xF40C_100A, 0xFA00_04E0, // s_load_dwordx8 s[64:71], s[20:21], 0x4e0
+            0xF090_0708, 0x0190_1212, // image_sample_l with s[48:51] sampler
+            S_ENDPGM,
+        ];
+        let result = track_words(&words, &[param(Table, 20, 1)], HwStage::Cs);
+        assert!(result.descriptors.iter().any(|d| d.role == Role::Sampler
+            && d.source == Source::Constant(vec![0x92, 0x00c0_0000, 0x1450_0000, 0])));
     }
 
     #[test]

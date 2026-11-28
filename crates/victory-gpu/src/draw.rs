@@ -266,6 +266,7 @@ enum MeshRun {
         shadow: std::sync::Arc<crate::shadow::Shadow>,
         addresses: Vec<u64>,
         first_graphics: Option<Vec<Root>>,
+        second_graphics: Option<Vec<Root>>,
     },
 }
 
@@ -277,7 +278,7 @@ struct PendingMesh {
 enum MeshBatch<'a> {
     Standalone,
     Adjacent,
-    WithTableChange(&'a mut Vec<Root>),
+    WithBindingsChange(&'a mut [Vec<Root>]),
 }
 
 struct MeshArguments {
@@ -643,12 +644,14 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Table(old)) if *old == handle)
         {
-            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, .. }, .. }) =
+            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, second_graphics, .. }, .. }) =
                 &mut self.pending_mesh
             {
-                // The next indirect call can share conversion. Each draw still
-                // binds the table values the title set before that call.
-                first_graphics.get_or_insert_with(|| self.graphics.clone());
+                if first_graphics.is_none() {
+                    *first_graphics = Some(self.graphics.clone());
+                } else {
+                    *second_graphics = Some(self.graphics.clone());
+                }
             } else {
                 self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsTableChange);
             }
@@ -660,7 +663,12 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::View(old)) if *old == address)
         {
-            self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsViewChange);
+            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, second_graphics, .. }, .. }) = &mut self.pending_mesh {
+                if first_graphics.is_none() { *first_graphics = Some(self.graphics.clone()); }
+                else { *second_graphics = Some(self.graphics.clone()); }
+            } else {
+                self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsViewChange);
+            }
         }
         self.set_view(compute, slot, address);
     }
@@ -672,7 +680,12 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Constants(old)) if same(old))
         {
-            self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsConstantsChange);
+            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, second_graphics, .. }, .. }) = &mut self.pending_mesh {
+                if first_graphics.is_none() { *first_graphics = Some(self.graphics.clone()); }
+                else { *second_graphics = Some(self.graphics.clone()); }
+            } else {
+                self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsConstantsChange);
+            }
         }
         self.set_constants(compute, slot, values, offset);
     }
@@ -2458,7 +2471,7 @@ impl State {
         };
         self.interrupt_adjacent_mesh(list, reason);
         self.pending_mesh = Some(PendingMesh {
-            run: MeshRun::Indirect { shadow, addresses: vec![address], first_graphics: None },
+            run: MeshRun::Indirect { shadow, addresses: vec![address], first_graphics: None, second_graphics: None },
             _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
         });
         true
@@ -2494,10 +2507,12 @@ impl State {
                     self.dispatch_mesh(list, [x, 1, 1]);
                 }
             }
-            MeshRun::Indirect { shadow, addresses, mut first_graphics } => {
+            MeshRun::Indirect { shadow, addresses, mut first_graphics, mut second_graphics } => {
                 let table_change = first_graphics.is_some();
-                let ordered = ordered || table_change;
+                let bindings_change = table_change || second_graphics.is_some();
+                let ordered = ordered || bindings_change;
                 let records = addresses.len() as u32;
+                let mut batched = false;
                 if records == 2 && let Some((offsets, ptr)) = list.scratch(8) {
                     let capacity = regions(&fallback.layout).capacity;
                     for (i, &address) in addresses.iter().enumerate() {
@@ -2514,17 +2529,33 @@ impl State {
                         gather: true,
                     };
                     let budget = if ordered { capacity } else { 2 * capacity };
-                    let batch = first_graphics.as_mut().map_or(MeshBatch::Adjacent, MeshBatch::WithTableChange);
-                    if self.emit_indirect_mesh(list, p, fallback, (records, capacity),
-                        &regions_for(&fallback.layout, budget), args, batch)
-                    {
+                    let result = if bindings_change {
+                        let mut snapshots = [
+                            first_graphics.take().unwrap_or_default(),
+                            second_graphics.take().unwrap_or_default(),
+                        ];
+                        let result = self.emit_indirect_mesh(list, p, fallback, (records, capacity),
+                            &regions_for(&fallback.layout, budget), args,
+                            MeshBatch::WithBindingsChange(&mut snapshots));
+                        first_graphics = Some(snapshots[0].clone());
+                        second_graphics = Some(snapshots[1].clone());
+                        result
+                    } else {
+                        self.emit_indirect_mesh(list, p, fallback, (records, capacity),
+                            &regions_for(&fallback.layout, budget), args, MeshBatch::Adjacent)
+                    };
+                    if result {
                         crate::mesh_indirect::note_adjacent(records, ordered, table_change);
-                        return;
+                        batched = true;
                     }
                 }
-                if records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
-                for (record, address) in addresses.into_iter().enumerate() {
-                    let snapshot = if record == 0 { first_graphics.as_mut() } else { None };
+                if !batched && records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
+                for (record, address) in addresses.into_iter().enumerate().filter(|_| !batched) {
+                    let snapshot = match record {
+                        0 => first_graphics.as_mut(),
+                        1 => second_graphics.as_mut(),
+                        _ => None,
+                    };
                     let drew = self.with_mesh_graphics(snapshot, |state| {
                         state.indirect_mesh_fallback(list, p, fallback, (12, 1, address, None))
                     });
@@ -3429,7 +3460,7 @@ impl State {
         };
         let want = batch_mode();
         let adjacent = !matches!(batch, MeshBatch::Standalone);
-        let ordered = matches!(batch, MeshBatch::WithTableChange(_))
+        let ordered = matches!(batch, MeshBatch::WithBindingsChange(_))
             || (adjacent && matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered)));
         let flat = fallback.flat.as_ref().filter(|_| {
             !ordered && want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
@@ -3509,7 +3540,7 @@ impl State {
                 list.begin_command();
             }
             let snapshot = match &mut batch {
-                MeshBatch::WithTableChange(first) if record == 0 => Some(&mut **first),
+                MeshBatch::WithBindingsChange(snapshots) => Some(&mut snapshots[record as usize]),
                 _ => None,
             };
             let drew = self.with_mesh_graphics(snapshot, |state| {

@@ -542,6 +542,9 @@ root signature already used by this project's indirect argument clamp.
 The conversion, dispatch and draw each advance buffer state tracking at
 their command boundaries. A compiler-only regression test exercises Wine's
 HLSL compiler without creating a GPU device.
+Bittersweet adds a synthetic GPU readback test for the 3D argument path.
+It runs converted records through the translated mesh compute shader and
+checks the scratch offsets and triangle indices for two different grids.
 
 Mesh fallback recording-time profiling was added locally to measure direct
 and indirect command preparation on the Linux host.

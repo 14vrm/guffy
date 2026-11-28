@@ -672,7 +672,8 @@ pub fn emit_mesh_as_compute(
     emit_mesh_compute_grid(c, native, p, st, io, res, false)
 }
 
-fn emit_mesh_compute_grid(
+/// [`translate_mesh_compute_grid`] for a program whose earlier stages already ran.
+pub fn emit_mesh_compute_grid(
     c: &Container,
     native: &NativeProgram,
     p: &ir::Program,

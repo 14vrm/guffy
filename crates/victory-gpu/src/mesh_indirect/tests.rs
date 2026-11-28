@@ -1,5 +1,5 @@
-//! The argument pass on a device of its own (hardware or WARP): synthetic
-//! records in, the commands it writes read back.
+//! The argument pass on a device of its own (hardware or WARP). Read back
+//! converted commands and the indices written by the mesh compute shader.
 
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
 use windows::Win32::Graphics::Dxgi::Common::*;
@@ -94,6 +94,20 @@ fn run(
     out_dwords: usize,
 ) -> Vec<u32> {
     let c = make(device).expect("the pass compiles and the device takes it");
+    run_with(device, args, count, out_dwords, |list, args, count, out| {
+        // SAFETY: the test retains the output until the queue completes.
+        let commands = unsafe { out.GetGPUVirtualAddress() };
+        record(list, &c, &plan(commands), args, count, commands);
+    })
+}
+
+fn run_with(
+    device: &ID3D12Device,
+    args: &[u32],
+    count: Option<u32>,
+    out_dwords: usize,
+    write: impl FnOnce(&ID3D12GraphicsCommandList, u64, Option<u64>, &ID3D12Resource),
+) -> Vec<u32> {
     let mut input = args.to_vec();
     let count_at = input.len() * 4;
     input.push(count.unwrap_or(0));
@@ -154,16 +168,7 @@ fn run(
             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
         )]);
         let base = data.GetGPUVirtualAddress();
-        let commands = out.GetGPUVirtualAddress();
-        let constants = plan(commands);
-        record(
-            &list,
-            &c,
-            &constants,
-            base,
-            count.map(|_| base + count_at as u64),
-            commands,
-        );
+        write(&list, base, count.map(|_| base + count_at as u64), &out);
         list.ResourceBarrier(&[transition(
             &out,
             D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
@@ -184,6 +189,184 @@ fn run(
         readback.Unmap(0, None);
         v
     }
+}
+
+#[test]
+fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
+    use victory_shader::emit::{
+        MESH_COMPUTE_SPACE_BASE, MESH_OUT_SPACE, USER_DATA_SPACE, USER_MESH_GRID,
+    };
+    use victory_shader::native::{MeshIo, StageIo};
+    use victory_shader::{
+        Container, HwStage, NativeProgram, RootType, dxbc, emit, io, ir, resource, structure,
+    };
+
+    let Some(device) = device() else { return };
+    let native = NativeProgram {
+        stage: HwStage::Ms,
+        wave64: false,
+        vgprs: 16,
+        layout: vec![],
+        used: vec![],
+        io: StageIo::Ms(MeshIo {
+            outputs: vec![],
+            clip_cntl: 0,
+            threads: 32,
+            max_vertices: 3,
+            max_primitives: 1,
+            topology: 2,
+            lds_bytes: 0,
+        }),
+        code: [
+            0x7E04_0505u32, // v_readfirstlane_b32 s2, v5 (guest group X * 32)
+            0x9002_8502, // s_lshr_b32 s2, s2, 5
+            0x7E12_02FF,
+            0x0020_0400, // v_mov_b32 v9, packed [0, 1, 2]
+            0x4A12_1202, // v_add_nc_u32 v9, s2, v9
+            0xF800_0941,
+            9,           // exp prim, v9
+            0xBF81_0000, // s_endpgm
+        ]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect(),
+    };
+    let container = dxbc::build(&[]);
+    let container = Container::parse(&container).unwrap();
+    let program = ir::build(&native.code, native.wave64, native.vgprs).unwrap();
+    let structured = structure::structure(&program).unwrap();
+    let io = io::raise(&program, &native).unwrap();
+    let resources =
+        resource::track(&program, &native.layout, native.stage, Some(&structured)).unwrap();
+    let fallback = emit::emit_mesh_compute_grid(
+        &container,
+        &native,
+        &program,
+        &structured,
+        &io,
+        &resources,
+        true,
+    )
+    .unwrap();
+    let shader = &fallback.compute;
+    let grid = shader
+        .user_data
+        .iter()
+        .find(|word| word.root == RootType::Other(USER_MESH_GRID))
+        .unwrap()
+        .index;
+    let constants = D3D12_ROOT_PARAMETER1 {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
+        Anonymous: D3D12_ROOT_PARAMETER1_0 {
+            Constants: D3D12_ROOT_CONSTANTS {
+                ShaderRegister: 0,
+                RegisterSpace: MESH_COMPUTE_SPACE_BASE + USER_DATA_SPACE,
+                Num32BitValues: shader.user_data_dwords(),
+            },
+        },
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+    };
+    let descriptor = |kind, register| D3D12_ROOT_PARAMETER1 {
+        ParameterType: kind,
+        Anonymous: D3D12_ROOT_PARAMETER1_0 {
+            Descriptor: D3D12_ROOT_DESCRIPTOR1 {
+                ShaderRegister: register,
+                RegisterSpace: MESH_OUT_SPACE,
+                Flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE,
+            },
+        },
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+    };
+    let root = crate::host::helper_root_signature(
+        &device,
+        &[
+            constants,
+            descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0),
+            descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+            descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
+            descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
+        ],
+        &[],
+    )
+    .unwrap();
+    // SAFETY: the descriptor borrows the live root and the shader bytes.
+    let pso: ID3D12PipelineState = unsafe {
+        device
+            .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: std::mem::transmute_copy(&root),
+                CS: D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: shader.dxil.as_ptr().cast(),
+                    BytecodeLength: shader.dxil.len(),
+                },
+                ..Default::default()
+            })
+            .unwrap()
+    };
+    let converter = make(&device).unwrap();
+    let signatures = signatures(&device, &root, [1, 2, 3], Some((0, grid)), 4, false).unwrap();
+    let records = 2;
+    let draws = (records * COMPUTE_STRIDE).next_multiple_of(256);
+    let commands = buffer(
+        &device,
+        D3D12_HEAP_TYPE_DEFAULT,
+        u64::from(draws + records * draw_stride(false)),
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+    );
+    let regions = Regions {
+        capacity: 16,
+        indices: 256,
+        prims: 512,
+        index_bytes: 16 * 12,
+        bytes: 528,
+    };
+    let words = run_with(
+        &device,
+        &[2, 2, 2, 3, 1, 2],
+        None,
+        (regions.bytes / 4) as usize,
+        |list, args, count, out| {
+            // SAFETY: all resources and pipeline objects outlive the queue submission.
+            unsafe {
+                let constants = plan(
+                    (records, 12, false),
+                    &fallback.layout,
+                    &regions,
+                    false,
+                    out.GetGPUVirtualAddress(),
+                    draws,
+                    true,
+                );
+                record(
+                    list,
+                    &converter,
+                    &constants,
+                    args,
+                    count,
+                    commands.GetGPUVirtualAddress(),
+                );
+                list.ResourceBarrier(&[transition(
+                    &commands,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                )]);
+                list.SetComputeRootSignature(&root);
+                list.SetPipelineState(&pso);
+                list.ExecuteIndirect(&signatures.compute, records, &commands, 0, None, 0);
+            }
+        },
+    );
+    let first = (regions.indices / 4) as usize;
+    let expected = |groups: u32, width| {
+        (0..groups)
+            .flat_map(|group| {
+                let base = 3 * group;
+                [base + group % width, base + 1, base + 2]
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(words[first..][..24], expected(8, 2));
+    assert_eq!(words[first + 24..][..18], expected(6, 3));
 }
 
 /// A mesh program of 64 lanes, 64 vertices of 8 dwords, 32 triangles.

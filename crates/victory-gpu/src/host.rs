@@ -8065,6 +8065,10 @@ impl Meter {
                 "mesh indirect batching"
             );
         }
+        let [runs, calls] = crate::mesh_indirect::take_adjacent();
+        if runs != 0 {
+            tracing::info!(runs, calls, frames, "adjacent mesh batching");
+        }
         for (pipeline, [direct, indirect]) in crate::draw::take_mesh_hotspots() {
             tracing::info!(pipeline, direct, indirect, frames, "mesh fallback pipeline calls");
         }

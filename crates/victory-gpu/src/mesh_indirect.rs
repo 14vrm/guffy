@@ -89,6 +89,23 @@ pub(crate) fn take_batches() -> [u64; 5] {
     BATCH_COUNTS.each_ref().map(|count| count.swap(0, Relaxed))
 }
 
+pub(crate) fn adjacent_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| batch_mode() != BatchMode::Original
+        && std::env::var_os("VICTORY_EI_ADJACENT").is_some_and(|v| v == "1"))
+}
+
+static ADJACENT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+pub(crate) fn note_adjacent(calls: u32) {
+    ADJACENT[0].fetch_add(1, Relaxed);
+    ADJACENT[1].fetch_add(u64::from(calls), Relaxed);
+}
+
+pub(crate) fn take_adjacent() -> [u64; 2] {
+    ADJACENT.each_ref().map(|count| count.swap(0, Relaxed))
+}
+
 pub(crate) const FLAT_MAX_RECORDS: u32 = 64;
 pub(crate) const FLAT_TABLE_OFFSET: u32 = 256;
 pub(crate) const FLAT_TABLE_BYTES: u32 = FLAT_MAX_RECORDS * 8;
@@ -141,6 +158,12 @@ uint groups(uint3 grid) {
     return xy <= (1u << 22) / grid.z ? xy * grid.z : 0;
 }
 uint3 load_grid(uint i) {
+    if ((mode & 8u) != 0) {
+        uint offset = count.Load(i * 4u);
+        uint x = args.Load(offset);
+        // Each standalone indirect call had this many scratch slots.
+        return uint3(x <= stride ? x : 0u, 1u, 1u);
+    }
     if ((mode & 1u) != 0) return args.Load3(i * stride);
     return uint3(args.Load(i * stride), 1, 1);
 }
@@ -503,6 +526,10 @@ pub(crate) fn regions(layout: &victory_shader::emit::MeshLayout) -> Regions {
     // Alignment adds at most 2 * 255 bytes, the end 16.
     let room = BYTES - 1024;
     let capacity = (room / per_group.max(1)).clamp(1, u64::from(u32::MAX)) as u32;
+    regions_for(layout, capacity)
+}
+
+pub(crate) fn regions_for(layout: &victory_shader::emit::MeshLayout, capacity: u32) -> Regions {
     let [v, i, p] = layout.bytes(capacity);
     let aligned = |n: u64| n.next_multiple_of(256);
     Regions {

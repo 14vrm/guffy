@@ -670,3 +670,10 @@ Indexed commands with a shared vertex base and the flat run table adapt
 and [commit 1680e42](https://github.com/bymsec/victory-rx580/commit/1680e42e34a145c46222d323d758d0ad4de81949).
 Bittersweet batches records within one indirect call and uses its own
 Proton compatible buffer bindings.
+
+### Batching adjacent mesh calls
+
+Adjacent call grouping follows the ordered batching in
+[bymsec/victory-rx580 commit 1d40def](https://github.com/bymsec/victory-rx580/commit/1d40def0ed40c68a8d79791377e604068445d44f).
+Bittersweet limits runs to compatible list state and retains the standalone
+capacity of each GPU-driven call.

@@ -386,6 +386,7 @@ pub(crate) struct HostPipeline {
 
 pub(crate) struct MeshFallback {
     pub(crate) compute: ID3D12PipelineState,
+    pub(crate) adjacent: bool,
     pub(crate) flat: Option<(ID3D12PipelineState, u32)>,
     pub(crate) layout: victory_shader::emit::MeshLayout,
     pub(crate) outputs: [u32; 3],
@@ -636,6 +637,21 @@ impl HostPipeline {
             mesh_out = Some((outputs, inputs));
         }
         use crate::mesh_indirect::{BatchMode, batch_mode};
+        let read_only = |s: &Shader| {
+            s.translated().is_some_and(|t| {
+                !t.stores && t.host.root_uavs.is_empty()
+                    && t.used.iter().all(|u| u.kind != victory_shader::ResourceType::Uav)
+            })
+        };
+        // Mesh compute may move before the preceding raster draw only if it
+        // cannot sample the draw's attachments. Neither stage may write UAVs.
+        let adjacent = crate::mesh_indirect::adjacent_enabled()
+            && mesh_fallback.is_some_and(|fallback| !fallback.expanded)
+            && mesh.is_some_and(|ms| read_only(ms)
+                && ms.translated().is_some_and(|translated| !translated.image_access))
+            && find("pixel").is_none_or(|ps| {
+                read_only(ps) && ps.translated().is_some_and(|t| !t.image_writes)
+            });
         let flat_shader = mesh_fallback.filter(|f| {
             batch_mode() == BatchMode::Flat
                 && !f.expanded
@@ -643,12 +659,6 @@ impl HostPipeline {
                 && crate::mesh_indirect::regions(&f.layout).capacity <= 65_535
         }).and_then(|f| {
             let ms = mesh?;
-            let read_only = |s: &Shader| {
-                s.translated().is_some_and(|t| {
-                    !t.stores && t.host.root_uavs.is_empty()
-                        && t.used.iter().all(|u| u.kind != victory_shader::ResourceType::Uav)
-                })
-            };
             let ps = find("pixel");
             if !read_only(ms)
                 || ps.is_some_and(|ps| !read_only(ps)
@@ -852,7 +862,7 @@ impl HostPipeline {
             };
             return Some(HostPipeline {
                 compute: false, mesh: true,
-                fallback: Some(MeshFallback { compute: compute_pso, flat, layout: fallback.layout.clone(), outputs, inputs, grid, expanded: fallback.expanded, signatures }),
+                fallback: Some(MeshFallback { compute: compute_pso, adjacent, flat, layout: fallback.layout.clone(), outputs, inputs, grid, expanded: fallback.expanded, signatures }),
                 pso, root, stages: bound, name: format!("{shaders:?}"), slots: 0, inputs: Vec::new(), rects: false, state,
             });
         }

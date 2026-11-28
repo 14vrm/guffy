@@ -143,6 +143,8 @@ pub(crate) struct Translated {
     pub(crate) stores: bool,
     /// Whether it can write through a raw guest address.
     pub(crate) raw_stores: bool,
+    pub(crate) image_access: bool,
+    pub(crate) image_writes: bool,
 }
 
 #[cfg(windows)]
@@ -226,6 +228,26 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
         .unwrap_or(BufferWrites::RawAddress);
     let stores = writes != BufferWrites::None;
     let raw_stores = writes == BufferWrites::RawAddress;
+    let (mut image_access, mut image_writes) = (false, false);
+    if crate::mesh_indirect::adjacent_enabled() {
+        use victory_shader::gfx10::{Encoding, decode};
+        for program in &programs {
+            if !matches!(program.stage, HwStage::Ms | HwStage::Ps) {
+                continue;
+            }
+            let Ok(code) = decode(&program.code) else {
+                image_access = true;
+                image_writes = true;
+                break;
+            };
+            for inst in code.into_iter().filter(|inst| inst.encoding == Encoding::Mimg) {
+                image_access = true;
+                image_writes |= inst.name().is_none_or(|name| {
+                    name.contains("store") || name.contains("atomic")
+                });
+            }
+        }
+    }
     let used = programs
         .into_iter()
         .find(|p| {
@@ -241,6 +263,8 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
         used,
         stores,
         raw_stores,
+        image_access,
+        image_writes,
     })
 }
 
@@ -451,6 +475,25 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
         return None;
     }
     make::ready(&pipeline(this).host)
+}
+
+/// Holds the title pipeline until a deferred mesh run has been recorded.
+#[cfg(windows)]
+pub(crate) struct MeshPipelineRef(usize);
+
+#[cfg(windows)]
+impl MeshPipelineRef {
+    pub(crate) fn new(this: This) -> Self {
+        object::add_ref(this);
+        Self(this as usize)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for MeshPipelineRef {
+    fn drop(&mut self) {
+        release(self.0 as This);
+    }
 }
 
 /// Host pipelines queued and not made yet.

@@ -577,3 +577,36 @@ fn merged_indexed_commands_use_one_vertex_buffer_base() {
     assert_eq!(words[draws..][..5], [192, 1, 0, 0, 0]);
     assert_eq!(words[draws + 8..][..5], [288, 1, 192, 128, 0]);
 }
+
+#[test]
+fn adjacent_calls_read_sparse_gpu_offsets_and_keep_separate_capacity() {
+    let Some(device) = device() else { return };
+    let layout = layout(0);
+    let regions = regions_for(&layout, 12);
+    let draws = 256;
+    let converter = make_variant(&device, true).unwrap();
+    let run = |first: u32, second: u32| {
+        run_with(
+            &device,
+            &[second, 99, 99, first, 12, 0],
+            None,
+            ((draws + FLAT_TABLE_OFFSET + FLAT_TABLE_BYTES) / 4) as usize,
+            |list, args, _, out| {
+                let mut constants = plan((2, 6, false), &layout, &regions, false, 0, draws, false);
+                constants[15] |= 8;
+                record(list, &converter, &constants, args, Some(args + 16),
+                    unsafe { out.GetGPUVirtualAddress() });
+            },
+        )
+    };
+    let table = ((draws + FLAT_TABLE_OFFSET) / 4) as usize;
+    let words = run(5, 6);
+    assert_eq!(&words[..3], &[11, 1, 1]);
+    assert_eq!(&words[table..][..3], &[5, 11, u32::MAX]);
+    assert_eq!(&words[table + 64..][..2], &[0, 5]);
+    // Seven groups could fit the pooled region, but would have been
+    // skipped by the original single-call converter. Keep the second call.
+    let words = run(7, 6);
+    assert_eq!(&words[..3], &[6, 1, 1]);
+    assert_eq!(&words[table..][..2], &[0, 6]);
+}

@@ -259,10 +259,27 @@ fn windows() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_INDIRECT_WINDOW").is_some_and(|v| v == "1"))
 }
 
+enum MeshRun {
+    Direct { groups: Vec<u32>, total: u32 },
+    Indirect { shadow: std::sync::Arc<crate::shadow::Shadow>, addresses: Vec<u64> },
+}
+
+struct PendingMesh {
+    run: MeshRun,
+    _pipeline: crate::pipeline::MeshPipelineRef,
+}
+
+struct MeshArguments {
+    gpu: u64,
+    count: Option<u64>,
+    gather: bool,
+}
+
 /// What one title list has set, and what its host list was last given.
 #[derive(Default)]
 pub(crate) struct State {
     pipeline: usize,
+    pending_mesh: Option<PendingMesh>,
     /// View heap, sampler heap.
     heaps: [usize; 2],
     graphics: Vec<Root>,
@@ -609,6 +626,36 @@ impl State {
 
     pub(crate) fn set_table(&mut self, compute: bool, slot: u32, handle: u64) {
         set(self.roots(compute), slot, Root::Table(handle));
+    }
+
+    pub(crate) fn record_table(&mut self, list: &HostList, compute: bool, slot: u32, handle: u64) {
+        if self.pending_mesh.is_some() && !compute
+            && !matches!(self.graphics.get(slot as usize), Some(Root::Table(old)) if *old == handle)
+        {
+            self.flush_adjacent_mesh(list);
+        }
+        self.set_table(compute, slot, handle);
+    }
+
+    pub(crate) fn record_view(&mut self, list: &HostList, compute: bool, slot: u32, address: u64) {
+        if self.pending_mesh.is_some() && !compute
+            && !matches!(self.graphics.get(slot as usize), Some(Root::View(old)) if *old == address)
+        {
+            self.flush_adjacent_mesh(list);
+        }
+        self.set_view(compute, slot, address);
+    }
+
+    pub(crate) fn record_constants(
+        &mut self, list: &HostList, compute: bool, slot: u32, values: &[u32], offset: u32,
+    ) {
+        let same = |old: &[u32]| old.get(offset as usize..).is_some_and(|tail| tail.starts_with(values));
+        if self.pending_mesh.is_some() && !compute
+            && !matches!(self.graphics.get(slot as usize), Some(Root::Constants(old)) if same(old))
+        {
+            self.flush_adjacent_mesh(list);
+        }
+        self.set_constants(compute, slot, values, offset);
     }
 
     pub(crate) fn set_view(&mut self, compute: bool, slot: u32, address: u64) {
@@ -2266,6 +2313,141 @@ impl State {
         }
     }
 
+    pub(crate) fn pipeline_is(&self, pipeline: This) -> bool {
+        self.pipeline == pipeline as usize
+    }
+
+    fn adjacent_pipeline(&self) -> Option<&'static HostPipeline> {
+        if !crate::mesh_indirect::adjacent_enabled() || mesh_test() != 0
+            || !mesh_kept(self.pipeline) || crate::pipeline::is_skipped(self.pipeline as This)
+        {
+            return None;
+        }
+        let p = crate::pipeline::host_pipeline(self.pipeline as This)?;
+        let fallback = p.fallback.as_ref()?;
+        if !fallback.adjacent || fallback.grid.is_some() {
+            return None;
+        }
+        if fallback.flat.is_none() && !crate::mesh_indirect::supports_merge() {
+            return None;
+        }
+        Some(p)
+    }
+
+    pub(crate) fn record_mesh(&mut self, list: &HostList, grid: [u32; 3]) {
+        let [x, y, z] = grid;
+        let capacity = (x > 0 && y == 1 && z == 1)
+            .then(|| self.adjacent_pipeline())
+            .flatten()
+            .and_then(|p| p.fallback.as_ref())
+            .map(|f| crate::mesh_indirect::regions(&f.layout).capacity.min(65_535));
+        if let Some(capacity) = capacity.filter(|&capacity| x <= capacity) {
+            if let Some(PendingMesh { run: MeshRun::Direct { groups, total }, .. }) =
+                &mut self.pending_mesh
+                && groups.len() < crate::mesh_indirect::FLAT_MAX_RECORDS as usize
+                && x <= capacity - *total
+            {
+                groups.push(x);
+                *total += x;
+                return;
+            }
+            self.flush_adjacent_mesh(list);
+            self.pending_mesh = Some(PendingMesh {
+                run: MeshRun::Direct { groups: vec![x], total: x },
+                _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
+            });
+        } else {
+            self.flush_adjacent_mesh(list);
+            self.dispatch_mesh(list, grid);
+        }
+    }
+
+    pub(crate) fn try_adjacent_indirect(&mut self, list: &HostList, address: u64) -> bool {
+        let Some(p) = self.adjacent_pipeline() else { return false };
+        let Some(fallback) = &p.fallback else { return false };
+        // An indirect group count is not known until the GPU reads it.
+        // Keep room for both standalone capacities so no valid call is lost.
+        if crate::mesh_indirect::regions(&fallback.layout).capacity > 65_535 / 2
+            || !address.is_multiple_of(4)
+        {
+            return false;
+        }
+        let Some(shadow) = crate::shadow::find_any(address, 4) else { return false };
+        if shadow.offset_in(address).and_then(|offset| u32::try_from(offset).ok()).is_none() {
+            return false;
+        }
+        if let Some(PendingMesh { run: MeshRun::Indirect { shadow: prior, addresses }, .. }) =
+            &mut self.pending_mesh
+            && std::sync::Arc::ptr_eq(prior, &shadow)
+        {
+            addresses.push(address);
+            self.flush_adjacent_mesh(list);
+            return true;
+        }
+        self.flush_adjacent_mesh(list);
+        self.pending_mesh = Some(PendingMesh {
+            run: MeshRun::Indirect { shadow, addresses: vec![address] },
+            _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
+        });
+        true
+    }
+
+    pub(crate) fn flush_adjacent_mesh(&mut self, list: &HostList) {
+        let Some(pending) = self.pending_mesh.take() else { return };
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else { return };
+        let Some(fallback) = &p.fallback else { return };
+        use crate::mesh_indirect::{regions, regions_for};
+        match pending.run {
+            MeshRun::Direct { groups, total } => {
+                let records = groups.len() as u32;
+                if records > 1 && let Some((gpu, ptr)) = list.scratch(u64::from(records) * 4) {
+                    // SAFETY: the list owns this upload slice until completion.
+                    unsafe { std::ptr::copy_nonoverlapping(groups.as_ptr(), ptr.cast(), groups.len()) };
+                    let args = MeshArguments { gpu, count: None, gather: false };
+                    if self.emit_indirect_mesh(list, p, fallback, (records, 4),
+                        &regions_for(&fallback.layout, total), args, true)
+                    {
+                        crate::mesh_indirect::note_adjacent(records);
+                        return;
+                    }
+                }
+                for x in groups {
+                    self.dispatch_mesh(list, [x, 1, 1]);
+                }
+            }
+            MeshRun::Indirect { shadow, addresses } => {
+                let records = addresses.len() as u32;
+                if records == 2 && let Some((offsets, ptr)) = list.scratch(8) {
+                    let capacity = regions(&fallback.layout).capacity;
+                    for (i, &address) in addresses.iter().enumerate() {
+                        let offset = shadow.offset_in(address).unwrap() as u32;
+                        // SAFETY: two u32 words in the allocated upload slice.
+                        unsafe { ptr.cast::<u32>().add(i).write(offset) };
+                        shadow.refresh(list, address, 4);
+                    }
+                    list.begin_command();
+                    list.buffer_state(&shadow.buffer, crate::host::BUFFER_READ);
+                    let args = MeshArguments {
+                        gpu: shadow.gpu(shadow.span().0),
+                        count: Some(offsets),
+                        gather: true,
+                    };
+                    if self.emit_indirect_mesh(list, p, fallback, (records, capacity),
+                        &regions_for(&fallback.layout, 2 * capacity), args, true)
+                    {
+                        crate::mesh_indirect::note_adjacent(records);
+                        return;
+                    }
+                }
+                for address in addresses {
+                    if !self.indirect_mesh_fallback(list, p, fallback, (12, 1, address, None)) {
+                        DROPPED.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, grid: [u32; 3]) {
         let [x, y, z] = grid;
         self.window = None;
@@ -3089,19 +3271,11 @@ impl State {
     fn indirect_mesh_fallback(&mut self, list: &HostList, p: &HostPipeline,
         fallback: &crate::pipeline::host::MeshFallback,
         (stride, max, arguments, count): (u32, u32, u64, Option<u64>)) -> bool {
-        use crate::mesh_indirect::{
-            BatchMode, COMPUTE_STRIDE, FLAT_MAX_RECORDS, FLAT_TABLE_BYTES, FLAT_TABLE_OFFSET,
-            batch_mode, draw_stride,
-        };
         let _profile = MeshProfile::start(2);
         mesh_hotspot(&p.name, true);
         if max == 0 {
             return true;
         }
-        let (Some(signatures), Some(convert)) = (&fallback.signatures, crate::mesh_indirect::convert()) else {
-            once!(pipeline = %p.name, "indirect mesh fallback unavailable");
-            return false;
-        };
         if stride < 12 || stride % 4 != 0 {
             tracing::warn!(stride, "indirect mesh fallback has an invalid argument stride");
             return false;
@@ -3111,7 +3285,50 @@ impl State {
             once!(pipeline = %p.name, stride, records, "indirect mesh argument range exceeds 32-bit buffer offsets");
             return false;
         }
-        let regions = crate::mesh_indirect::regions(&fallback.layout);
+        let grid = fallback.grid.is_some();
+        let record_bytes = u64::from(stride) * u64::from(records - 1) + if grid { 12 } else { 4 };
+        if !arguments.is_multiple_of(4) || count.is_some_and(|at| !at.is_multiple_of(4)) {
+            once!(pipeline = %p.name, "indirect mesh argument or count buffer is not dword aligned");
+            return false;
+        }
+        let refresh = MeshProfile::start(4);
+        let Some(args) = crate::shadow::find_any(arguments, record_bytes) else { return false };
+        let count_shadow = match count {
+            Some(address) => match crate::shadow::find_any(address, 4) { Some(shadow) => Some((shadow, address)), None => return false },
+            None => None,
+        };
+        args.refresh(list, arguments, record_bytes);
+        if let Some((shadow, at)) = &count_shadow { shadow.refresh(list, *at, 4); }
+        drop(refresh);
+        list.begin_command();
+        list.buffer_state(&args.buffer, crate::host::BUFFER_READ);
+        if let Some((shadow, _)) = &count_shadow {
+            list.buffer_state(&shadow.buffer, crate::host::BUFFER_READ);
+        }
+        let args = MeshArguments {
+            gpu: args.gpu(arguments),
+            count: count_shadow.as_ref().map(|(shadow, at)| shadow.gpu(*at)),
+            gather: false,
+        };
+        self.emit_indirect_mesh(list, p, fallback, (records, stride),
+            &crate::mesh_indirect::regions(&fallback.layout), args, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn emit_indirect_mesh(
+        &mut self, list: &HostList, p: &HostPipeline,
+        fallback: &crate::pipeline::host::MeshFallback,
+        (records, stride): (u32, u32), regions: &crate::mesh_indirect::Regions,
+        args: MeshArguments, adjacent: bool,
+    ) -> bool {
+        use crate::mesh_indirect::{
+            BatchMode, COMPUTE_STRIDE, FLAT_MAX_RECORDS, FLAT_TABLE_BYTES, FLAT_TABLE_OFFSET,
+            batch_mode, draw_stride,
+        };
+        let (Some(signatures), Some(convert)) = (&fallback.signatures, crate::mesh_indirect::convert()) else {
+            once!(pipeline = %p.name, "indirect mesh fallback unavailable");
+            return false;
+        };
         let want = batch_mode();
         let flat = fallback.flat.as_ref().filter(|_| {
             want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
@@ -3140,21 +3357,9 @@ impl State {
             return false;
         }
         let (Ok(compute_offset), Ok(index_bytes)) = (u32::try_from(compute_bytes), u32::try_from(regions.index_bytes)) else { return false };
-        let grid = fallback.grid.is_some();
-        let record_bytes = u64::from(stride) * u64::from(records - 1) + if grid { 12 } else { 4 };
-        if !arguments.is_multiple_of(4) || count.is_some_and(|at| !at.is_multiple_of(4)) {
-            once!(pipeline = %p.name, "indirect mesh argument or count buffer is not dword aligned");
+        if adjacent && flat.is_none() && merged_draw.is_none() {
             return false;
         }
-        let refresh = MeshProfile::start(4);
-        let Some(args) = crate::shadow::find_any(arguments, record_bytes) else { return false };
-        let count_shadow = match count {
-            Some(address) => match crate::shadow::find_any(address, 4) { Some(shadow) => Some((shadow, address)), None => return false },
-            None => None,
-        };
-        args.refresh(list, arguments, record_bytes);
-        if let Some((shadow, at)) = &count_shadow { shadow.refresh(list, *at, 4); }
-        drop(refresh);
         let (Some(data), Some(commands)) = (list.mesh_scratch(regions.bytes), list.indirect_scratch(command_bytes)) else { return false };
         // The mesh converter overwrites the same scratch used by the
         // ordinary argument clamp, invalidating any cached records.
@@ -3167,16 +3372,20 @@ impl State {
         let data_gpu = unsafe { data.GetGPUVirtualAddress() };
         let command_gpu = unsafe { commands.GetGPUVirtualAddress() };
         list.begin_command();
-        list.buffer_state(&args.buffer, crate::host::BUFFER_READ);
-        if let Some((shadow, _)) = &count_shadow { list.buffer_state(&shadow.buffer, crate::host::BUFFER_READ); }
         list.buffer_state(&commands, crate::host::BUFFER_WRITE);
-        let mut constants = crate::mesh_indirect::plan((records, stride, count.is_some()),
-            &fallback.layout, &regions, fallback.expanded, data_gpu, compute_offset, grid);
+        let mut constants = crate::mesh_indirect::plan(
+            (records, stride, args.count.is_some() && !args.gather),
+            &fallback.layout, regions, fallback.expanded, data_gpu, compute_offset,
+            fallback.grid.is_some(),
+        );
+        if args.gather {
+            constants[15] |= 8;
+        }
         if merged_draw.is_some() {
             constants[15] |= 2 | (fallback.layout.max_vertices << 8);
         }
-        crate::mesh_indirect::record(&list.list, flat.as_ref().map_or(convert, |flat| flat.4), &constants, args.gpu(arguments),
-            count_shadow.as_ref().map(|(shadow, at)| shadow.gpu(*at)), command_gpu);
+        crate::mesh_indirect::record(&list.list, flat.as_ref().map_or(convert, |flat| flat.4),
+            &constants, args.gpu, args.count, command_gpu);
         // Cross the command boundary so BufferStates emits a UAV to
         // indirect argument transition instead of retaining write state.
         list.begin_command();

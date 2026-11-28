@@ -131,6 +131,11 @@ vertex buffer base across indexed records in one indirect call on Proton.
 eligible one dimensional calls of up to 64 records, with merge as a fallback.
 The frame log reports which route was used.
 
+Set `VICTORY_EI_ADJACENT=1` with either mode to batch compatible adjacent
+calls on one command list. Direct batches fit the existing scratch budget.
+GPU-driven batches pair two calls in the same argument buffer and retain
+both calls' scratch limits. The frame log reports adjacent runs and calls.
+
 For pipeline diagnostics, `VICTORY_NATIVE_COMPUTE=1` enables the experimental
 native compute creation method. Leave it unset for gameplay. The RX 7600
 test presented a black screen with it enabled.

@@ -143,7 +143,15 @@ const _: () = assert!(offset_of!(List, pipeline_shadow) + 32 == 0x560);
 /// is a host GPU.
 #[cfg(windows)]
 fn with_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State)) {
-    let Some(list) = host_list(this) else { return };
+    with_mesh_state(this, |list, state| {
+        state.flush_adjacent_mesh(list);
+        f(list, state);
+    });
+}
+
+#[cfg(windows)]
+fn with_mesh_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State)) {
+    let Some(list) = raw_host_list(this) else { return };
     #[cfg(feature = "diagnostics")]
     let started = std::time::Instant::now();
     // SAFETY: the title passes one of our lists.
@@ -184,6 +192,17 @@ pub(crate) fn forget_host_bindings(this: This) {
 /// The host list behind a title list, if there is a host GPU.
 #[cfg(windows)]
 pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
+    let host = raw_host_list(this)?;
+    if crate::mesh_indirect::adjacent_enabled() {
+        // Direct host commands must follow any deferred mesh work.
+        unsafe { &*this.cast::<List>() }.state.lock()
+            .unwrap_or_else(|e| e.into_inner()).flush_adjacent_mesh(host);
+    }
+    Some(host)
+}
+
+#[cfg(windows)]
+fn raw_host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
     if this.is_null() {
         return None;
     }
@@ -327,6 +346,7 @@ fn cut(this: This, wait: ValueWait) {
     let Some(current) = list.host.as_ref() else {
         return;
     };
+    list.state.lock().unwrap_or_else(|e| e.into_inner()).flush_adjacent_mesh(current);
     if current.untouched() {
         list.gate.push(wait);
         return;
@@ -677,7 +697,7 @@ extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT
         list.gate.clear();
     }
     #[cfg(windows)]
-    with_state(this, |host, state| {
+    with_mesh_state(this, |host, state| {
         host.reset();
         state.reset(pipeline);
     });
@@ -1440,7 +1460,12 @@ static ALLOCATOR_FUNCTIONS: Table<24> = {
 extern "system" fn set_pipeline(this: This, pipeline: This) {
     crate::pipeline::bound(pipeline);
     #[cfg(windows)]
-    with_state(this, |_, state| state.set_pipeline(pipeline));
+    with_mesh_state(this, |list, state| {
+        if !state.pipeline_is(pipeline) {
+            state.flush_adjacent_mesh(list);
+        }
+        state.set_pipeline(pipeline);
+    });
     #[cfg(not(windows))]
     let _ = this;
 }
@@ -1509,7 +1534,7 @@ extern "system" fn depth_bounds(_this: This, min: f32, max: f32) {
 /// set on the host list at once. Without a host GPU these do nothing.
 #[cfg(windows)]
 mod state {
-    use super::{This, with_state};
+    use super::{This, with_mesh_state, with_state};
     use crate::draw::{IndexView, VertexView};
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Direct3D12::D3D12_VIEWPORT;
@@ -1556,13 +1581,13 @@ mod state {
         with_state(this, |_, s| s.set_heaps(items(heaps, count)));
     }
     pub(super) extern "system" fn compute_table(this: This, slot: u32, handle: u64) {
-        with_state(this, |_, s| s.set_table(true, slot, handle));
+        with_mesh_state(this, |list, s| s.record_table(list, true, slot, handle));
     }
     pub(super) extern "system" fn graphics_table(this: This, slot: u32, handle: u64) {
-        with_state(this, |_, s| s.set_table(false, slot, handle));
+        with_mesh_state(this, |list, s| s.record_table(list, false, slot, handle));
     }
     pub(super) extern "system" fn compute_constant(this: This, slot: u32, value: u32, offset: u32) {
-        with_state(this, |_, s| s.set_constants(true, slot, &[value], offset));
+        with_mesh_state(this, |list, s| s.record_constants(list, true, slot, &[value], offset));
     }
     pub(super) extern "system" fn graphics_constant(
         this: This,
@@ -1570,7 +1595,7 @@ mod state {
         value: u32,
         offset: u32,
     ) {
-        with_state(this, |_, s| s.set_constants(false, slot, &[value], offset));
+        with_mesh_state(this, |list, s| s.record_constants(list, false, slot, &[value], offset));
     }
     pub(super) extern "system" fn compute_constants(
         this: This,
@@ -1579,8 +1604,8 @@ mod state {
         values: *const u32,
         offset: u32,
     ) {
-        with_state(this, |_, s| {
-            s.set_constants(true, slot, items(values, count), offset)
+        with_mesh_state(this, |list, s| {
+            s.record_constants(list, true, slot, items(values, count), offset)
         });
     }
     pub(super) extern "system" fn graphics_constants(
@@ -1590,16 +1615,16 @@ mod state {
         values: *const u32,
         offset: u32,
     ) {
-        with_state(this, |_, s| {
-            s.set_constants(false, slot, items(values, count), offset)
+        with_mesh_state(this, |list, s| {
+            s.record_constants(list, false, slot, items(values, count), offset)
         });
     }
     /// Root constant buffer, shader resource and unordered access views.
     pub(super) extern "system" fn compute_view(this: This, slot: u32, address: u64) {
-        with_state(this, |_, s| s.set_view(true, slot, address));
+        with_mesh_state(this, |list, s| s.record_view(list, true, slot, address));
     }
     pub(super) extern "system" fn graphics_view(this: This, slot: u32, address: u64) {
-        with_state(this, |_, s| s.set_view(false, slot, address));
+        with_mesh_state(this, |list, s| s.record_view(list, false, slot, address));
     }
     pub(super) extern "system" fn index_buffer(this: This, view: *const IndexView) {
         // SAFETY: the title passes a view or null.
@@ -1658,7 +1683,7 @@ mod state {
     /// `DispatchMesh(x, y, z)` (the PC method of List6).
     pub(super) extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
         super::count_draw();
-        with_state(this, |list, s| s.dispatch_mesh(list, [x, y, z]));
+        with_mesh_state(this, |list, s| s.record_mesh(list, [x, y, z]));
     }
     /// The indirect record layout is inferred from Belobug's implementation.
     pub(super) extern "system" fn dispatch_mesh_x(
@@ -1671,7 +1696,7 @@ mod state {
         super::count_draw();
         if flags == 0 && payload == 0 {
             if indirect == 0 {
-                with_state(this, |list, s| s.dispatch_mesh(list, [x, 1, 1]));
+                with_mesh_state(this, |list, s| s.record_mesh(list, [x, 1, 1]));
                 return;
             }
             if std::env::var_os("VICTORY_MESH_X_INDIRECT").is_some_and(|v| v == "1")
@@ -1788,8 +1813,15 @@ extern "system" fn execute_indirect(
         } else {
             *kind
         };
-        with_state(this, |list, s| {
-            ran = s.execute_indirect(list, (kind, stride, max), address, counter);
+        with_mesh_state(this, |list, s| {
+            if kind == 10 && max == 1 && counter.is_none() && stride >= 12 && stride % 4 == 0
+                && s.try_adjacent_indirect(list, address)
+            {
+                ran = true;
+            } else {
+                s.flush_adjacent_mesh(list);
+                ran = s.execute_indirect(list, (kind, stride, max), address, counter);
+            }
         });
     } else {
         #[cfg(all(windows, feature = "diagnostics"))]
@@ -2005,6 +2037,10 @@ fn wait_for(this: This, address: u64, comparison: u32, reference: u64, wide: boo
             "a list waits for a memory value"
         );
     }
+    #[cfg(windows)]
+    if crate::mesh_indirect::adjacent_enabled() {
+        let _ = host_list(this);
+    }
     #[cfg(all(windows, feature = "diagnostics"))]
     if let Some(host) = host_list(this) {
         crate::capture::op(std::ptr::from_ref(host) as usize, || {
@@ -2117,6 +2153,7 @@ fn value_written(this: This, address: u64, value: u64) {
         let Some(current) = list.host.as_ref() else {
             return;
         };
+        list.state.lock().unwrap_or_else(|e| e.into_inner()).flush_adjacent_mesh(current);
         let Some(fresh) = fresh_list() else {
             return;
         };

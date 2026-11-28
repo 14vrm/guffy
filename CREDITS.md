@@ -716,3 +716,10 @@ DXIL lowering follows the portable bit operations in
 [realblastex/flamingo commit a66c9d6153df54425eee7055d49c468061a84ac7](https://github.com/realblastex/flamingo/commit/a66c9d6153df54425eee7055d49c468061a84ac7).
 The port uses bittersweet's scalar IR builder and preserves the instruction's
 unchanged SCC behavior. A lowering regression test covers all three forms.
+
+### Descriptor heap carry tracking
+
+The heap carry case was identified from local runtime diagnostics. It uses
+bittersweet's existing zero-based heap representation and view index clamp.
+The general raw-address fallback in bymsec/victory-rx580 was inspected but
+is not used for heap addresses.

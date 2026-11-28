@@ -982,6 +982,7 @@ impl<'a> Tracer<'a> {
         // base's is taken as the carry of that term (offsets below 4 GB).
         let dynamic = s.dynamic.or(extra.dynamic);
         if !self.high_half(hi, high)
+            && !self.zero_heap_carry(lo, hi, base, param)
             && !(dynamic.is_some() && high.is_some_and(|h| self.carried(hi, h)))
         {
             return Err("an address with an untracked high half");
@@ -991,6 +992,27 @@ impl<'a> Tracer<'a> {
             offset: s.offset.wrapping_add(extra.offset),
             dynamic: s.dynamic.or(extra.dynamic),
         })
+    }
+
+    /// Heap bases lower to zero, so adding one 32-bit offset to that base
+    /// cannot carry. Accept only a high word made from that exact add's SCC.
+    fn zero_heap_carry(&self, lo: Term, hi: Term, base: Value, param: usize) -> bool {
+        if !matches!(self.layout[param].root, RootType::ResourceHeap | RootType::SamplerHeap) {
+            return false;
+        }
+        let (Term::Value(lo), Term::Value(hi)) = (lo, hi) else { return false };
+        let Some((add, operands)) = self.sop2(lo, &["s_add_u32"]) else { return false };
+        if !operands.contains(&Term::Value(base)) {
+            return false;
+        }
+        let Some(high) = self.def(hi) else { return false };
+        let Fields::Sop { src, .. } = &high.fields else { return false };
+        high.name() == "s_add_u32"
+            && src.len() == 2
+            && ((matches!(src[0], Operand::Const(128)) && matches!(src[1], Operand::Const(253)))
+                || (matches!(src[1], Operand::Const(128)) && matches!(src[0], Operand::Const(253))))
+            && high.read(Reg::Scc) == add.write(Reg::Scc)
+            && high.read(Reg::Scc).is_some()
     }
 
     /// `hi` is `high` (0 for a table), possibly plus a carry.
@@ -2529,6 +2551,20 @@ pub(crate) mod tests {
             r.params.iter().map(|p| (p.1, p.2)).collect::<Vec<_>>(),
             [(0, 0), (0, 1)]
         );
+    }
+
+    #[test]
+    fn zero_heap_base_carry_tracks_the_descriptor_load() {
+        let code = [
+            0x8016_140A, // s_add_u32 s22, s10, s20
+            0x8017_FD80, // s_add_u32 s23, 0, scc
+            0xF408_060B, 0xFA00_0000, // s_load_dwordx4 s[24:27], s[22:23], null
+            0xE000_2000, 0x8006_0400, // buffer_load_format_x v4, v0, s[24:27], 0
+            S_ENDPGM,
+        ];
+        let result = track_words(&code, &[param(ResourceHeap, 10, 1)], HwStage::Cs);
+        assert_eq!(result.scalar[0].1.param, 0);
+        assert!(matches!(result.descriptors[0].source, Source::Loaded { .. }));
     }
 
     #[test]

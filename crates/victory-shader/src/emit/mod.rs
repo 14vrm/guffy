@@ -123,7 +123,7 @@ pub use lower::{
 };
 pub use rect::rect_list_gs;
 pub use shader::{
-    MEMORY_FAULTS, MEMORY_PAGES, MESH_COMPUTE_SPACE_BASE, MESH_OUT_SPACE, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS,
+    MEMORY_FAULTS, MEMORY_PAGES, MESH_COMPUTE_SPACE_BASE, MESH_FLAT_TABLE, MESH_OUT_SPACE, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS,
     SLOT_MEMORY, SLOT_STRIDES, SLOT_STRIDES_COUNT, USER_DATA_SPACE, USER_GROUP_BASE, USER_MESH_GRID,
     USER_MEMORY_BASE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED,
     VIEW_STRIDE_BITS, set_view_heap_limit, view_heap_limit,
@@ -641,6 +641,15 @@ pub fn translate_mesh_as_compute(container: &[u8]) -> Result<MeshFallback, Shade
 
 /// Translate for a host that supplies a three-dimensional dispatch grid.
 pub fn translate_mesh_compute_grid(container: &[u8], mesh_grid: bool) -> Result<MeshFallback, ShaderError> {
+    translate_mesh_variant(container, mesh_grid, false)
+}
+
+/// Emit a mesh compute shader with record-local guest group IDs and global scratch IDs.
+pub fn translate_mesh_flat(container: &[u8]) -> Result<HostShader, ShaderError> {
+    Ok(translate_mesh_variant(container, false, true)?.compute)
+}
+
+fn translate_mesh_variant(container: &[u8], mesh_grid: bool, mesh_flat: bool) -> Result<MeshFallback, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
         .part(FourCC::DXIL)
@@ -657,7 +666,7 @@ pub fn translate_mesh_compute_grid(container: &[u8], mesh_grid: bool) -> Result<
     let res = resource::track(&p, &native.layout, native.stage, st.as_ref().ok())?;
     let io = io::raise(&p, &native)?;
     let st = st?;
-    emit_mesh_compute_grid(&c, &native, &p, &st, &io, &res, mesh_grid)
+    emit_mesh_variant(&c, &native, &p, &st, &io, &res, (mesh_grid, mesh_flat))
 }
 
 /// [`translate_mesh_as_compute`] for a program whose earlier stages already ran.
@@ -682,13 +691,37 @@ pub fn emit_mesh_compute_grid(
     res: &resource::Resources,
     mesh_grid: bool,
 ) -> Result<MeshFallback, ShaderError> {
+    emit_mesh_variant(c, native, p, st, io, res, (mesh_grid, false))
+}
+
+/// Emit the flat variant from an already analysed mesh program.
+pub fn emit_mesh_compute_flat(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+    st: &structure::Structured,
+    io: &io::Io,
+    res: &resource::Resources,
+) -> Result<MeshFallback, ShaderError> {
+    emit_mesh_variant(c, native, p, st, io, res, (false, true))
+}
+
+fn emit_mesh_variant(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+    st: &structure::Structured,
+    io: &io::Io,
+    res: &resource::Resources,
+    (mesh_grid, mesh_flat): (bool, bool),
+) -> Result<MeshFallback, ShaderError> {
     let crate::native::StageIo::Ms(ms) = &native.io else {
         return Err(ShaderError::Unsupported {
             offset: 0,
             what: "a mesh program run as compute that is no mesh program",
         });
     };
-    let (compute, _, outputs, prims) = emit_program_with(c, native, p, st, io, res, (true, mesh_grid))?;
+    let (compute, _, outputs, prims) = emit_program_with(c, native, p, st, io, res, (true, mesh_grid, mesh_flat))?;
     let layout = MeshLayout {
         threads: ms.threads,
         max_vertices: ms.max_vertices,
@@ -737,7 +770,7 @@ fn emit_program(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<(HostShader, Option<u32>), ShaderError> {
-    let (shader, wave_size, _, _) = emit_program_with(c, native, p, st, io, res, (false, false))?;
+    let (shader, wave_size, _, _) = emit_program_with(c, native, p, st, io, res, (false, false, false))?;
     Ok((shader, wave_size))
 }
 
@@ -748,7 +781,7 @@ fn emit_program_with(
     st: &structure::Structured,
     io: &io::Io,
     res: &resource::Resources,
-    (mesh_as_compute, mesh_grid): (bool, bool),
+    (mesh_as_compute, mesh_grid, mesh_flat): (bool, bool, bool),
 ) -> Result<(HostShader, Option<u32>, Vec<container::SigElement>, Vec<container::SigElement>), ShaderError> {
     let sig = |fourcc| -> Result<Vec<container::SigElement>, ShaderError> {
         match c.part(fourcc) {
@@ -819,6 +852,7 @@ fn emit_program_with(
         mesh_stride,
         mesh_as_compute,
         mesh_grid,
+        mesh_flat,
     })?;
     let wave_size = l.wave_size;
     let shader = HostShader {
@@ -848,6 +882,17 @@ fn emit_program_with(
         root_indexed_views: res.root_indexed_views.clone(),
     };
     Ok((shader, wave_size, outputs, prims))
+}
+
+/// A merged raster draw is safe to use with this pixel input signature.
+pub fn mesh_flat_pixel_signature(dxil: &[u8]) -> bool {
+    let Ok(container) = Container::parse(dxil) else { return false };
+    container.part(FourCC::ISG1).is_some_and(|part| {
+        signature(part.data).is_ok_and(|inputs| {
+            inputs.iter().all(|input| input.kind != 10
+                && !input.name.eq_ignore_ascii_case("SV_PrimitiveID"))
+        })
+    })
 }
 
 /// The rows of an `ISG1`/`OSG1` part.
@@ -1705,7 +1750,7 @@ mod tests {
             prims: Vec::new(),
             mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
         })
         .unwrap();
         #[allow(unused_mut)]
@@ -1810,7 +1855,7 @@ mod mesh_as_compute_tests {
             lower::lower(&lower::Parts {
                 native: &native, p: &p, st: &st, io: &io, res: &res,
                 inputs: vec![], outputs: vec![], prims: vec![], mesh_stride: 128,
-                mesh_as_compute, mesh_grid: false,
+                mesh_as_compute, mesh_grid: false, mesh_flat: false,
             }).unwrap().wave_ops
         };
         // v_readfirstlane_b32 s2, v5: the unmodified mesh group input.

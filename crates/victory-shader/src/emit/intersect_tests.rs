@@ -178,7 +178,7 @@ fn build(
         prims: Vec::new(),
         mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
     })?;
     let shader = HostShader {
         stage: HwStage::Cs,
@@ -692,7 +692,7 @@ fn a_structure_that_returns_triangle_ids_is_refused_by_name() {
         prims: Vec::new(),
         mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
     });
     match r {
         Err(ShaderError::Unsupported { what, .. }) => {

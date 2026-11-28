@@ -125,6 +125,12 @@ GPU-local buffer copies use the buffer's logical size for admission.
 `VICTORY_CARD_BUFFERS_MB` limits their padded allocations, with part of
 that quota reserved for buffers of at least 16 MiB.
 
+Experimental compute mesh batching uses `VICTORY_EI_MERGE=1` to share a
+vertex buffer base across indexed records in one indirect call on Proton.
+`VICTORY_EI_FLAT=1` tries a single compute dispatch and indexed draw for
+eligible one dimensional calls of up to 64 records, with merge as a fallback.
+The frame log reports which route was used.
+
 For pipeline diagnostics, `VICTORY_NATIVE_COMPUTE=1` enables the experimental
 native compute creation method. Leave it unset for gameplay. The RX 7600
 test presented a black screen with it enabled.

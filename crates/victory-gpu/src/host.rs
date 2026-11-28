@@ -8057,6 +8057,14 @@ impl Meter {
                 "mesh fallback CPU recording time"
             );
         }
+        let [original, merged, flattened, merged_slots, flat_slots] =
+            crate::mesh_indirect::take_batches();
+        if original + merged + flattened != 0 {
+            tracing::info!(
+                original, merged, flattened, merged_slots, flat_slots, frames,
+                "mesh indirect batching"
+            );
+        }
         for (pipeline, [direct, indirect]) in crate::draw::take_mesh_hotspots() {
             tracing::info!(pipeline, direct, indirect, frames, "mesh fallback pipeline calls");
         }

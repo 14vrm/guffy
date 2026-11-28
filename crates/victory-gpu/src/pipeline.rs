@@ -147,6 +147,10 @@ pub(crate) struct Translated {
 
 #[cfg(windows)]
 impl Shader {
+    pub(crate) fn flat_mesh_compute(&self) -> Result<victory_shader::emit::HostShader, String> {
+        crate::shader_cache::flat_mesh_compute(&self.container)
+    }
+
     /// The translation, made on first use; a shader that does not
     /// translate is logged once.
     pub(crate) fn translated(&self) -> Option<&Translated> {

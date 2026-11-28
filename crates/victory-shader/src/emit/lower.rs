@@ -110,6 +110,7 @@ pub(crate) struct Parts<'a> {
     /// output UAVs ([`super::MeshLayout`]) instead of a mesh shader.
     pub mesh_as_compute: bool,
     pub mesh_grid: bool,
+    pub mesh_flat: bool,
 }
 
 enum Stop {
@@ -2669,6 +2670,9 @@ impl<'a> Lower<'a> {
             Input::FrontFace => (13, 0),
             Input::ThreadIdInGroup(c) => return self.thread_id(c),
             Input::GroupId(c) => {
+                if self.x.mesh_flat && c == 0 {
+                    return Val::I32(self.local_mesh_group());
+                }
                 let id = self.compute_id("groupId.i32", 94, c);
                 if !self.one_dimensional() {
                     return id;
@@ -2679,9 +2683,7 @@ impl<'a> Lower<'a> {
             }
             Input::GroupInfo => return Val::Missing("the thread-group info SGPR"),
             Input::MeshGroup => {
-                let Val::I32(g) = self.compute_id("groupId.i32", 94, 0) else {
-                    unreachable!()
-                };
+                let g = self.local_mesh_group();
                 let n = self.s.m.i32(self.x.mesh_stride);
                 return Val::I32(self.s.m.bin(self.s.entry, Bin::Mul, g, n));
             }
@@ -4657,6 +4659,43 @@ impl<'a> Lower<'a> {
 
     fn mesh_out_store(&mut self, out: u8, slot: V, vals: &[V]) {
         self.mesh_out_store_at(out, slot, 0, vals);
+    }
+
+    /// The original record's group ID, as seen by the title shader.
+    fn local_mesh_group(&mut self) -> V {
+        let Val::I32(group) = self.compute_id("groupId.i32", 94, 0) else {
+            unreachable!()
+        };
+        if !self.x.mesh_flat {
+            return group;
+        }
+        let block = self.s.entry;
+        let handle = self.s.mesh_in_handle(super::shader::MESH_FLAT_TABLE as u8);
+        let mut record = self.s.m.i32(0);
+        for step in [32, 16, 8, 4, 2, 1] {
+            let delta = self.s.m.i32(step - 1);
+            let probe = self.s.m.bin(block, Bin::Add, record, delta);
+            let end = self.flat_table_word(block, handle, probe);
+            let before = self.s.m.cmp(block, pred::IULE, end, group);
+            let delta = self.s.m.i32(step);
+            let next = self.s.m.bin(block, Bin::Add, record, delta);
+            record = self.s.m.select(block, before, next, record);
+        }
+        let starts = self.s.m.i32(64);
+        let slot = self.s.m.bin(block, Bin::Add, record, starts);
+        let start = self.flat_table_word(block, handle, slot);
+        self.s.m.bin(block, Bin::Sub, group, start)
+    }
+
+    fn flat_table_word(&mut self, block: usize, handle: V, word: V) -> V {
+        let four = self.s.m.i32(4);
+        let offset = self.s.m.bin(block, Bin::Mul, word, four);
+        let undef = self.s.m.undef(self.s.t.i32);
+        let mask = self.s.m.i8(1);
+        let ret = self.s.op(block, "rawBufferLoad.f32", Attr::ReadOnly, self.s.t.res_ret, 139,
+            &[handle, offset, undef, mask, four]);
+        let value = self.s.m.extract(block, ret, 0);
+        self.s.m.cast(block, Cast::Bitcast, value, self.s.t.i32)
     }
 
     /// Linear scratch index. The guest mesh input still receives group ID X.
@@ -12457,7 +12496,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
         })
     }
 
@@ -12714,7 +12753,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
         })
         .map(|_| ())
     }
@@ -12799,7 +12838,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
         })
     }
 
@@ -12924,7 +12963,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
-            mesh_grid: false,
+            mesh_grid: false, mesh_flat: false,
         })
         .unwrap();
 

@@ -386,6 +386,7 @@ pub(crate) struct HostPipeline {
 
 pub(crate) struct MeshFallback {
     pub(crate) compute: ID3D12PipelineState,
+    pub(crate) flat: Option<(ID3D12PipelineState, u32)>,
     pub(crate) layout: victory_shader::emit::MeshLayout,
     pub(crate) outputs: [u32; 3],
     pub(crate) grid: Option<(u32, u32)>,
@@ -634,8 +635,64 @@ impl HostPipeline {
             }
             mesh_out = Some((outputs, inputs));
         }
+        use crate::mesh_indirect::{BatchMode, batch_mode};
+        let flat_shader = mesh_fallback.filter(|f| {
+            batch_mode() == BatchMode::Flat
+                && !f.expanded
+                && !crate::mesh_indirect::grid_enabled()
+                && crate::mesh_indirect::regions(&f.layout).capacity <= 65_535
+        }).and_then(|f| {
+            let ms = mesh?;
+            let read_only = |s: &Shader| {
+                s.translated().is_some_and(|t| {
+                    !t.stores && t.host.root_uavs.is_empty()
+                        && t.used.iter().all(|u| u.kind != victory_shader::ResourceType::Uav)
+                })
+            };
+            let ps = find("pixel");
+            if !read_only(ms)
+                || ps.is_some_and(|ps| !read_only(ps)
+                    || !ps.translated().is_some_and(|t| {
+                        victory_shader::emit::mesh_flat_pixel_signature(&t.host.dxil)
+                    }))
+            {
+                return None;
+            }
+            match ms.flat_mesh_compute() {
+                Ok(shader) if shader.user_data == f.compute.user_data
+                    && shader.root_cbvs == f.compute.root_cbvs
+                    && shader.root_srvs == f.compute.root_srvs
+                    && shader.root_uavs == f.compute.root_uavs
+                    && shader.static_samplers == f.compute.static_samplers
+                    && shader.root_indexed_views == f.compute.root_indexed_views
+                    && shader.samplers == f.compute.samplers => Some(shader),
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::debug!(hash = %ms.hash, %error, "flat mesh translation refused");
+                    None
+                }
+            }
+        });
+        let mut flat_param = None;
+        if flat_shader.is_some() {
+            flat_param = Some(params.len() as u32);
+            params.push(D3D12_ROOT_PARAMETER1 {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_SRV,
+                Anonymous: D3D12_ROOT_PARAMETER1_0 { Descriptor: D3D12_ROOT_DESCRIPTOR1 {
+                    ShaderRegister: victory_shader::emit::MESH_FLAT_TABLE,
+                    RegisterSpace: MESH_OUT_SPACE,
+                    Flags: D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE,
+                } },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            });
+        }
+        let mut root_result = root_signature(&host.device, &params, &samplers, compute.is_some());
+        if root_result.is_err() && flat_param.take().is_some() {
+            params.pop();
+            root_result = root_signature(&host.device, &params, &samplers, compute.is_some());
+        }
         let (root, root_blob) =
-            match root_signature(&host.device, &params, &samplers, compute.is_some()) {
+            match root_result {
                 Ok(root) => root,
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host root signature refused");
@@ -767,6 +824,25 @@ impl HostPipeline {
                     return None;
                 }
             };
+            let flat = flat_shader.as_ref().zip(flat_param).and_then(|(shader, param)| {
+                let code = D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: shader.dxil.as_ptr().cast(),
+                    BytecodeLength: shader.dxil.len(),
+                };
+                let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC { CS: code, ..compute_desc };
+                let name = super::library::name("mesh-fallback-flat-compute", &root_blob, &[&shader.dxil], "");
+                match super::library::pipeline(
+                    &name,
+                    |library, name| unsafe { library.LoadComputePipeline(name, &desc) },
+                    || unsafe { host.device.CreateComputePipelineState(&desc) },
+                ) {
+                    Ok(pso) => Some((pso, param)),
+                    Err(error) => {
+                        tracing::warn!(%error, ?shaders, "flat mesh compute pipeline refused");
+                        None
+                    }
+                }
+            });
             let signatures = match crate::mesh_indirect::signatures(&host.device, &root, outputs, grid, inputs[0], fallback.expanded) {
                 Ok(signatures) => Some(signatures),
                 Err(error) => {
@@ -776,7 +852,7 @@ impl HostPipeline {
             };
             return Some(HostPipeline {
                 compute: false, mesh: true,
-                fallback: Some(MeshFallback { compute: compute_pso, layout: fallback.layout.clone(), outputs, inputs, grid, expanded: fallback.expanded, signatures }),
+                fallback: Some(MeshFallback { compute: compute_pso, flat, layout: fallback.layout.clone(), outputs, inputs, grid, expanded: fallback.expanded, signatures }),
                 pso, root, stages: bound, name: format!("{shaders:?}"), slots: 0, inputs: Vec::new(), rects: false, state,
             });
         }

@@ -117,6 +117,17 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
     }
 }
 
+pub(crate) fn flat_mesh_compute(container: &[u8]) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| victory_shader::emit::translate_mesh_flat(c).map_err(|e| e.to_string());
+    let mut key = blake3::Hasher::new();
+    key.update(translation_fingerprint());
+    key.update(b"mesh-flat-compute");
+    match CACHE.get() {
+        Some(cache) => cached(cache, key.finalize().as_bytes(), container, translate),
+        None => translate(container),
+    }
+}
+
 /// The cache entry's converter: the build and the container in, the
 /// encoded translation out. `ran` tells a miss from a hit.
 struct Translate<F> {

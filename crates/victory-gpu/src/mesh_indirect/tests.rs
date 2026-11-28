@@ -193,6 +193,15 @@ fn run_with(
 
 #[test]
 fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
+    execute_mesh_compute(false);
+}
+
+#[test]
+fn flat_compute_keeps_guest_groups_local_and_scratch_indices_global() {
+    execute_mesh_compute(true);
+}
+
+fn execute_mesh_compute(flat: bool) {
     use victory_shader::emit::{
         MESH_COMPUTE_SPACE_BASE, MESH_OUT_SPACE, USER_DATA_SPACE, USER_MESH_GRID,
     };
@@ -238,30 +247,22 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
     let io = io::raise(&program, &native).unwrap();
     let resources =
         resource::track(&program, &native.layout, native.stage, Some(&structured)).unwrap();
-    let fallback = emit::emit_mesh_compute_grid(
-        &container,
-        &native,
-        &program,
-        &structured,
-        &io,
-        &resources,
-        true,
-    )
-    .unwrap();
+    let fallback = if flat {
+        emit::emit_mesh_compute_flat(&container, &native, &program, &structured, &io, &resources)
+    } else {
+        emit::emit_mesh_compute_grid(&container, &native, &program, &structured, &io, &resources, true)
+    }.unwrap();
     let shader = &fallback.compute;
-    let grid = shader
-        .user_data
-        .iter()
+    let grid = shader.user_data.iter()
         .find(|word| word.root == RootType::Other(USER_MESH_GRID))
-        .unwrap()
-        .index;
+        .map(|word| word.index);
     let constants = D3D12_ROOT_PARAMETER1 {
         ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
         Anonymous: D3D12_ROOT_PARAMETER1_0 {
             Constants: D3D12_ROOT_CONSTANTS {
                 ShaderRegister: 0,
                 RegisterSpace: MESH_COMPUTE_SPACE_BASE + USER_DATA_SPACE,
-                Num32BitValues: shader.user_data_dwords(),
+                Num32BitValues: shader.user_data_dwords().max(1),
             },
         },
         ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
@@ -285,6 +286,7 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
             descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
             descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
             descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, 0),
+            descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, emit::MESH_FLAT_TABLE),
         ],
         &[],
     )
@@ -302,14 +304,26 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
             })
             .unwrap()
     };
-    let converter = make(&device).unwrap();
-    let signatures = signatures(&device, &root, [1, 2, 3], Some((0, grid)), 4, false).unwrap();
-    let records = 2;
+    let converter = make_variant(&device, flat).unwrap();
+    let signatures = signatures(&device, &root, [1, 2, 3], grid.map(|index| (0, index)), 4, false).unwrap();
+    let mut dispatch: Option<ID3D12CommandSignature> = None;
+    let argument = D3D12_INDIRECT_ARGUMENT_DESC {
+        Type: D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, ..Default::default()
+    };
+    unsafe { device.CreateCommandSignature(&D3D12_COMMAND_SIGNATURE_DESC {
+        ByteStride: 12, NumArgumentDescs: 1, pArgumentDescs: &argument, NodeMask: 0,
+    }, None::<&ID3D12RootSignature>, &mut dispatch).unwrap() };
+    let records = if flat { 3 } else { 2 };
     let draws = (records * COMPUTE_STRIDE).next_multiple_of(256);
+    let command_bytes = draws + if flat {
+        FLAT_TABLE_OFFSET + FLAT_TABLE_BYTES
+    } else {
+        records * draw_stride(false)
+    };
     let commands = buffer(
         &device,
         D3D12_HEAP_TYPE_DEFAULT,
-        u64::from(draws + records * draw_stride(false)),
+        u64::from(command_bytes),
         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
     );
@@ -322,7 +336,7 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
     };
     let words = run_with(
         &device,
-        &[2, 2, 2, 3, 1, 2],
+        if flat { &[2, 1, 1, 0, 1, 1, 3, 1, 1] } else { &[2, 2, 2, 3, 1, 2] },
         None,
         (regions.bytes / 4) as usize,
         |list, args, count, out| {
@@ -335,7 +349,7 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
                     false,
                     out.GetGPUVirtualAddress(),
                     draws,
-                    true,
+                    !flat,
                 );
                 record(
                     list,
@@ -348,11 +362,21 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
                 list.ResourceBarrier(&[transition(
                     &commands,
                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
-                    D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                    D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | if flat { D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } else { D3D12_RESOURCE_STATE_COMMON },
                 )]);
                 list.SetComputeRootSignature(&root);
                 list.SetPipelineState(&pso);
-                list.ExecuteIndirect(&signatures.compute, records, &commands, 0, None, 0);
+                if flat {
+                    let base = out.GetGPUVirtualAddress();
+                    list.SetComputeRootShaderResourceView(5, commands.GetGPUVirtualAddress()
+                        + u64::from(draws + FLAT_TABLE_OFFSET));
+                    for (i, offset) in [0, regions.indices, regions.prims].into_iter().enumerate() {
+                        list.SetComputeRootUnorderedAccessView(1 + i as u32, base + offset);
+                    }
+                    list.ExecuteIndirect(dispatch.as_ref().unwrap(), 1, &commands, 0, None, 0);
+                } else {
+                    list.ExecuteIndirect(&signatures.compute, records, &commands, 0, None, 0);
+                }
             }
         },
     );
@@ -365,8 +389,12 @@ fn converted_3d_grids_execute_the_translated_mesh_compute_shader() {
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(words[first..][..24], expected(8, 2));
-    assert_eq!(words[first + 24..][..18], expected(6, 3));
+    if flat {
+        assert_eq!(words[first..][..15], [0, 1, 2, 4, 4, 5, 6, 7, 8, 10, 10, 11, 14, 13, 14]);
+    } else {
+        assert_eq!(words[first..][..24], expected(8, 2));
+        assert_eq!(words[first + 24..][..18], expected(6, 3));
+    }
 }
 
 /// A mesh program of 64 lanes, 64 vertices of 8 dwords, 32 triangles.
@@ -525,4 +553,27 @@ fn legacy_single_record_uses_only_x_and_keeps_the_command_layout() {
     );
     assert_eq!(words[6..10], [17, 1, 1, 0]);
     assert_eq!(words[12..16], [17 * 32 * 3, 1, 0, 0]);
+}
+
+#[test]
+fn merged_indexed_commands_use_one_vertex_buffer_base() {
+    let Some(device) = device() else { return };
+    let layout = layout(0);
+    let regions = regions(&layout);
+    let draws = 256;
+    let words = run(
+        &device,
+        &[2, 1, 1, 3, 1, 1],
+        (2, 12),
+        None,
+        |_| {
+            let mut constants = plan((2, 12, false), &layout, &regions, false, 0x1_0000_0000, draws, false);
+            constants[15] |= 2 | (layout.max_vertices << 8);
+            constants
+        },
+        (draws / 4 + 16) as usize,
+    );
+    let draws = draws as usize / 4;
+    assert_eq!(words[draws..][..5], [192, 1, 0, 0, 0]);
+    assert_eq!(words[draws + 8..][..5], [288, 1, 192, 128, 0]);
 }

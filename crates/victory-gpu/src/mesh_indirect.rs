@@ -23,6 +23,8 @@
 //! Scratch admission is ordered so a record that does not fit cannot evict
 //! a later, smaller record.
 
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -36,6 +38,60 @@ pub(crate) fn grid_enabled() -> bool {
     static GRID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *GRID.get_or_init(|| std::env::var_os("VICTORY_MESH_GRID_3D").is_some_and(|v| v == "1"))
 }
+
+/// VKD3D-Proton maps DXIL VertexID to Vulkan VertexIndex, which includes
+/// BaseVertexLocation. The shared vertex SRV relies on that behavior.
+pub(crate) fn supports_merge() -> bool {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    static SUPPORTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SUPPORTED.get_or_init(|| unsafe {
+        GetModuleHandleA(s!("ntdll.dll")).is_ok_and(|module| {
+            GetProcAddress(module, s!("wine_get_version")).is_some()
+        })
+    })
+}
+
+pub(crate) fn batch_mode() -> BatchMode {
+    static MODE: std::sync::OnceLock<BatchMode> = std::sync::OnceLock::new();
+    *MODE.get_or_init(|| {
+        if std::env::var_os("VICTORY_EI_FLAT").is_some_and(|v| v == "1") {
+            BatchMode::Flat
+        } else if std::env::var_os("VICTORY_EI_MERGE").is_some_and(|v| v == "1") {
+            BatchMode::Merge
+        } else {
+            BatchMode::Original
+        }
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BatchMode {
+    Original,
+    Merge,
+    Flat,
+}
+
+static BATCH_COUNTS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+
+pub(crate) fn note_batch(records: u32, mode: BatchMode) {
+    let (calls, slots) = match mode {
+        BatchMode::Original => (0, None),
+        BatchMode::Merge => (1, Some(3)),
+        BatchMode::Flat => (2, Some(4)),
+    };
+    BATCH_COUNTS[calls].fetch_add(1, Relaxed);
+    if let Some(slots) = slots {
+        BATCH_COUNTS[slots].fetch_add(u64::from(records), Relaxed);
+    }
+}
+
+pub(crate) fn take_batches() -> [u64; 5] {
+    BATCH_COUNTS.each_ref().map(|count| count.swap(0, Relaxed))
+}
+
+pub(crate) const FLAT_MAX_RECORDS: u32 = 64;
+pub(crate) const FLAT_TABLE_OFFSET: u32 = 256;
+pub(crate) const FLAT_TABLE_BYTES: u32 = FLAT_MAX_RECORDS * 8;
 
 pub(crate) fn group_count(grid: [u32; 3]) -> Option<u32> {
     if grid.iter().any(|&axis| axis > 65_535) {
@@ -69,7 +125,7 @@ const SOURCE: &str = r#"
 cbuffer Plan : register(b0) {
     uint records; uint stride; uint counted; uint capacity;
     uint vertex_bytes; uint primitives; uint prim_bytes; uint expanded;
-    uint2 vertices; uint2 indices; uint2 prims; uint draws; uint mesh_grid;
+    uint2 vertices; uint2 indices; uint2 prims; uint draws; uint mode;
 };
 // The title's dispatch grids and their optional record count.
 ByteAddressBuffer args : register(t0);
@@ -85,7 +141,7 @@ uint groups(uint3 grid) {
     return xy <= (1u << 22) / grid.z ? xy * grid.z : 0;
 }
 uint3 load_grid(uint i) {
-    if (mesh_grid != 0) return args.Load3(i * stride);
+    if ((mode & 1u) != 0) return args.Load3(i * stride);
     return uint3(args.Load(i * stride), 1, 1);
 }
 void emit_record(uint i, uint3 grid, uint used, uint g) {
@@ -100,7 +156,7 @@ void emit_record(uint i, uint3 grid, uint used, uint g) {
     commands[c + 3] = index.y;
     commands[c + 4] = prim.x;
     commands[c + 5] = prim.y;
-    if (mesh_grid != 0) {
+    if ((mode & 1u) != 0) {
         commands[c + 6] = grid.x | (grid.y << 16);
         commands[c + 7] = grid.x;
         commands[c + 8] = grid.y;
@@ -113,6 +169,14 @@ void emit_record(uint i, uint3 grid, uint used, uint g) {
     }
     uint first = used * primitives * 3;
     uint d = draws / 4 + i * (expanded != 0 ? 6 : 8);
+    if ((mode & 2u) != 0) {
+        commands[d] = primitives * 3 * g;
+        commands[d + 1] = 1u;
+        commands[d + 2] = first;
+        commands[d + 3] = used * (mode >> 8);
+        commands[d + 4] = 0u;
+        return;
+    }
     commands[d] = vertex.x;
     commands[d + 1] = vertex.y;
     commands[d + 2] = primitives * 3 * g;
@@ -132,6 +196,36 @@ groupshared uint starts[64];
 [numthreads(64, 1, 1)]
 void main(uint lane : SV_GroupIndex) {
     uint n = counted != 0 ? min(count.Load(0), records) : records;
+#if FLAT_CONVERTER
+    {
+        uint active_groups = 0u;
+        if (lane < n) active_groups = groups(load_grid(lane));
+        sizes[lane] = active_groups;
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0) {
+            uint used = 0u;
+            for (uint i = 0u; i < records; i++) {
+                starts[i] = used;
+                uint g = sizes[i];
+                if (g <= min(capacity, 65535u) - used) used += g;
+                sizes[i] = used;
+            }
+            commands[0] = used;
+            commands[1] = 1u;
+            commands[2] = 1u;
+            uint d = draws / 4u;
+            commands[d] = used * primitives * 3u;
+            commands[d + 1u] = 1u;
+            commands[d + 2u] = 0u;
+            commands[d + 3u] = 0u;
+            commands[d + 4u] = 0u;
+        }
+        GroupMemoryBarrierWithGroupSync();
+        uint row = (draws + 256u) / 4u;
+        commands[row + lane] = lane < records ? sizes[lane] : 0xffffffffu;
+        commands[row + 64u + lane] = lane < records ? starts[lane] : 0u;
+    }
+#else
     if (records == 1) {
         if (lane == 0) {
             uint3 grid = n != 0 ? load_grid(0) : uint3(0, 0, 0);
@@ -163,6 +257,7 @@ void main(uint lane : SV_GroupIndex) {
         if (i < records) emit_record(i, grid, starts[lane], sizes[lane]);
         GroupMemoryBarrierWithGroupSync();
     }
+#endif
 }
 "#;
 
@@ -193,9 +288,27 @@ pub(crate) fn convert() -> Option<&'static Convert> {
         .as_ref()
 }
 
+pub(crate) fn convert_flat() -> Option<&'static Convert> {
+    static CONVERT: std::sync::OnceLock<Option<Convert>> = std::sync::OnceLock::new();
+    CONVERT.get_or_init(|| {
+        let device = &crate::host::host()?.device;
+        match make_variant(device, true) {
+            Ok(converter) => Some(converter),
+            Err(error) => {
+                tracing::warn!(%error, "flat mesh argument converter refused");
+                None
+            }
+        }
+    }).as_ref()
+}
+
 pub(crate) fn check_helper() -> windows::core::Result<()> {
     let device = &crate::host::host().ok_or_else(windows::core::Error::empty)?.device;
-    make(device).map(drop)
+    make(device)?;
+    if batch_mode() == BatchMode::Flat {
+        make_variant(device, true)?;
+    }
+    Ok(())
 }
 
 // Serialize the signature separately. Wine's compiler handles this shader
@@ -234,14 +347,15 @@ fn converter_root(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSign
     )
 }
 
-fn compile() -> windows::core::Result<ID3DBlob> {
+fn compile(flat: bool) -> windows::core::Result<ID3DBlob> {
+    let source = format!("#define FLAT_CONVERTER {}\n{SOURCE}", u8::from(flat));
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
     // SAFETY: the source and names live through the call; out pointers ours.
     let compiled = unsafe {
         D3DCompile(
-            SOURCE.as_ptr().cast(),
-            SOURCE.len(),
+            source.as_ptr().cast(),
+            source.len(),
             s!("mesh_indirect"),
             None,
             None,
@@ -272,7 +386,11 @@ fn compile() -> windows::core::Result<ID3DBlob> {
 }
 
 fn make(device: &ID3D12Device) -> windows::core::Result<Convert> {
-    let code = compile()?;
+    make_variant(device, false)
+}
+
+fn make_variant(device: &ID3D12Device, flat: bool) -> windows::core::Result<Convert> {
+    let code = compile(flat)?;
     let root = converter_root(device)?;
     // SAFETY: the blob owns its bytes and the description borrows the live root.
     unsafe {
@@ -462,5 +580,5 @@ mod tests;
 
 #[test]
 fn argument_converter_compiles_without_a_gpu() {
-    compile().expect("the host HLSL compiler accepts the mesh argument converter");
+    compile(false).expect("the host HLSL compiler accepts the mesh argument converter");
 }

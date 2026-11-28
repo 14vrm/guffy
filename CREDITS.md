@@ -662,3 +662,11 @@ The logical-size threshold and bounded room for large buffers follow
 [DoubleGhosty/cool_fox commit 6e434c6](https://github.com/DoubleGhosty/cool_fox/commit/6e434c690772030daa7980c607a77549f398532d)
 and its [profiling notes](https://github.com/DoubleGhosty/cool_fox/blob/42b95b990f2dd05c34cf174f35b81df07a714cd7/docs/buffer-admission-performance.md).
 Bittersweet counts charged small buffers separately under its existing total.
+
+### Mesh indirect command batching
+
+Indexed commands with a shared vertex base and the flat run table adapt
+[bymsec/victory-rx580 commit 1d40def](https://github.com/bymsec/victory-rx580/commit/1d40def0ed40c68a8d79791377e604068445d44f)
+and [commit 1680e42](https://github.com/bymsec/victory-rx580/commit/1680e42e34a145c46222d323d758d0ad4de81949).
+Bittersweet batches records within one indirect call and uses its own
+Proton compatible buffer bindings.

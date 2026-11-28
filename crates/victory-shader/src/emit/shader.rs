@@ -15,6 +15,7 @@ pub const ROOT_CBV_SPACE: u32 = 1;
 /// Where a mesh program run as compute writes its outputs (`u0`..`u2`) and
 /// the fallback vertex shader reads them (`t0`..`t2`).
 pub const MESH_OUT_SPACE: u32 = 2;
+pub const MESH_FLAT_TABLE: u32 = 3;
 /// Offset for title bindings when the mesh program runs as compute.
 /// Compute root parameters have ALL visibility on the shared root signature.
 pub const MESH_COMPUTE_SPACE_BASE: u32 = 8;
@@ -165,8 +166,8 @@ pub(crate) struct Shader {
     pub mesh: Option<Mesh>,
     /// Handles of the [`MESH_OUT_SPACE`] UAVs, by register.
     mesh_out: [Option<V>; 3],
-    /// Handles of `t0`-`t2` in [`MESH_OUT_SPACE`], by register.
-    mesh_in: [Option<V>; 3],
+    /// Handles of `t0`-`t3` in [`MESH_OUT_SPACE`], by register.
+    mesh_in: [Option<V>; 4],
     /// A geometry shader (the rectangle stage, `rect.rs`); `pixel` is false.
     pub geometry: Option<Geometry>,
     /// Dwords of user data the shader reads (0: no user-data buffer).
@@ -241,7 +242,7 @@ impl Shader {
             prims: Vec::new(),
             mesh: None,
             mesh_out: [None; 3],
-            mesh_in: [None; 3],
+            mesh_in: [None; 4],
             geometry: None,
             user_data: 0,
             samplers: 0,

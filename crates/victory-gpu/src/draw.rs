@@ -3089,7 +3089,10 @@ impl State {
     fn indirect_mesh_fallback(&mut self, list: &HostList, p: &HostPipeline,
         fallback: &crate::pipeline::host::MeshFallback,
         (stride, max, arguments, count): (u32, u32, u64, Option<u64>)) -> bool {
-        use crate::mesh_indirect::{COMPUTE_STRIDE, draw_stride};
+        use crate::mesh_indirect::{
+            BatchMode, COMPUTE_STRIDE, FLAT_MAX_RECORDS, FLAT_TABLE_BYTES, FLAT_TABLE_OFFSET,
+            batch_mode, draw_stride,
+        };
         let _profile = MeshProfile::start(2);
         mesh_hotspot(&p.name, true);
         if max == 0 {
@@ -3109,8 +3112,29 @@ impl State {
             return false;
         }
         let regions = crate::mesh_indirect::regions(&fallback.layout);
-        let compute_bytes = (u64::from(records) * u64::from(COMPUTE_STRIDE)).next_multiple_of(256);
-        let command_bytes = compute_bytes + u64::from(records) * u64::from(draw_stride(fallback.expanded));
+        let want = batch_mode();
+        let flat = fallback.flat.as_ref().filter(|_| {
+            want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
+        }).and_then(|(pso, parameter)| {
+            let dispatch = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 12)?;
+            let draw = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 20)?;
+            let converter = crate::mesh_indirect::convert_flat()?;
+            Some((pso, *parameter, dispatch, draw, converter))
+        });
+        let merged_draw = (!fallback.expanded && flat.is_none() && want != BatchMode::Original
+            && records >= 2 && crate::mesh_indirect::supports_merge())
+            .then(|| host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 32))
+            .flatten();
+        let compute_bytes = if flat.is_some() {
+            256
+        } else {
+            (u64::from(records) * u64::from(COMPUTE_STRIDE)).next_multiple_of(256)
+        };
+        let command_bytes = if flat.is_some() {
+            compute_bytes + u64::from(FLAT_TABLE_OFFSET + FLAT_TABLE_BYTES)
+        } else {
+            compute_bytes + u64::from(records) * u64::from(draw_stride(fallback.expanded))
+        };
         if command_bytes > 32 << 20 {
             tracing::warn!(records, command_bytes, "indirect mesh fallback exceeds its 32 MiB command budget");
             return false;
@@ -3146,20 +3170,42 @@ impl State {
         list.buffer_state(&args.buffer, crate::host::BUFFER_READ);
         if let Some((shadow, _)) = &count_shadow { list.buffer_state(&shadow.buffer, crate::host::BUFFER_READ); }
         list.buffer_state(&commands, crate::host::BUFFER_WRITE);
-        let constants = crate::mesh_indirect::plan((records, stride, count.is_some()),
+        let mut constants = crate::mesh_indirect::plan((records, stride, count.is_some()),
             &fallback.layout, &regions, fallback.expanded, data_gpu, compute_offset, grid);
-        crate::mesh_indirect::record(&list.list, convert, &constants, args.gpu(arguments),
+        if merged_draw.is_some() {
+            constants[15] |= 2 | (fallback.layout.max_vertices << 8);
+        }
+        crate::mesh_indirect::record(&list.list, flat.as_ref().map_or(convert, |flat| flat.4), &constants, args.gpu(arguments),
             count_shadow.as_ref().map(|(shadow, at)| shadow.gpu(*at)), command_gpu);
         // Cross the command boundary so BufferStates emits a UAV to
         // indirect argument transition instead of retaining write state.
         list.begin_command();
-        list.buffer_state(&commands, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT.0 as u32);
+        let mut command_state = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT.0 as u32;
+        if flat.is_some() {
+            command_state |= D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32;
+        }
+        list.buffer_state(&commands, command_state);
         self.host_pipeline = 0;
         self.host_roots[1] = 0;
         if !self.bind_mesh_fallback_compute(list, p) { return false; }
         list.buffer_state(&data, crate::host::BUFFER_WRITE);
         unsafe {
-            list.list.ExecuteIndirect(&signatures.compute, records, &commands, 0, None, 0);
+            if let Some((pso, parameter, dispatch, _, _)) = &flat {
+                list.keep_mesh(*pso);
+                list.keep_mesh(dispatch);
+                list.list.SetPipelineState(*pso);
+                self.host_pipeline = pso.as_raw() as usize;
+                list.list.SetComputeRootShaderResourceView(*parameter,
+                    command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET));
+                for (parameter, offset) in fallback.outputs.into_iter()
+                    .zip([0, regions.indices, regions.prims])
+                {
+                    list.list.SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
+                }
+                list.list.ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
+            } else {
+                list.list.ExecuteIndirect(&signatures.compute, records, &commands, 0, None, 0);
+            }
         }
         list.begin_command();
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
@@ -3176,7 +3222,25 @@ impl State {
                     BufferLocation: data_gpu + regions.indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
                 }));
             }
-            list.list.ExecuteIndirect(&signatures.draw, records, &commands, u64::from(compute_offset), None, 0);
+            if let Some((draw, draws)) = flat.as_ref().map(|(_, _, _, draw, _)| (draw, 1))
+                .or_else(|| merged_draw.as_ref().map(|draw| (draw, records)))
+            {
+                list.keep_mesh(draw);
+                list.list.SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
+                list.list.ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
+            } else {
+                list.list.ExecuteIndirect(&signatures.draw, records, &commands, compute_bytes, None, 0);
+            }
+        }
+        if want != BatchMode::Original {
+            let used = if flat.is_some() {
+                BatchMode::Flat
+            } else if merged_draw.is_some() {
+                BatchMode::Merge
+            } else {
+                BatchMode::Original
+            };
+            crate::mesh_indirect::note_batch(records, used);
         }
         self.mesh_scissor(list, false);
         self.set_topology(list, self.topology);

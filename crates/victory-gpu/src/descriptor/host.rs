@@ -375,28 +375,50 @@ impl TextureQueue {
     ///   (run 52: 98% of the drawn pixels had no colour texture in the
     ///   first 3D frames).
     fn due(&self, frame: u64, max: usize) -> Vec<(u32, u64)> {
-        let mut again: Vec<(u64, u32, u64)> = Vec::new();
-        let mut fresh: Vec<(u64, u32, u64)> = Vec::new();
+        if max == 0 {
+            return Vec::new();
+        }
+        let mut again = Vec::new();
+        let mut fresh = Vec::new();
         for (&index, w) in self.slots.iter().filter(|(_, w)| w.due <= frame) {
-            let class = if w.looks > 0 || w.mapped > 0 { &mut again } else { &mut fresh };
-            class.push((w.written, index, w.write));
+            let class = if w.looks > 0 || w.mapped > 0 {
+                &mut again
+            } else {
+                &mut fresh
+            };
+            class.push((index, w.write));
         }
-        // By the number of the write, counted over the run.
-        let newest_first = |a: &(u64, u32, u64), b: &(u64, u32, u64)| b.2.cmp(&a.2);
-        again.sort_unstable_by(newest_first);
-        fresh.sort_unstable_by(newest_first);
-        let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write)| (index, write)).collect();
-        let (mut new, mut old) = (0, fresh.len());
-        while new < old && order.len() < max {
-            order.push((fresh[new].1, fresh[new].2));
-            new += 1;
-            if new < old && order.len() < max {
-                old -= 1;
-                order.push((fresh[old].1, fresh[old].2));
-            }
+
+        let newest = |&(_, write): &(u32, u64)| std::cmp::Reverse(write);
+        let oldest = |&(_, write): &(u32, u64)| write;
+        if again.len() > max {
+            again.select_nth_unstable_by_key(max, newest);
+            again.truncate(max);
         }
-        order.truncate(max);
-        order
+        again.sort_unstable_by_key(newest);
+        let needed = fresh.len().min(max - again.len());
+        if needed == 0 {
+            return again;
+        }
+
+        let first = needed.div_ceil(2);
+        if fresh.len() > first {
+            fresh.select_nth_unstable_by_key(first, newest);
+        }
+        let (recent, rest) = fresh.split_at_mut(first);
+        let last = needed / 2;
+        if last > 0 && rest.len() > last {
+            rest.select_nth_unstable_by_key(last, oldest);
+        }
+        let old = &mut rest[..last];
+        recent.sort_unstable_by_key(newest);
+        old.sort_unstable_by_key(oldest);
+        again.reserve(needed);
+        for (i, item) in recent.iter().copied().enumerate() {
+            again.push(item);
+            again.extend(old.get(i).copied());
+        }
+        again
     }
 
     /// The entry of `index` if it is still the write the pass was handed.
@@ -937,7 +959,7 @@ impl HostHeap {
     /// ([`TextureQueue::census`]).
     pub(crate) fn texture_slots_due(&self, frame: u64, max: usize) -> (Vec<(u32, u64)>, [u64; 5]) {
         let textures = self.textures.lock().unwrap_or_else(|e| e.into_inner());
-        (if max == 0 { Vec::new() } else { textures.due(frame, max) }, textures.census(frame))
+        (textures.due(frame, max), textures.census(frame))
     }
 
     /// The texture view of title slot `index` (as handed out with `write`)
@@ -2860,6 +2882,23 @@ mod tests {
         q.written(98, 14, 16, false);
         assert!(!q.due(15, 100).iter().any(|d| d.0 == 98));
         assert!(q.due(16, 100).iter().any(|d| d.0 == 98));
+    }
+
+    #[test]
+    fn bounded_texture_selection_matches_the_full_priority_order() {
+        let mut queue = TextureQueue::default();
+        for index in (0..1_000).map(|i| (i * 37) % 1_000) {
+            queue.written(index, 0, u64::from(index % 7), false);
+            if index % 5 == 0 {
+                queue.partly(index, queue.writes, u64::from(index % 7), 4096);
+            }
+        }
+        for frame in [0, 3, 6] {
+            let full = queue.due(frame, usize::MAX);
+            for limit in [0, 1, 2, 31, 32, 100, 201, 4096] {
+                assert_eq!(queue.due(frame, limit), full[..full.len().min(limit)]);
+            }
+        }
     }
 
     /// A view written over memory that older views describe otherwise

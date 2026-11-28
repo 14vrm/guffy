@@ -169,6 +169,20 @@ samples. Median world speeds were 0.15 and 0.25 fps, respectively.
 Starting memory and indexed texture residency differed, so these runs
 do not establish a speedup. Split refreshes remain opt-in.
 
+Early texture staging with the SSD-backed page pool and split refreshes
+disabled uploaded 758 indexed slots (121 MB) by a 30 fps loading sample.
+The run recorded six world samples with a median of 0.75 fps. It reached
+17,053 indexed slot uploads (1,015 MB) before the window closed at 92
+seconds. The memory monitor did not stop it. Buffer copies still took
+about 771 ms per world frame at the median. This run used the full-sort
+queue and did not establish a gameplay or visual improvement.
+
+In a separate synthetic benchmark with 32,000 due slots, selecting a
+batch of 32 took 64 to 70 microseconds, compared with 502 to 552
+microseconds with a full sort. Selecting 4,096 took 95 to 108
+microseconds, down from 494 to 542. The selected slots and their
+priority order matched. These timings measure queue selection only.
+
 ## Validation: 2026-11-27
 
 The merged RX 5700 build reached the first 3D cutscene and presented

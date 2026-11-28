@@ -37,6 +37,9 @@ repository.
 
 ## Adaptations on main
 
+- Bittersweet: distinguish native, unsupported and unknown mesh capability
+  using queries on the selected D3D12 device.
+
 - [Belobug/VIctory-Belobug-AMD PR #70](https://github.com/Belobug/VIctory-Belobug-AMD/pull/70),
   head `98ec4ec1805bfd0428221dd133e1cabdd6ceaec1`: partial shader-translator
   cleanup in `emit/lower.rs`. Removed the f16 conversion arms already handled

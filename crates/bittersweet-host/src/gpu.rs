@@ -120,6 +120,7 @@ pub fn needs_wave64_emulation(vendor: Vendor, amd: AmdFamily) -> bool {
 ///
 /// Mirrors Scarlight's `mesh_pipelines_safe`: the D3D12 tier decides on
 /// non-AMD hardware, and AMD families below RDNA2 are refused by id.
+/// Advisory prediction for stock drivers. Runtime capability comes from D3D12.
 pub fn mesh_pipelines_safe(vendor: Vendor, device: u16) -> bool {
     vendor != Vendor::Amd || amd_mesh_refusal_family(device).is_none()
 }

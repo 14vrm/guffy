@@ -289,9 +289,8 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         advisories.push(Advisory {
             level: Level::Warn,
             text: format!(
-                "mesh pipelines disabled for {}: RADV does not expose VK_EXT_mesh_shader \
-                 on this family (and aborts on Vega). The title's non-mesh path runs; \
-                 draws that name a refused pipeline are skipped.",
+                "Stock RADV may lack native mesh shaders on {}. The runtime checks the \
+                 selected D3D12 device to choose whether to use mesh shaders or compute emulation.",
                 mesh_refusal.unwrap_or("this AMD family")
             ),
         });
@@ -430,7 +429,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vega_plan_refuses_mesh_and_lowers_vram_uploads() {
+    fn a_vega_plan_advises_on_mesh_and_lowers_vram_uploads() {
         let plan = plan_for_ids(0x1002, 0x687f, 8192, Path::new("/tmp/bs"));
         let get = |k: &str| {
             plan.env
@@ -444,7 +443,7 @@ mod tests {
         assert!(
             plan.advisories
                 .iter()
-                .any(|a| a.text.contains("mesh pipelines disabled"))
+                .any(|a| a.text.contains("Stock RADV may lack native mesh shaders"))
         );
     }
 

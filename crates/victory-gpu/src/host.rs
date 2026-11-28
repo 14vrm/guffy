@@ -38,6 +38,7 @@ const RTV_RING: u32 = 1024;
 
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
+    pub(crate) mesh_support: MeshShaderSupport,
     queue: ID3D12CommandQueue,
     /// Dedicated DMA copy queue (`D3D12_COMMAND_LIST_TYPE_COPY`) for
     /// [`Host::relay_card_back`], so readbacks of completed flights do not
@@ -748,9 +749,11 @@ fn create() -> windows::core::Result<Host> {
         let adapter = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
+        let mesh_support = probe_mesh_support(&device, adapter.as_ref());
         tracing::info!("host D3D12 device ready");
         Ok(Host {
             device,
+            mesh_support,
             queue,
             copy_queue,
             fence,
@@ -3550,42 +3553,88 @@ fn hand_back(back: &[Declared]) {
     }
 }
 
-impl Host {
-    /// Whether the host runs mesh shaders at shader model 6.6 (translated
-    /// mesh shaders need both); logged once.
-    pub(crate) fn mesh_shaders(&self) -> bool {
-        static MESH: OnceLock<bool> = OnceLock::new();
-        *MESH.get_or_init(|| {
-            let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
-            let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
-                HighestShaderModel: D3D_SHADER_MODEL_6_6,
-            };
-            // SAFETY: each query writes its own structure of the given size.
-            let ok = unsafe {
-                self.device
-                    .CheckFeatureSupport(
-                        D3D12_FEATURE_D3D12_OPTIONS7,
-                        (&raw mut options).cast(),
-                        size_of_val(&options) as u32,
-                    )
-                    .is_ok()
-                    && self
-                        .device
-                        .CheckFeatureSupport(
-                            D3D12_FEATURE_SHADER_MODEL,
-                            (&raw mut model).cast(),
-                            size_of_val(&model) as u32,
-                        )
-                        .is_ok()
-            };
-            let mesh = ok
-                && options.MeshShaderTier != D3D12_MESH_SHADER_TIER_NOT_SUPPORTED
-                && model.HighestShaderModel.0 >= D3D_SHADER_MODEL_6_6.0;
-            tracing::info!(mesh, "host mesh shader support");
-            mesh
-        })
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MeshShaderSupport {
+    Native,
+    ExplicitlyUnsupported,
+    Unknown,
+}
 
+fn mesh_support(tier: Option<i32>, model: Option<i32>) -> MeshShaderSupport {
+    if model.is_none_or(|model| model < D3D_SHADER_MODEL_6_6.0) {
+        return MeshShaderSupport::Unknown;
+    }
+    match tier {
+        Some(tier) if tier == D3D12_MESH_SHADER_TIER_NOT_SUPPORTED.0 => {
+            MeshShaderSupport::ExplicitlyUnsupported
+        }
+        Some(tier) if tier >= D3D12_MESH_SHADER_TIER_1.0 => MeshShaderSupport::Native,
+        _ => MeshShaderSupport::Unknown,
+    }
+}
+
+fn probe_mesh_support(
+    device: &ID3D12Device,
+    adapter: Option<&IDXGIAdapter3>,
+) -> MeshShaderSupport {
+    let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS7::default();
+    let mut model = D3D12_FEATURE_DATA_SHADER_MODEL {
+        HighestShaderModel: D3D_SHADER_MODEL_6_6,
+    };
+    // SAFETY: each query writes to a live structure of the specified size.
+    let (tier_query, model_query) = unsafe {
+        (
+            device.CheckFeatureSupport(
+                D3D12_FEATURE_D3D12_OPTIONS7,
+                (&raw mut options).cast(),
+                size_of_val(&options) as u32,
+            ),
+            device.CheckFeatureSupport(
+                D3D12_FEATURE_SHADER_MODEL,
+                (&raw mut model).cast(),
+                size_of_val(&model) as u32,
+            ),
+        )
+    };
+    let tier = tier_query.is_ok().then_some(options.MeshShaderTier.0);
+    let model = model_query.is_ok().then_some(model.HighestShaderModel.0);
+    let support = mesh_support(tier, model);
+    // DXGI may not expose a driver version under Proton. ICD overrides
+    // describe loader configuration, not the driver selected by VKD3D.
+    let description = adapter.and_then(|adapter| unsafe { adapter.GetDesc1().ok() });
+    let name = description.as_ref().map(|d| {
+        let end = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
+        String::from_utf16_lossy(&d.Description[..end])
+    });
+    let dxgi_driver_version = adapter.and_then(|adapter| unsafe {
+        adapter.CheckInterfaceSupport(&ID3D12Device::IID).ok()
+    });
+    tracing::info!(
+        ?support, ?tier, shader_model_up_to_6_6 = ?model,
+        tier_error = ?tier_query.err().map(|e| e.code()),
+        shader_model_error = ?model_query.err().map(|e| e.code()),
+        adapter = ?name, vendor_id = ?description.as_ref().map(|d| d.VendorId),
+        device_id = ?description.as_ref().map(|d| d.DeviceId), ?dxgi_driver_version,
+        vk_driver_files = ?std::env::var_os("VK_DRIVER_FILES"),
+        vk_icd_filenames = ?std::env::var_os("VK_ICD_FILENAMES"),
+        amd_vulkan_icd = ?std::env::var_os("AMD_VULKAN_ICD"),
+        "host mesh shader support"
+    );
+    support
+}
+
+#[test]
+fn mesh_capability_requires_successful_queries_and_shader_model_6_6() {
+    use MeshShaderSupport::*;
+    let sm = Some(D3D_SHADER_MODEL_6_6.0);
+    assert_eq!(mesh_support(Some(10), sm), Native);
+    assert_eq!(mesh_support(Some(0), sm), ExplicitlyUnsupported);
+    for (tier, model) in [(None, sm), (Some(0), None), (Some(10), Some(0x65)), (Some(1), sm)] {
+        assert_eq!(mesh_support(tier, model), Unknown);
+    }
+}
+
+impl Host {
     /// Whether the host GPU supports the depth bounds test; logged once.
     pub(crate) fn depth_bounds(&self) -> bool {
         static BOUNDS: OnceLock<bool> = OnceLock::new();
@@ -6215,7 +6264,7 @@ impl HostList {
         let mut deferred = self.deferred();
         let key = std::sync::Arc::as_ptr(shadow) as usize;
         static COVERAGE: OnceLock<bool> = OnceLock::new();
-        let coverage = *COVERAGE.get_or_init(|| host().is_some_and(|h| !h.mesh_shaders()));
+        let coverage = *COVERAGE.get_or_init(|| host().is_some_and(|h| h.mesh_support == MeshShaderSupport::ExplicitlyUnsupported));
         let needed = if coverage {
             deferred.refreshed_ranges.insert(key, address, len)
         } else {

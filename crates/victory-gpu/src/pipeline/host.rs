@@ -428,8 +428,13 @@ impl HostPipeline {
         }
         let mesh = find("mesh");
         let host = host()?;
-        let mesh_fallback = match mesh {
-            Some(ms) if !host.mesh_shaders() => {
+        use crate::host::MeshShaderSupport;
+        let mesh_fallback = match (mesh, host.mesh_support) {
+            (Some(ms), MeshShaderSupport::Unknown) => {
+                tracing::warn!(hash = %ms.hash, "mesh pipeline refused: host mesh capability is unknown or shader model 6.6 is unavailable");
+                return None;
+            }
+            (Some(ms), MeshShaderSupport::ExplicitlyUnsupported) => {
                 let fallback = ms.mesh_fallback()?;
                 let translated = ms.translated()?;
                 if fallback.compute.user_data != translated.host.user_data
@@ -457,12 +462,6 @@ impl HostPipeline {
             stages.extend(find("pixel").map(|ps| (ps, D3D12_SHADER_VISIBILITY_PIXEL)));
             stages
         };
-        if mesh.is_some() && mesh_fallback.is_none() && !host.mesh_shaders() {
-            return refuse(
-                "the host GPU has no mesh shaders (or no shader model 6.6)",
-                shaders,
-            );
-        }
         for (s, _) in &stages {
             s.translated()?;
         }
@@ -1408,7 +1407,7 @@ mod tests {
         let Some(host) = host() else {
             return; // no host GPU here
         };
-        if !host.mesh_shaders() {
+        if host.mesh_support != crate::host::MeshShaderSupport::Native {
             eprintln!("no host mesh shader support; skipped");
             return;
         }

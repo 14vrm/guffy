@@ -129,6 +129,9 @@ dark scenes and can flatten lighting.
 `VICTORY_GUARD_FAST=1` tests a shorter write-watch path and skips advance
 kernel queries for mapped buffers already protected by the runtime.
 
+`VICTORY_SPLIT_REFRESH=1` tests keeping distant buffer reads separate
+when the runtime refreshes GPU buffer copies.
+
 The renderer shares completed state-transition command lists. Set
 `VICTORY_PRELUDE_POOL=0` to compare against per-list allocation.
 

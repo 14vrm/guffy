@@ -159,6 +159,16 @@ A late frame showed the character, buildings and other figures, with
 dark materials and visible rendering artifacts. The disk-backed option
 remains experimental.
 
+With split buffer refreshes enabled, a warmed RX 7600 run omitted 1.6 to
+1.8 GB per frame from the spans it would otherwise check, across two
+world samples. A Proton readback test verified that both requested
+ranges refreshed and their gap stayed untouched. The memory monitor
+stopped the run after 89 seconds. With split refreshes disabled, the
+same executable reached the 155-second limit and recorded 12 world
+samples. Median world speeds were 0.15 and 0.25 fps, respectively.
+Starting memory and indexed texture residency differed, so these runs
+do not establish a speedup. Split refreshes remain opt-in.
+
 ## Validation: 2026-11-27
 
 The merged RX 5700 build reached the first 3D cutscene and presented

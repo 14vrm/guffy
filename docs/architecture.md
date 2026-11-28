@@ -44,6 +44,11 @@ address range for each buffer and recalculates it when an edge view moves
 inward or disappears. Periodic revalidation still revisits all buffer
 descriptors.
 
+With split refreshes enabled, a submission can refresh disjoint ranges
+of one GPU buffer copy without reading across large gaps. Title writes
+still flush pending refreshes, and a shader write flushes the affected
+copy before its write tracking begins.
+
 State-transition command lists and their allocators go back to a bounded
 shared pool when the owning list resets after GPU completion.
 Movie planes and texture copies reuse dedicated upload buffers after the

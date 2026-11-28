@@ -6583,9 +6583,51 @@ fn wide_refresh() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_REFRESH").is_some_and(|v| v == "1"))
 }
 
-/// A submission's refreshes not done yet, merged per buffer copy into the
-/// range that covers them: done before a step that writes title memory or
-/// gives a range to shaders, and before the lists run.
+struct RefreshRanges {
+    span: (usize, usize),
+    split: Option<Vec<(usize, usize)>>,
+}
+
+impl RefreshRanges {
+    fn new(span: (usize, usize)) -> Self {
+        Self { span, split: None }
+    }
+
+    fn add(&mut self, range: (usize, usize), split: bool) {
+        if let Some(ranges) = &mut self.split {
+            ranges.push(range);
+        } else if split
+            && (range.0.saturating_sub(self.span.1) >= crate::watch::PAGE
+                || self.span.0.saturating_sub(range.1) >= crate::watch::PAGE)
+        {
+            self.split = Some(vec![self.span, range]);
+        } else {
+            self.span.0 = self.span.0.min(range.0);
+            self.span.1 = self.span.1.max(range.1);
+        }
+    }
+
+    fn prepare(&mut self) {
+        if let Some(ranges) = &mut self.split {
+            join_ranges(ranges, []);
+            #[cfg(feature = "diagnostics")]
+            if let [first, .., last] = ranges.as_slice() {
+                let covered: usize = ranges.iter().map(|&(from, to)| to - from).sum();
+                let gaps = last.1 - first.0 - covered;
+                crate::copystat::add(crate::copystat::C::RefreshGapBytes, gaps as u64);
+            }
+        }
+    }
+
+    fn ranges(&self) -> &[(usize, usize)] {
+        self.split
+            .as_deref()
+            .unwrap_or(std::slice::from_ref(&self.span))
+    }
+}
+
+/// A submission's pending refreshes, grouped by host copy. Flush before
+/// title writes, before a shader can write a copy, and before submitting.
 ///
 /// Also the textures brought up to date in the submission so far: most
 /// lists of a world submission sample the same textures, and a texture in
@@ -6593,7 +6635,7 @@ fn wide_refresh() -> bool {
 /// once, it is checked again only after a step that writes title memory.
 #[derive(Default)]
 struct Batch {
-    refreshes: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)>,
+    refreshes: Vec<(std::sync::Arc<crate::shadow::Shadow>, RefreshRanges)>,
     /// Where each copy (by address) is in `refreshes`: the list that makes
     /// the heap's buffers ready adds some 4,100 copies, and searching them
     /// for every refresh of a submission was tens of millions of
@@ -6605,16 +6647,25 @@ struct Batch {
 
 impl Batch {
     fn add(&mut self, shadow: &std::sync::Arc<crate::shadow::Shadow>, address: usize, len: usize) {
+        static SPLIT: OnceLock<bool> = OnceLock::new();
         let end = address + len;
         let key = std::sync::Arc::as_ptr(shadow) as usize;
         match self.index.get(&key) {
             Some(&at) => {
-                let r = &mut self.refreshes[at];
-                (r.1, r.2) = (r.1.min(address), r.2.max(end));
+                let split = *SPLIT.get_or_init(|| {
+                    let enabled =
+                        std::env::var_os("VICTORY_SPLIT_REFRESH").is_some_and(|v| v == "1");
+                    if enabled {
+                        tracing::info!("keeping distant buffer refresh ranges separate");
+                    }
+                    enabled
+                });
+                self.refreshes[at].1.add((address, end), split);
             }
             None => {
                 self.index.insert(key, self.refreshes.len());
-                self.refreshes.push((shadow.clone(), address, end));
+                self.refreshes
+                    .push((shadow.clone(), RefreshRanges::new((address, end))));
             }
         }
     }
@@ -6628,17 +6679,23 @@ impl Batch {
         else {
             return;
         };
-        let (shadow, from, to) = self.refreshes.swap_remove(at);
+        let (shadow, mut ranges) = self.refreshes.swap_remove(at);
         // The last entry took its place.
         if let Some(moved) = self.refreshes.get(at) {
             self.index
                 .insert(std::sync::Arc::as_ptr(&moved.0) as usize, at);
         }
-        Self::update(&shadow, from, to);
+        ranges.prepare();
+        Self::update(&shadow, &ranges);
     }
 
-    /// Brings `[from, to)` of a copy up to date, timed.
-    fn update(shadow: &crate::shadow::Shadow, from: usize, to: usize) {
+    fn update(shadow: &crate::shadow::Shadow, ranges: &RefreshRanges) {
+        for &(from, to) in ranges.ranges() {
+            Self::update_range(shadow, from, to);
+        }
+    }
+
+    fn update_range(shadow: &crate::shadow::Shadow, from: usize, to: usize) {
         let started = std::time::Instant::now();
         let copied = shadow.update(from, to - from);
         let us = started.elapsed().as_micros() as u64;
@@ -6664,6 +6721,9 @@ impl Batch {
 
     fn flush(&mut self) {
         self.index.clear();
+        for (_, ranges) in &mut self.refreshes {
+            ranges.prepare();
+        }
         // One write-watch asking for the copies that lie close together,
         // not one per copy.
         let ahead = self.refreshes.len() > 1;
@@ -6673,7 +6733,7 @@ impl Batch {
                 .refreshes
                 .iter()
                 .filter(|r| !r.0.unwatched())
-                .map(|r| (r.1, r.2))
+                .flat_map(|(_, ranges)| ranges.ranges().iter().copied())
                 .collect();
             crate::watch::ask_ahead(&ranges);
             PREPARING[0].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
@@ -6687,8 +6747,8 @@ impl Batch {
             let jobs: Vec<Box<dyn FnOnce() + Send>> = self
                 .refreshes
                 .drain(..)
-                .map(|(shadow, from, to)| {
-                    Box::new(move || Self::update(&shadow, from, to)) as Box<dyn FnOnce() + Send>
+                .map(|(shadow, ranges)| {
+                    Box::new(move || Self::update(&shadow, &ranges)) as Box<dyn FnOnce() + Send>
                 })
                 .collect();
             crate::shadow::wide_run(jobs);
@@ -6698,8 +6758,8 @@ impl Batch {
                 Ordering::Relaxed,
             );
         } else {
-            for (shadow, from, to) in self.refreshes.drain(..) {
-                Self::update(&shadow, from, to);
+            for (shadow, ranges) in self.refreshes.drain(..) {
+                Self::update(&shadow, &ranges);
             }
         }
         if ahead {
@@ -8823,6 +8883,57 @@ mod batch {
     // Batch::texture_due lives here; `mod tests` is already taken at the top of this file
     use super::Batch;
     use std::sync::Arc;
+
+    #[test]
+    fn disjoint_refreshes_leave_large_gaps_out_of_the_batch() {
+        use super::RefreshRanges;
+        use crate::watch::PAGE;
+
+        let mut ranges = RefreshRanges::new((8 * PAGE, 9 * PAGE));
+        ranges.add((PAGE, 2 * PAGE), true);
+        ranges.add((0, PAGE + 1), true);
+        ranges.add((8 * PAGE + 1, 10 * PAGE), true);
+        ranges.prepare();
+        assert_eq!(ranges.ranges(), &[(0, 2 * PAGE), (8 * PAGE, 10 * PAGE)]);
+
+        let mut legacy = RefreshRanges::new((8 * PAGE, 9 * PAGE));
+        legacy.add((0, PAGE), false);
+        legacy.prepare();
+        assert_eq!(legacy.ranges(), &[(0, 9 * PAGE)]);
+    }
+
+    #[test]
+    fn split_refresh_updates_the_reads_without_touching_gap_bytes() {
+        use super::RefreshRanges;
+        use crate::watch::PAGE;
+
+        if super::host().is_none() {
+            eprintln!("no D3D12 device; skipped");
+            return;
+        }
+        let mut source = vec![0x5a_u8; 3 * PAGE];
+        source[2 * PAGE..].fill(0xa5);
+        let base = source.as_ptr() as usize;
+        crate::shadow::register(base, base as u64, source.len() as u64);
+        let shadow = crate::shadow::find(base as u64, source.len() as u64).unwrap();
+        crate::shadow::unregister(base, base as u64);
+        let mut ranges = RefreshRanges::new((base, base + PAGE));
+        ranges.add((base + 2 * PAGE, base + 3 * PAGE), true);
+        ranges.prepare();
+
+        // SAFETY: a shared buffer of at least three pages stays live throughout the test.
+        unsafe {
+            let mut bytes = std::ptr::null_mut();
+            shadow.buffer.Map(0, None, Some(&mut bytes)).unwrap();
+            bytes.cast::<u8>().write_bytes(0x3c, source.len());
+            Batch::update(&shadow, &ranges);
+            let actual = std::slice::from_raw_parts(bytes.cast::<u8>(), source.len());
+            assert_eq!(&actual[..PAGE], &source[..PAGE]);
+            assert!(actual[PAGE..2 * PAGE].iter().all(|&byte| byte == 0x3c));
+            assert_eq!(&actual[2 * PAGE..], &source[2 * PAGE..]);
+            shadow.buffer.Unmap(0, None);
+        }
+    }
 
     #[test]
     fn a_texture_is_checked_once_per_submission() {

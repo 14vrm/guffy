@@ -47,9 +47,46 @@ impl RefreshCoverage {
     }
 }
 
+/// Merge overlapping or nearby ranges while retaining larger gaps.
+pub(crate) fn merge_with_gap(
+    ranges: &mut Vec<(usize, usize)>,
+    (mut from, mut to): (usize, usize),
+    gap: usize,
+) {
+    let first = ranges.partition_point(|&(_, end)| end.saturating_add(gap) < from);
+    let mut last = first;
+    while let Some(&(start, end)) = ranges.get(last) {
+        if start > to.saturating_add(gap) {
+            break;
+        }
+        from = from.min(start);
+        to = to.max(end);
+        last += 1;
+    }
+    if first == last {
+        ranges.insert(first, (from, to));
+    } else {
+        ranges[first] = (from, to);
+        ranges.drain(first + 1..last);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::RefreshCoverage;
+    use super::{RefreshCoverage, merge_with_gap};
+
+    #[test]
+    fn batch_ranges_keep_large_gaps_and_merge_when_bridged() {
+        let mut ranges = Vec::new();
+        for range in [(1_000, 1_100), (0, 10), (14, 20), (30, 50)] {
+            merge_with_gap(&mut ranges, range, 5);
+        }
+        assert_eq!(ranges, [(0, 20), (30, 50), (1_000, 1_100)]);
+        merge_with_gap(&mut ranges, (25, 28), 5);
+        assert_eq!(ranges, [(0, 50), (1_000, 1_100)]);
+        merge_with_gap(&mut ranges, (5, 6), 5);
+        assert_eq!(ranges, [(0, 50), (1_000, 1_100)]);
+    }
 
     #[test]
     fn nested_overlapping_and_disjoint_requests_are_tracked_per_copy() {

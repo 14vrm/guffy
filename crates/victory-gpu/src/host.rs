@@ -6721,9 +6721,44 @@ fn wide_refresh() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_REFRESH").is_some_and(|v| v == "1"))
 }
 
-/// A submission's refreshes not done yet, merged per buffer copy into the
-/// range that covers them: done before a step that writes title memory or
-/// gives a range to shaders, and before the lists run.
+fn split_refresh_spans() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SPLIT_REFRESH_SPANS").is_some_and(|v| v == "1"))
+}
+
+enum RefreshSpans {
+    Whole([(usize, usize); 1]),
+    Split(Vec<(usize, usize)>),
+}
+
+impl RefreshSpans {
+    fn new(from: usize, to: usize) -> Self {
+        if split_refresh_spans() {
+            Self::Split(vec![(from, to)])
+        } else {
+            Self::Whole([(from, to)])
+        }
+    }
+
+    fn add(&mut self, from: usize, to: usize) {
+        match self {
+            Self::Whole([(a, b)]) => (*a, *b) = ((*a).min(from), (*b).max(to)),
+            Self::Split(ranges) => {
+                crate::refresh_coverage::merge_with_gap(ranges, (from, to), 4 * crate::watch::PAGE);
+            }
+        }
+    }
+
+    fn ranges(&self) -> &[(usize, usize)] {
+        match self {
+            Self::Whole(range) => range,
+            Self::Split(ranges) => ranges,
+        }
+    }
+}
+
+/// Pending refreshes grouped by buffer copy. Flush before title writes,
+/// before exposing a copy to shaders, and before the lists run.
 ///
 /// Also the textures brought up to date in the submission so far: most
 /// lists of a world submission sample the same textures, and a texture in
@@ -6731,7 +6766,7 @@ fn wide_refresh() -> bool {
 /// once, it is checked again only after a step that writes title memory.
 #[derive(Default)]
 struct Batch {
-    refreshes: Vec<(std::sync::Arc<crate::shadow::Shadow>, usize, usize)>,
+    refreshes: Vec<(std::sync::Arc<crate::shadow::Shadow>, RefreshSpans)>,
     /// Where each copy (by address) is in `refreshes`: the list that makes
     /// the heap's buffers ready adds some 4,100 copies, and searching them
     /// for every refresh of a submission was tens of millions of
@@ -6747,12 +6782,12 @@ impl Batch {
         let key = std::sync::Arc::as_ptr(shadow) as usize;
         match self.index.get(&key) {
             Some(&at) => {
-                let r = &mut self.refreshes[at];
-                (r.1, r.2) = (r.1.min(address), r.2.max(end));
+                self.refreshes[at].1.add(address, end);
             }
             None => {
                 self.index.insert(key, self.refreshes.len());
-                self.refreshes.push((shadow.clone(), address, end));
+                self.refreshes
+                    .push((shadow.clone(), RefreshSpans::new(address, end)));
             }
         }
     }
@@ -6766,13 +6801,19 @@ impl Batch {
         else {
             return;
         };
-        let (shadow, from, to) = self.refreshes.swap_remove(at);
+        let (shadow, spans) = self.refreshes.swap_remove(at);
         // The last entry took its place.
         if let Some(moved) = self.refreshes.get(at) {
             self.index
                 .insert(std::sync::Arc::as_ptr(&moved.0) as usize, at);
         }
-        Self::update(&shadow, from, to);
+        Self::update_spans(&shadow, &spans);
+    }
+
+    fn update_spans(shadow: &crate::shadow::Shadow, spans: &RefreshSpans) {
+        for &(from, to) in spans.ranges() {
+            Self::update(shadow, from, to);
+        }
     }
 
     /// Brings `[from, to)` of a copy up to date, timed.
@@ -6811,7 +6852,7 @@ impl Batch {
                 .refreshes
                 .iter()
                 .filter(|r| !r.0.unwatched())
-                .map(|r| (r.1, r.2))
+                .flat_map(|r| r.1.ranges().iter().copied())
                 .collect();
             crate::watch::ask_ahead(&ranges);
             PREPARING[0].fetch_add(started.elapsed().as_micros() as u64, Ordering::Relaxed);
@@ -6825,8 +6866,8 @@ impl Batch {
             let jobs: Vec<Box<dyn FnOnce() + Send>> = self
                 .refreshes
                 .drain(..)
-                .map(|(shadow, from, to)| {
-                    Box::new(move || Self::update(&shadow, from, to)) as Box<dyn FnOnce() + Send>
+                .map(|(shadow, spans)| {
+                    Box::new(move || Self::update_spans(&shadow, &spans)) as Box<dyn FnOnce() + Send>
                 })
                 .collect();
             crate::shadow::wide_run(jobs);
@@ -6836,8 +6877,8 @@ impl Batch {
                 Ordering::Relaxed,
             );
         } else {
-            for (shadow, from, to) in self.refreshes.drain(..) {
-                Self::update(&shadow, from, to);
+            for (shadow, spans) in self.refreshes.drain(..) {
+                Self::update_spans(&shadow, &spans);
             }
         }
         if ahead {

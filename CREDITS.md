@@ -643,3 +643,9 @@ its existing shader translator.
 Per-heap texture remap delivery follows [Vice-Tay PR #371](https://github.com/TaynanGT/Vice-Tay/commit/bc44a9fc22c437d64e72f3e68e956e9c5cebe26d)
 at `bc44a9fc22c437d64e72f3e68e956e9c5cebe26d`. Bittersweet uses a bounded
 shared history with an independent cursor for each heap.
+
+### Disjoint buffer refresh ranges
+
+The submission refresh experiment adapts the range coalescing policy from
+[bymsec/victory-rx580 commit 9038fc0](https://github.com/bymsec/victory-rx580/commit/9038fc09aa88df529582bc2e16059a7b17675dc2).
+It retains bittersweet's flush boundaries, write watch and per-buffer serialization.

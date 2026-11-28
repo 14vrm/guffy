@@ -112,6 +112,10 @@ checks without starting the title, run `cargo run -p bittersweet -- doctor`.
 Experimental: `VICTORY_WINDOW_REUSE=1` reuses overlapping buffer copies.
 It stays off by default while memory use and rendering are compared.
 
+Experimental: `VICTORY_SPLIT_REFRESH_SPANS=1` skips large gaps between
+buffer refresh ranges. Compare frame preparation time and bytes copied
+with this setting enabled and disabled.
+
 For pipeline diagnostics, `VICTORY_NATIVE_COMPUTE=1` enables the experimental
 native compute creation method. Leave it unset for gameplay. The RX 7600
 test presented a black screen with it enabled.

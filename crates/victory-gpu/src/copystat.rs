@@ -130,8 +130,9 @@ pub(crate) enum C {
     WatchKnownViews,
     WatchAheadGuarded,
     RefreshGapBytes,
+    CopyPrefixBytes,
 }
-const COUNTERS: usize = C::RefreshGapBytes as usize + 1;
+const COUNTERS: usize = C::CopyPrefixBytes as usize + 1;
 static COUNT: [AtomicU64; COUNTERS] = [const { AtomicU64::new(0) }; COUNTERS];
 
 pub(crate) fn add(c: C, n: u64) {
@@ -1097,7 +1098,8 @@ pub(crate) fn log(frames: f64) {
          {:.1} submissions, snapshots {:.1} ms, {:.1} MB compared back; sparse reads {:.1} ms; \
          guards {:.1} ms; {:.1} MB copied whole (memory not watched); {:.1} frame waits \
          sleeping {:.1} ms (all threads); ranges of shaders that cannot store to buffers: \
-         {:.0} steps {:.1} MB left out; {:.1} MB skipped between refresh ranges",
+         {:.0} steps {:.1} MB left out; {:.1} MB skipped between refresh ranges; \
+         {:.1} MB already copied before sparse fallback",
         c[C::RecordCalls as usize],
         c[C::RecordNs as usize] / 1e6,
         ms(c[C::PipelineWaitUs as usize]),
@@ -1117,6 +1119,7 @@ pub(crate) fn log(frames: f64) {
         c[C::GpuWritesLeftOut as usize],
         mb(c[C::GpuWritesLeftOutBytes as usize]),
         mb(c[C::RefreshGapBytes as usize]),
+        mb(c[C::CopyPrefixBytes as usize]),
     );
     // Where the wall clock of a frame goes: the phases of a frame, the
     // processor time of the whole process, and what each submitting and

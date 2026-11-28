@@ -80,6 +80,9 @@ sections use the renderer's ordinary copy path and are excluded from GPU
 heap import. If file creation or mapping fails, the runtime uses its
 standard pagefile-backed section.
 
+When a guarded copy to host memory hits a hole, the sparse fallback resumes
+after the bytes already copied. It still zeroes unreadable guest pages.
+
 With the guard shortcut enabled, advance kernel queries omit ranges
 that start in an armed view. The refresh still checks the current guard
 state and falls back to the kernel if the view has been remapped.

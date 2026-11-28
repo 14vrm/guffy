@@ -883,6 +883,27 @@ mod tests {
 
     #[cfg(target_arch = "x86_64")]
     #[test]
+    fn direct_copy_reports_the_readable_prefix_before_a_hole() {
+        use windows_sys::Win32::System::Memory::*;
+
+        const PAGE: usize = 4096;
+        // SAFETY: the first page is committed and the second is reserved.
+        unsafe {
+            let base = VirtualAlloc(std::ptr::null(), PAGE * 2, MEM_RESERVE, PAGE_NOACCESS);
+            assert!(!base.is_null());
+            assert_eq!(VirtualAlloc(base, PAGE, MEM_COMMIT, PAGE_READWRITE), base);
+            base.cast::<u8>().write_bytes(0x5a, PAGE);
+            let mut out = vec![0xacu8; 2 * PAGE];
+            let copied = super::direct_copy::copy_prefix(out.as_mut_ptr(), base.cast(), out.len());
+            assert_ne!(VirtualFree(base, 0, MEM_RELEASE), 0);
+            assert_eq!(copied, PAGE);
+            assert!(out[..PAGE].iter().all(|&byte| byte == 0x5a));
+            assert!(out[PAGE..].iter().all(|&byte| byte == 0xac));
+        }
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
     #[ignore = "benchmark"]
     fn benchmark_direct_copy_vs_kernel_calls() {
         use std::time::Instant;
@@ -6810,13 +6831,13 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
     }
     #[cfg(feature = "diagnostics")]
     let moved = std::time::Instant::now();
-    let whole = read(src, dst, len);
+    let copied = read_prefix(src, dst, len);
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(
         crate::copystat::C::MoveUs,
         moved.elapsed().as_micros() as u64,
     );
-    if whole {
+    if copied == len {
         return;
     }
     // The copy failed: a source page is not there, or the destination is
@@ -6828,11 +6849,18 @@ pub(crate) fn copy_mapped(dst: *mut u8, src: *const u8, len: usize, title_dst: b
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(crate::copystat::C::Fallbacks, 1);
     #[cfg(feature = "diagnostics")]
+    if !title_dst && copied > 0 {
+        crate::copystat::add(crate::copystat::C::CopyPrefixBytes, copied as u64);
+    }
+    #[cfg(feature = "diagnostics")]
     let sparse = std::time::Instant::now();
+    let resume = if title_dst { 0 } else { copied };
+    let src = src.wrapping_add(resume);
+    let dst = dst.wrapping_add(resume);
     if !title_dst && len >= 64 << 10 {
-        read_sparse(src, dst, len);
+        read_sparse(src, dst, len - resume);
     } else {
-        read_pieces(src, dst, len);
+        read_pieces(src, dst, len - resume);
     }
     #[cfg(feature = "diagnostics")]
     crate::copystat::add(
@@ -6868,9 +6896,12 @@ fn read_sparse(src: *const u8, dst: *mut u8, len: usize) {
             crate::copystat::add(crate::copystat::C::Unmapped, n as u64);
             // SAFETY: this path is only used with a writable host destination.
             unsafe { to.write_bytes(0, n) };
-        } else if !read(at, to, n) {
+        } else {
+            let copied = read_prefix(at, to, n);
             // A mapping may change between query and read.
-            read_pieces(at, to, n);
+            if copied != n {
+                read_pieces(at.wrapping_add(copied), to.wrapping_add(copied), n - copied);
+            }
         }
         offset += n;
     }
@@ -6938,11 +6969,9 @@ mod direct_copy {
         "victory_try_copy_op:",
         "rep movsb",
         "victory_try_copy_end:",
-        "mov eax, 1",
-        "jmp victory_try_copy_done",
         "victory_try_copy_fault:",
-        "xor eax, eax",
-        "victory_try_copy_done:",
+        "mov rax, r8",
+        "sub rax, rcx",
         "pop rdi",
         "pop rsi",
         "ret",
@@ -6950,7 +6979,7 @@ mod direct_copy {
     );
 
     unsafe extern "C" {
-        fn victory_try_copy(dst: *mut u8, src: *const u8, len: usize) -> u8;
+        fn victory_try_copy(dst: *mut u8, src: *const u8, len: usize) -> usize;
         static victory_try_copy_op: u8;
         static victory_try_copy_end: u8;
         static victory_try_copy_fault: u8;
@@ -7028,27 +7057,44 @@ mod direct_copy {
     /// Any valid mapped bytes covered by `dst[..len]` and `src[..len]` must be
     /// safe for unsynchronized read/write of disjoint buffers.
     pub(super) unsafe fn try_copy(dst: *mut u8, src: *const u8, len: usize) -> bool {
+        // SAFETY: the caller supplies the same ranges to the prefix copy.
+        unsafe { copy_prefix(dst, src, len) == len }
+    }
+
+    /// Returns the bytes copied before the first inaccessible byte.
+    ///
+    /// # Safety
+    /// Mapped bytes of the two ranges must be disjoint and safe to access.
+    pub(super) unsafe fn copy_prefix(dst: *mut u8, src: *const u8, len: usize) -> usize {
         if len == 0 {
-            return true;
+            return 0;
         }
         if !install() {
-            return super::read_kernel(src, dst, len);
+            return if super::read_kernel(src, dst, len) {
+                len
+            } else {
+                0
+            };
         }
         // SAFETY: `victory_try_copy` preserves callee-saved registers and any
         // fault inside `victory_try_copy_op` jumps to `victory_try_copy_fault`.
-        unsafe { victory_try_copy(dst, src, len) != 0 }
+        unsafe { victory_try_copy(dst, src, len) }
     }
 }
 
 /// Copies `len` bytes from `src` to `dst` unless a source page is not
 /// readable.
 fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
+    read_prefix(src, dst, len) == len
+}
+
+fn read_prefix(src: *const u8, dst: *mut u8, len: usize) -> usize {
     #[cfg(target_arch = "x86_64")]
     if direct_copy_enabled() {
         // SAFETY: the caller owns the destination; the handler catches source faults.
-        return unsafe { direct_copy::try_copy(dst, src, len) };
+        return unsafe { direct_copy::copy_prefix(dst, src, len) };
     }
-    read_kernel(src, dst, len)
+    if read_kernel(src, dst, len) { len } else { 0 }
 }
 
 fn read_kernel(src: *const u8, dst: *mut u8, len: usize) -> bool {

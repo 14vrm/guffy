@@ -113,6 +113,22 @@ fn bind_pipeline<'a, T>(normal: &'a T, mesh_compute: Option<&'a T>, compute: boo
     }
 }
 
+fn binds_title_stage(mesh_fallback: bool, compute: bool, stage: &str) -> bool {
+    !mesh_fallback || compute == (stage == "mesh")
+}
+
+#[test]
+fn mesh_fallback_binds_each_title_stage_only_on_its_own_pass() {
+    assert!(binds_title_stage(true, true, "mesh"));
+    assert!(!binds_title_stage(true, false, "mesh"));
+    assert!(!binds_title_stage(true, true, "pixel"));
+    assert!(binds_title_stage(true, false, "pixel"));
+    assert!(binds_title_stage(false, false, "mesh"));
+    assert!(binds_title_stage(false, false, "pixel"));
+    assert!(binds_title_stage(false, false, "vertex"));
+    assert!(binds_title_stage(false, true, "compute"));
+}
+
 #[test]
 fn bind_pipeline_selects_mesh_compute_only_for_compute_binding() {
     assert_eq!(*bind_pipeline(&1, Some(&2), true), 2);
@@ -1080,7 +1096,9 @@ impl State {
             list.keep(&p.root);
         }
         for stage in &p.stages {
-            if compute && p.fallback.is_some() && stage.shader.stage != "mesh" {
+            // The fallback draw's vertex shader reads only the generated
+            // scratch records, bound separately by the draw path.
+            if !binds_title_stage(p.fallback.is_some(), compute, stage.shader.stage) {
                 continue;
             }
             let t = stage.translated();

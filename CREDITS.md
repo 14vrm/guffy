@@ -552,6 +552,8 @@ into one unmap under its existing range lock and keeps maps in input order.
 
 The mesh scratch allocation limit and lifetime accounting were developed
 in Bittersweet using the existing command-list pool and non-local heap.
+Bittersweet binds title mesh resources on the compute pass, then binds
+the title's pixel resources and the generated geometry on the draw pass.
 
 Mesh fallback recording-time profiling was added locally to measure direct
 and indirect command preparation on the Linux host.

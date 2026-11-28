@@ -24,6 +24,10 @@ pub(crate) fn compatible_view(words: [u32; 10]) -> bool {
         && words[2..4] == [0, 0]
 }
 
+pub(crate) fn compatible_gi_view(words: &[u32; 10]) -> bool {
+    words[1] == D3D12_UAV_DIMENSION_TEXTURE2D.0 as u32 && words[2..4] == [0, 0]
+}
+
 pub(crate) fn record(list: &HostList, texture: &ID3D12Resource) -> windows::core::Result<()> {
     let device = &crate::host::host()
         .ok_or_else(windows::core::Error::empty)?
@@ -74,6 +78,143 @@ pub(crate) fn record(list: &HostList, texture: &ID3D12Resource) -> windows::core
     Ok(())
 }
 
+/// Clear a complete, single-mip UAV texture to the optional GI stand-in.
+/// Restricting this to a view that covers the whole resource keeps the
+/// fallback from overwriting unrelated mips or array slices.
+pub(crate) fn record_gi_standin(
+    list: &HostList,
+    texture: &ID3D12Resource,
+    format: u32,
+    rgba: [f32; 4],
+) -> windows::core::Result<bool> {
+    let d = unsafe { texture.GetDesc() };
+    if d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || d.DepthOrArraySize != 1
+        || d.MipLevels != 1
+        || d.SampleDesc.Count != 1
+        || !d.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+    {
+        return Ok(false);
+    }
+    let (values, float) = match format {
+        42 => ([pack_r9g9b9e5(rgba), 0, 0, 0], false),
+        2 | 10 | 11 | 24 | 26 | 28 | 87 => (rgba.map(f32::to_bits), true),
+        _ => return Ok(false),
+    };
+    let host = crate::host::host().ok_or_else(windows::core::Error::empty)?;
+    unsafe {
+        let heap = |flags| -> windows::core::Result<ID3D12DescriptorHeap> {
+            host.device
+                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+                    NumDescriptors: 1,
+                    Flags: flags,
+                    ..Default::default()
+                })
+        };
+        let gpu = heap(D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE)?;
+        let cpu = heap(D3D12_DESCRIPTOR_HEAP_FLAG_NONE)?;
+        let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+            Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT(format as i32),
+            ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+            ..Default::default()
+        };
+        let cpu_at = cpu.GetCPUDescriptorHandleForHeapStart();
+        host.device
+            .CreateUnorderedAccessView(texture, None, Some(&desc), cpu_at);
+        host.device.CreateUnorderedAccessView(
+            texture,
+            None,
+            Some(&desc),
+            gpu.GetCPUDescriptorHandleForHeapStart(),
+        );
+        let barrier = D3D12_RESOURCE_BARRIER {
+            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+            Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+            Anonymous: D3D12_RESOURCE_BARRIER_0 {
+                UAV: ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                    pResource: std::mem::transmute_copy(texture),
+                }),
+            },
+        };
+        list.keep(&gpu);
+        list.keep(&cpu);
+        list.keep(texture);
+        list.list.SetDescriptorHeaps(&[Some(gpu.clone())]);
+        list.list.ResourceBarrier(std::slice::from_ref(&barrier));
+        let gpu_at = gpu.GetGPUDescriptorHandleForHeapStart();
+        if float {
+            list.list.ClearUnorderedAccessViewFloat(
+                gpu_at,
+                cpu_at,
+                texture,
+                &values.map(f32::from_bits),
+                &[],
+            );
+        } else {
+            list.list
+                .ClearUnorderedAccessViewUint(gpu_at, cpu_at, texture, &values, &[]);
+        }
+        list.list.ResourceBarrier(&[barrier]);
+    }
+    Ok(true)
+}
+
+pub(crate) fn gi_standin_color() -> Option<[f32; 4]> {
+    static COLOR: OnceLock<Option<[f32; 4]>> = OnceLock::new();
+    *COLOR.get_or_init(|| {
+        let raw = std::env::var("VICTORY_GI_STANDIN").ok()?;
+        let raw = raw.trim();
+        let color = match raw {
+            "" | "0" | "off" | "false" => None,
+            "1" | "on" | "true" => Some([0.04, 0.05, 0.07, 1.0]),
+            _ => {
+                let values: Vec<f32> = raw
+                    .split(',')
+                    .map(str::trim)
+                    .map(str::parse)
+                    .collect::<Result<_, _>>()
+                    .ok()?;
+                match values.as_slice() {
+                    [v] if v.is_finite() && *v >= 0.0 => Some([*v, *v, *v, 1.0]),
+                    [r, g, b] if [r, g, b].iter().all(|v| v.is_finite() && **v >= 0.0) => {
+                        Some([*r, *g, *b, 1.0])
+                    }
+                    _ => None,
+                }
+            }
+        };
+        if let Some(color) = color {
+            tracing::info!(?color, "VICTORY_GI_STANDIN active for final-gather outputs");
+        }
+        color
+    })
+}
+
+fn pack_r9g9b9e5(rgb: [f32; 4]) -> u32 {
+    const MAX: f32 = 65_408.0;
+    let [r, g, b] = [rgb[0], rgb[1], rgb[2]];
+    let [r, g, b] = [r, g, b].map(|v| {
+        if v.is_finite() {
+            v.clamp(0.0, MAX)
+        } else {
+            0.0
+        }
+    });
+    let max = r.max(g).max(b);
+    if max == 0.0 {
+        return 0;
+    }
+    let mut exponent = (max.log2().floor() as i32).max(-16) + 16;
+    let mut scale = 2.0_f32.powi(exponent - 15 - 9);
+    if (max / scale + 0.5).floor() as i32 == 512 {
+        exponent += 1;
+        scale *= 2.0;
+    }
+    let quantize = |v: f32| ((v / scale + 0.5).floor() as u32).min(511);
+    quantize(r) | (quantize(g) << 9) | (quantize(b) << 18) | ((exponent.clamp(0, 31) as u32) << 27)
+}
+
 pub(crate) fn compatible_texture(d: &D3D12_RESOURCE_DESC) -> bool {
     d.Format == DXGI_FORMAT_R32_UINT
         && d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
@@ -81,6 +222,23 @@ pub(crate) fn compatible_texture(d: &D3D12_RESOURCE_DESC) -> bool {
         && d.MipLevels == 1
         && d.SampleDesc.Count == 1
         && d.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
+}
+
+#[cfg(test)]
+mod gi_tests {
+    #[test]
+    fn packs_rgb9e5_light_values() {
+        assert_eq!(super::pack_r9g9b9e5([0.0; 4]), 0);
+        let packed = super::pack_r9g9b9e5([1.0; 4]);
+        let exponent = (packed >> 27) as i32;
+        let mantissa = packed & 0x1ff;
+        let decoded = mantissa as f32 * 2.0_f32.powi(exponent - 15 - 9);
+        assert!((decoded - 1.0).abs() < 0.01);
+        assert_eq!(
+            super::pack_r9g9b9e5([f32::NAN, f32::INFINITY, -1.0, 0.0]),
+            0
+        );
+    }
 }
 
 #[cfg(all(test, feature = "diagnostics"))]

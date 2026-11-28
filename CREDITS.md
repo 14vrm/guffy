@@ -339,6 +339,13 @@ The constant indirect-light fallback adapts the screen-probe binding in
 `ed1d879bfe9244ebd4c35992e156e38b6da87740`, credited there to Belobug.
 This port uses an ordered D3D12 UAV clear through VKD3D-Proton.
 
+The optional final-gather GI stand-in adapts
+[victory-rx580 commit `d9f33f5`](https://github.com/bymsec/victory-rx580/commit/d9f33f5fe002ebb7ca02ff3973e1029c40125407).
+It is restricted to the two identified final-gather shader hashes, requires
+`VICTORY_GI_STANDIN`, and only clears whole single-mip 2D UAV views with
+supported formats. Native ray tracing and all other compute passes are left
+unchanged. The adaptation uses the existing D3D12 resource-state tracking.
+
 ## RAM pressure cache cleanup
 
 System-memory caches now become eligible for cleanup sooner when available RAM

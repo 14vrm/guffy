@@ -2192,8 +2192,68 @@ impl State {
         }
         if x != 0 && y != 0 && z != 0 {
             self.ambient_resolve(list, p);
+            self.gi_standin(list, p);
         }
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn gi_standin(&mut self, list: &HostList, p: &HostPipeline) {
+        const FINAL_GATHER: [&str; 2] = ["2dc364df5d3278b8", "940c2635dc1312f4"];
+        let Some(color) = crate::ambient::gi_standin_color() else {
+            return;
+        };
+        let Some(stage) = p.stages.first().filter(|stage| {
+            FINAL_GATHER.contains(&stage.shader.hash.as_str())
+        }) else {
+            return;
+        };
+        let outputs: Vec<_> = stage
+            .translated()
+            .used
+            .iter()
+            .filter(|used| {
+                used.kind == ResourceType::Uav
+                    && used.root == RootType::Table
+                    && used.dwords == 8
+                    && matches!(used.lower_bound, 32 | 36)
+            })
+            .filter_map(|used| {
+                let Some(Root::Table(table)) = self
+                    .roots_ref(true)
+                    .get(usize::from(used.slot))
+                else {
+                    return None;
+                };
+                let handle = table.checked_add(u64::from(used.table_offset_dwords) * 4)?;
+                let View::Unordered(resource, _, Some(desc)) = crate::descriptor::view(handle)?
+                else {
+                    return None;
+                };
+                (resource != 0 && desc[1] == D3D12_UAV_DIMENSION_TEXTURE2D.0 as u32)
+                    .then_some((resource as This, desc[0], desc))
+            })
+            .collect();
+        for (resource, format, desc) in outputs {
+            if !crate::ambient::compatible_gi_view(&desc) {
+                continue;
+            }
+            let Some(copy) = crate::resource::host_copy(resource) else {
+                continue;
+            };
+            crate::list::ensure_state(
+                list,
+                resource,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0 as u32,
+            );
+            match crate::ambient::record_gi_standin(list, &copy.texture, format, color) {
+                Ok(true) => {
+                    self.host_heaps = [usize::MAX; 2];
+                    once!(format, "GI stand-in cleared a final-gather output");
+                }
+                Ok(false) => {}
+                Err(error) => once!(%error, "GI stand-in could not clear a final-gather output"),
+            }
+        }
     }
 
     fn ambient_resolve(&mut self, list: &HostList, p: &HostPipeline) {

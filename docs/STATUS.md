@@ -183,6 +183,16 @@ microseconds with a full sort. Selecting 4,096 took 95 to 108
 microseconds, down from 494 to 542. The selected slots and their
 priority order matched. These timings measure queue selection only.
 
+The warmed build with bounded selection and early staging reached the
+155-second test limit without a memory stop or logged GPU fault. It had
+staged 1,674 indexed slots by a 25 fps loading sample and recorded 22,609
+indexed uploads (1,011 MB) over the run. Roughly 28,150 slots remained
+queued in the last world sample. The 16 world samples had a median of
+0.7 fps, with about 1,263 ms per frame on buffer copies and 43 ms on the
+GPU. A late frame showed Lucia's face with visible material and lighting
+artifacts. Different run lengths and starting memory limit comparison
+with the full-sort build.
+
 ## Validation: 2026-11-27
 
 The merged RX 5700 build reached the first 3D cutscene and presented

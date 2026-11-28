@@ -294,3 +294,33 @@ fn the_buffer_fits_its_regions() {
         assert_eq!(r.index_bytes, i);
     }
 }
+
+#[test]
+fn parallel_batches_keep_order_and_skip_only_records_that_do_not_fit() {
+    let Some(device) = device() else { return };
+    let layout = layout(0);
+    let mut regions = regions(&layout);
+    regions.capacity = 67;
+    let records = 70;
+    let draws = records * COMPUTE_STRIDE;
+    let mut args = [1u32; 70 * 3];
+    args[63 * 3] = 8;
+    let data = 0x1_0000_0000;
+    let words = run(
+        &device,
+        &args,
+        (records, 12),
+        Some(69),
+        |_| plan((records, 12, true), &layout, &regions, false, data, draws),
+        ((draws + records * draw_stride(false)) / 4) as usize,
+    );
+    let mut used = 0;
+    for i in 0..records as usize {
+        let g = u32::from(i != 63 && i < 68);
+        let command = &words[i * 10..][..10];
+        assert_eq!(command[0], used * layout.bytes(1)[0] as u32, "record {i}");
+        assert_eq!(command[7..10], [g, 1, 1], "record {i}");
+        used += g;
+    }
+    assert_eq!(used, regions.capacity);
+}

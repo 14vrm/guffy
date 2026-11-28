@@ -3,7 +3,7 @@
 //! the (clamped) records into two command lists for `ExecuteIndirect`:
 //!
 //! * for the mesh program run as compute: per record, the addresses of its
-//!   `u0`-`u2` (root UAVs) in one buffer, then its dispatch;
+//!   `u0`-`u2` (root UAVs) in one buffer, then its grid constant and dispatch;
 //! * for the draw: per record, the address of its vertex records (`t0`),
 //!   then an indexed draw of its triangles (or, for programs with
 //!   per-primitive outputs, an unindexed draw of three vertices per
@@ -19,7 +19,9 @@
 //! clamp ([`crate::indirect`]).
 //!
 //! shortcut: the buffer holds [`BYTES`] of output; records past it run
-//! empty. The pass runs in one thread, so very long record lists cost.
+//! empty. Each workgroup loads and writes a batch of records in parallel.
+//! Scratch admission is ordered so a record that does not fit cannot evict
+//! a later, smaller record.
 
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
@@ -72,47 +74,78 @@ uint2 at(uint2 base, uint offset) {
     uint lo = base.x + offset;
     return uint2(lo, base.y + (lo < base.x ? 1u : 0u));
 }
-[numthreads(1, 1, 1)]
-void main() {
+uint groups(uint3 grid) {
+    if (any(grid == 0u) || any(grid > 65535u)) return 0;
+    uint xy = grid.x * grid.y;
+    return xy <= (1u << 22) / grid.z ? xy * grid.z : 0;
+}
+void emit_record(uint i, uint3 grid, uint used, uint g) {
+    if (g == 0) grid = uint3(0, 1, 1);
+    uint c = i * 10;
+    uint2 vertex = at(vertices, used * vertex_bytes);
+    uint2 index = at(indices, used * primitives * 12);
+    uint2 prim = at(prims, used * prim_bytes);
+    commands[c] = vertex.x;
+    commands[c + 1] = vertex.y;
+    commands[c + 2] = index.x;
+    commands[c + 3] = index.y;
+    commands[c + 4] = prim.x;
+    commands[c + 5] = prim.y;
+    commands[c + 6] = grid.x | (grid.y << 16);
+    commands[c + 7] = grid.x;
+    commands[c + 8] = grid.y;
+    commands[c + 9] = grid.z;
+    uint first = used * primitives * 3;
+    uint d = draws / 4 + i * (expanded != 0 ? 6 : 8);
+    commands[d] = vertex.x;
+    commands[d + 1] = vertex.y;
+    commands[d + 2] = primitives * 3 * g;
+    commands[d + 3] = 1;
+    commands[d + 4] = first;
+    commands[d + 5] = 0;
+    if (expanded == 0) {
+        commands[d + 6] = 0;
+        commands[d + 7] = 0;
+    }
+}
+
+// One group shares the next free output slot. A rejected record leaves
+// that slot unchanged, matching the serial converter's packing.
+groupshared uint sizes[64];
+groupshared uint starts[64];
+[numthreads(64, 1, 1)]
+void main(uint lane : SV_GroupIndex) {
     uint n = counted != 0 ? min(count.Load(0), records) : records;
-    // Groups of the records so far: where the next record's output starts.
+    if (records == 1) {
+        if (lane == 0) {
+            uint3 grid = n != 0 ? args.Load3(0) : uint3(0, 0, 0);
+            uint g = groups(grid);
+            emit_record(0, grid, 0, g <= capacity ? g : 0);
+        }
+        return;
+    }
+
     uint used = 0;
-    for (uint i = 0; i < records; i++) {
+    for (uint first = 0; first < records; first += 64) {
+        uint i = first + lane;
         uint3 grid = i < n ? args.Load3(i * stride) : uint3(0, 0, 0);
-        uint g = 0;
-        if (all(grid > 0u) && all(grid <= 65535u)) {
-            uint xy = grid.x * grid.y;
-            if (xy <= min(capacity - used, 1u << 22) / grid.z)
-                g = xy * grid.z;
+        sizes[lane] = groups(grid);
+        GroupMemoryBarrierWithGroupSync();
+        if (lane == 0) {
+            uint end = min(64u, records - first);
+            for (uint j = 0; j < end; j++) {
+                uint g = sizes[j];
+                starts[j] = used;
+                if (g <= capacity - used) {
+                    used += g;
+                } else {
+                    sizes[j] = 0;
+                }
+            }
         }
-        if (g == 0) grid = uint3(0, 1, 1);
-        uint c = i * 10;
-        uint2 vertex = at(vertices, used * vertex_bytes);
-        uint2 index = at(indices, used * primitives * 12);
-        uint2 prim = at(prims, used * prim_bytes);
-        commands[c] = vertex.x;
-        commands[c + 1] = vertex.y;
-        commands[c + 2] = index.x;
-        commands[c + 3] = index.y;
-        commands[c + 4] = prim.x;
-        commands[c + 5] = prim.y;
-        commands[c + 6] = grid.x | (grid.y << 16);
-        commands[c + 7] = grid.x;
-        commands[c + 8] = grid.y;
-        commands[c + 9] = grid.z;
-        uint first = used * primitives * 3;
-        uint d = draws / 4 + i * (expanded != 0 ? 6 : 8);
-        commands[d] = vertex.x;
-        commands[d + 1] = vertex.y;
-        commands[d + 2] = primitives * 3 * g;
-        commands[d + 3] = 1;
-        commands[d + 4] = first;
-        commands[d + 5] = 0;
-        if (expanded == 0) {
-            commands[d + 6] = 0;
-            commands[d + 7] = 0;
-        }
-        used += g;
+        GroupMemoryBarrierWithGroupSync();
+        if (i < records) emit_record(i, grid, starts[lane], sizes[lane]);
+        GroupMemoryBarrierWithGroupSync();
     }
 }
 "#;

@@ -43,6 +43,9 @@ repository.
   scratch in X-fastest order. Experimental `DispatchMeshX` indirect argument
   handling follows Belobug/VIctory-Belobug-AMD commit `63af596697f0`
   (GPL-3.0-or-later). The console record layout remains unverified.
+- Bittersweet: process mesh argument reads and command writes in parallel,
+  preserving ordered allocation from the shared scratch budget. Reuse the
+  fallback's argument validation and narrow its buffer refresh range.
 
 - [Belobug/VIctory-Belobug-AMD PR #70](https://github.com/Belobug/VIctory-Belobug-AMD/pull/70),
   head `98ec4ec1805bfd0428221dd133e1cabdd6ceaec1`: partial shader-translator

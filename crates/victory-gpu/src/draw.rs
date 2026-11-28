@@ -25,7 +25,7 @@ use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 
 // Optional CPU recording-time measurements for the emulated mesh path.
-static MESH_PROFILE: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static MESH_PROFILE: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
 // Separate from timing because locking on every draw distorts the timings.
 // This is opt-in and counts pipeline names, including their pixel shader.
@@ -101,7 +101,7 @@ impl Drop for MeshProfile {
     }
 }
 
-pub(crate) fn take_mesh_profile() -> [u64; 4] {
+pub(crate) fn take_mesh_profile() -> [u64; 6] {
     std::array::from_fn(|i| MESH_PROFILE[i].swap(0, Ordering::Relaxed))
 }
 
@@ -2855,6 +2855,13 @@ impl State {
             ));
             return false;
         }
+        if kind == MESH && let Some(fallback) = &p.fallback {
+            if mesh_test() == 1 || !mesh_kept(self.pipeline) {
+                why("mesh draws are switched off (VICTORY_MESH_TEST=skip)");
+                return false;
+            }
+            return self.indirect_mesh_fallback(list, p, fallback, (stride, max, arguments, count));
+        }
         let len = u64::from(stride) * u64::from(max.max(1));
         let Some(args) = crate::shadow::find_any(arguments, len) else {
             why("arguments outside title buffers");
@@ -2870,13 +2877,6 @@ impl State {
             },
             None => None,
         };
-        if kind == MESH && let Some(fallback) = &p.fallback {
-            if mesh_test() == 1 || !mesh_kept(self.pipeline) {
-                why("mesh draws are switched off (VICTORY_MESH_TEST=skip)");
-                return false;
-            }
-            return self.indirect_mesh_fallback(list, p, fallback, (stride, max, arguments, count));
-        }
         let Some(signature) = matches!(kind, DRAW | INDEXED | DISPATCH | MESH)
             .then(|| host_signature(kind, stride))
             .flatten()
@@ -3093,14 +3093,20 @@ impl State {
             return false;
         }
         let (Ok(compute_offset), Ok(index_bytes)) = (u32::try_from(compute_bytes), u32::try_from(regions.index_bytes)) else { return false };
-        let len = u64::from(stride) * u64::from(records);
-        let Some(args) = crate::shadow::find_any(arguments, len) else { return false };
+        let record_bytes = u64::from(stride) * u64::from(records - 1) + 12;
+        if !arguments.is_multiple_of(4) || count.is_some_and(|at| !at.is_multiple_of(4)) {
+            once!(pipeline = %p.name, "indirect mesh argument or count buffer is not dword aligned");
+            return false;
+        }
+        let refresh = MeshProfile::start(4);
+        let Some(args) = crate::shadow::find_any(arguments, record_bytes) else { return false };
         let count_shadow = match count {
             Some(address) => match crate::shadow::find_any(address, 4) { Some(shadow) => Some((shadow, address)), None => return false },
             None => None,
         };
-        args.refresh(list, arguments, len);
+        args.refresh(list, arguments, record_bytes);
         if let Some((shadow, at)) = &count_shadow { shadow.refresh(list, *at, 4); }
+        drop(refresh);
         let (Some(data), Some(commands)) = (list.mesh_scratch(regions.bytes), list.indirect_scratch(command_bytes)) else { return false };
         // The mesh converter overwrites the same scratch used by the
         // ordinary argument clamp, invalidating any cached records.

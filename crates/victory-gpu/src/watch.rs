@@ -462,11 +462,72 @@ pub(crate) fn writes(start: usize, end: usize, guarded: bool) -> Option<(u64, Ve
 /// Guarded blocks of view memory.
 const BLOCK: usize = PAGE;
 
+/// Sorted and disjoint half-open runs of clean blocks.
+#[derive(Default)]
+struct CleanBlocks(BTreeMap<usize, usize>);
+
+impl CleanBlocks {
+    fn insert(&mut self, mut start: usize, mut end: usize) {
+        if let Some((&from, &to)) = self.0.range(..=start).next_back()
+            && to >= start
+        {
+            start = from;
+            end = end.max(to);
+        }
+        while let Some((&from, &to)) = self.0.range(start..=end).next() {
+            self.0.remove(&from);
+            end = end.max(to);
+        }
+        self.0.insert(start, end);
+    }
+
+    fn remove(&mut self, start: usize, end: usize) {
+        if start == end {
+            return;
+        }
+        if let Some((&from, &to)) = self.0.range(..start).next_back()
+            && to > start
+        {
+            self.0.insert(from, start);
+            if to > end {
+                self.0.insert(end, to);
+                return;
+            }
+        }
+        while let Some((&from, &to)) = self.0.range(start..end).next() {
+            self.0.remove(&from);
+            if to > end {
+                self.0.insert(end, to);
+                break;
+            }
+        }
+    }
+
+    fn gaps(&self, first: usize, last: usize) -> Vec<(usize, usize)> {
+        let mut gaps = Vec::new();
+        let mut at = self
+            .0
+            .range(..first)
+            .next_back()
+            .map_or(first, |(_, &to)| first.max(to));
+        for (&from, &to) in self.0.range(first..last) {
+            if at < from {
+                gaps.push((at, from));
+            }
+            at = at.max(to);
+        }
+        if at < last {
+            gaps.push((at, last));
+        }
+        gaps
+    }
+}
+
 struct Guards {
     /// Blocks we made read-only.
     protected: BTreeSet<usize>,
     /// Of those, the ones not written since a copy took them.
-    clean: BTreeSet<usize>,
+    clean: CleanBlocks,
     /// Blocks already copied as zeros. While they remain wholly uncommitted,
     /// the copy can skip hundreds of MB of failing kernel reads per world frame.
     absent: BTreeSet<usize>,
@@ -474,7 +535,7 @@ struct Guards {
 
 static GUARDS: Mutex<Guards> = Mutex::new(Guards {
     protected: BTreeSet::new(),
-    clean: BTreeSet::new(),
+    clean: CleanBlocks(BTreeMap::new()),
     absent: BTreeSet::new(),
 });
 
@@ -543,48 +604,37 @@ impl Guards {
 
 fn read_guarded(g: &mut Guards, first: usize, last: usize) -> Vec<usize> {
     let mut written = Vec::new();
-    let mut run: Option<usize> = None;
-    // The range's clean blocks, in order: read off the set in one pass,
-    // not looked up one block at a time. A frame asks about some 10 GB of
-    // view memory, 150,000 blocks, nearly all clean: the lookups were most
-    // of the 60-90 ms a frame of "guards" (run 54). What the loop adds to
-    // the set meanwhile is the block it stands at or ones before it.
-    let clean: Vec<usize> = g.clean.range(first..last).copied().collect();
-    if clean.len() == last - first {
-        // Nothing written, mapped or new since the range was last taken.
-        return written;
-    }
-    let mut next_clean = 0;
     let mut uncommitted_until = first;
-    for block in first..=last {
-        while next_clean < clean.len() && clean[next_clean] < block {
-            next_clean += 1;
-        }
-        let is_clean = next_clean < clean.len() && clean[next_clean] == block;
-        let mut open = block < last && !is_clean;
-        if open && g.absent.contains(&block) {
-            // Ordinary commits need no runtime mapping notification. Reuse
-            // this asking's query for the following blocks in the same region.
-            if block >= uncommitted_until {
-                uncommitted_until = uncommitted_end(block);
+    for (from, to) in g.clean.gaps(first, last) {
+        let mut run = None;
+        for block in from..to {
+            let mut open = true;
+            if g.absent.contains(&block) {
+                // An ordinary commit may arrive without a mapping notice.
+                if block >= uncommitted_until {
+                    uncommitted_until = uncommitted_end(block);
+                }
+                open = block >= uncommitted_until;
+                if open {
+                    g.absent.remove(&block);
+                }
             }
-            open = block >= uncommitted_until;
             if open {
-                g.absent.remove(&block);
+                written.extend(block * BLOCK / PAGE..(block + 1) * BLOCK / PAGE);
+                if g.protected.contains(&block) {
+                    // Written through the runtime, still read-only.
+                    g.clean.insert(block, block + 1);
+                } else {
+                    run.get_or_insert(block);
+                    continue;
+                }
+            }
+            if let Some(start) = run.take() {
+                protect(g, start, block);
             }
         }
-        if open {
-            written.extend(block * BLOCK / PAGE..(block + 1) * BLOCK / PAGE);
-            if g.protected.contains(&block) {
-                // Written through the runtime, still read-only.
-                g.clean.insert(block);
-            } else {
-                run.get_or_insert(block);
-                continue;
-            }
-        }
-        if let Some(from) = run.take() {
-            protect(g, from, block);
+        if let Some(start) = run {
+            protect(g, start, to);
         }
     }
     written
@@ -653,7 +703,7 @@ fn protect(g: &mut Guards, from: usize, to: usize) {
     };
     let note = |g: &mut Guards, from: usize, to: usize| {
         g.protected.extend(from..to);
-        g.clean.extend(from..to);
+        g.clean.insert(from, to);
     };
     if set(from, to) {
         note(g, from, to);
@@ -688,14 +738,11 @@ fn uncommitted_end(block: usize) -> usize {
 /// notes them written; true if any was guarded.
 fn open(g: &mut Guards, start: usize, end: usize) -> bool {
     use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect};
-    let blocks: Vec<usize> = g
-        .protected
-        .range(start / BLOCK..end.div_ceil(BLOCK))
-        .copied()
-        .collect();
+    let range = start / BLOCK..end.div_ceil(BLOCK);
+    g.clean.remove(range.start, range.end);
+    let blocks: Vec<usize> = g.protected.range(range).copied().collect();
     for &block in &blocks {
         g.protected.remove(&block);
-        g.clean.remove(&block);
         let mut old = 0;
         // SAFETY: a block we made read-only.
         unsafe { VirtualProtect((block * BLOCK) as *const _, BLOCK, PAGE_READWRITE, &mut old) };
@@ -940,10 +987,10 @@ pub fn title_memory_remapped(at: usize, len: usize) {
     for block in absent {
         g.absent.remove(&block);
     }
+    g.clean.remove(range.start, range.end);
     let blocks: Vec<usize> = g.protected.range(range).copied().collect();
     for block in blocks {
         g.protected.remove(&block);
-        g.clean.remove(&block);
     }
 }
 
@@ -1013,10 +1060,37 @@ mod tests {
     const MEM_WRITE_WATCH: u32 = 0x20_0000;
 
     #[test]
+    fn clean_block_runs_match_a_page_bitmap_after_writes_and_remaps() {
+        let mut clean = CleanBlocks::default();
+        let mut pages = [false; 96];
+        let mut seed = 0x510be5u32;
+        for step in 0..1000 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let start = seed as usize % pages.len();
+            let end = start + 1 + (seed >> 16) as usize % (pages.len() - start);
+            if step % 3 != 0 {
+                clean.insert(start, end);
+                pages[start..end].fill(true);
+            } else {
+                clean.remove(start, end);
+                pages[start..end].fill(false);
+            }
+            let first = start / 2;
+            let last = (end + pages.len()) / 2;
+            let dirty: Vec<_> = clean
+                .gaps(first, last)
+                .into_iter()
+                .flat_map(|(from, to)| from..to)
+                .collect();
+            assert_eq!(dirty, (first..last).filter(|&i| !pages[i]).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
     fn ahead_queries_leave_armed_views_for_the_guard_path() {
         let mut guarded = Guards {
             protected: BTreeSet::from([2]),
-            clean: BTreeSet::new(),
+            clean: CleanBlocks(BTreeMap::new()),
             absent: BTreeSet::from([3]),
         };
         let ranges = [
@@ -1041,11 +1115,11 @@ mod tests {
     fn a_guarded_query_reuses_only_armed_views() {
         let mut g = Guards {
             protected: BTreeSet::from([1, 2]),
-            clean: BTreeSet::from([1, 2]),
+            clean: CleanBlocks(BTreeMap::from([(1, 3)])),
             absent: BTreeSet::from([3]),
         };
         assert_eq!(g.read_if_armed(1, 3), Some(vec![]));
-        g.clean.remove(&2);
+        g.clean.remove(2, 3);
         assert_eq!(g.read_if_armed(1, 3), Some(vec![2]));
         assert_eq!(g.read_if_armed(1, 3), Some(vec![]));
         assert_eq!(g.read_if_armed(3, 4), None);

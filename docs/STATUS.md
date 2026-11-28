@@ -26,6 +26,16 @@ The median number of write-watch queries was slightly higher in the
 new trial, and median frame rate remained 0.4 fps. Scene mix and cache
 state differed, so these runs do not establish a sustained speedup.
 
+A further RX 5700 run used contiguous clean-page tracking and enabled
+`VICTORY_GUARD_FAST=1` alongside the previous options. It rendered the
+cutscene, peaked at 5,169 MiB of VRAM, and recorded samples through
+264 seconds. No GPU reset or OOM was logged. Across 11 late samples with
+no pending pipelines, median frame preparation was 1,361 ms and the
+reported median frame rate was 0.5 fps. Median write-watch time rose to
+448 ms despite the guarded path serving most lookups. The change in
+settings and scene mix prevents attributing the timing differences to
+clean-page tracking alone.
+
 ## Latest validation: 2026-11-28
 
 With `VICTORY_AMBIENT=1` and the ray-tracing structure builder off, the

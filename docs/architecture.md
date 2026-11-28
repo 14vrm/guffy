@@ -143,6 +143,10 @@ Host compositor, depth and indirect-mesh helpers serialize their root signatures
 They do not require Wine's HLSL compiler to embed root-signature attributes.
 The indirect-mesh converter reads its input buffers as SRVs and writes
 structured dwords to a UAV. Wine compiles that combination.
+Guarded view refreshes store contiguous clean blocks as ranges. A write
+or remap removes its coverage. The next refresh inspects only the gaps
+and guards the changed blocks again.
+
 With `VICTORY_KEEP_COPY_WATCH=1`, the submission retains its write-watch
 snapshot across movie uploads and guest copies with known ranges. A
 movie upload reads title memory into a host buffer. A completed guest

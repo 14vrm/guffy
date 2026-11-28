@@ -37,6 +37,9 @@ repository.
 
 ## Adaptations on main
 
+- Bittersweet: track clean guarded pages as ranges so refreshes visit only
+  gaps in clean coverage.
+
 - Bittersweet: preserve submission write-watch coverage across known guest
   copies and movie upload reads.
 

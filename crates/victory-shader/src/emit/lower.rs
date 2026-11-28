@@ -5908,6 +5908,26 @@ impl<'a> Lower<'a> {
                 };
                 (self.s.m.bin(c, op, a, b), None)
             }
+            // Pack the low or high halfword from each source. The first
+            // source supplies bits 0..15 and the second supplies bits 16..31.
+            "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16" => {
+                let (a, b) = (src32(self, 0)?, src32(self, 1)?);
+                let k16 = self.s.m.i32(16);
+                let low = self.s.m.i32(0xffff);
+                let a = if name == "s_pack_hh_b32_b16" {
+                    self.s.m.bin(c, Bin::LShr, a, k16)
+                } else {
+                    a
+                };
+                let a = self.s.m.bin(c, Bin::And, a, low);
+                let b = if name == "s_pack_ll_b32_b16" {
+                    self.s.m.bin(c, Bin::Shl, b, k16)
+                } else {
+                    let high = self.s.m.i32(0xffff_0000);
+                    self.s.m.bin(c, Bin::And, b, high)
+                };
+                (self.s.m.bin(c, Bin::Or, a, b), None)
+            }
             "s_lshl1_add_u32" | "s_lshl2_add_u32" | "s_lshl3_add_u32" | "s_lshl4_add_u32" => {
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
                 let k = self.s.m.i32(u32::from(name.as_bytes()[6] - b'0'));
@@ -12499,6 +12519,8 @@ fn interp_mode(kind: Barycentric) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
+    use crate::ir::Reg;
+
     #[test]
     fn compute_mesh_keeps_its_output_layout_beyond_native_limit() {
         assert!(!super::clamp_mesh_outputs(true, false));
@@ -12562,6 +12584,32 @@ mod tests {
             cs.helper_readfirst, 0,
             "a compute v_readfirstlane stays bare waveReadLaneFirst"
         );
+    }
+
+    #[test]
+    fn scalar_halfword_pack_instructions_lower() {
+        // SOP2: opcode, scalar destination, and two scalar source registers.
+        // These instructions leave SCC unchanged.
+        for opcode in [0x032, 0x033, 0x034] {
+            let pack = 0x8000_0000 | opcode << 23 | 3 << 16 | 2 << 8 | 1;
+            let words = [pack, S_ENDPGM];
+            let code: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+            let program = ir::build(&code, false, 256).expect("decode SOP2 pack");
+            let instruction = program.blocks[0]
+                .insts
+                .iter()
+                .find(|instruction| {
+                    matches!(
+                        instruction.name(),
+                        "s_pack_ll_b32_b16" | "s_pack_lh_b32_b16" | "s_pack_hh_b32_b16"
+                    )
+                })
+                .expect("decoded pack instruction");
+            assert_eq!(instruction.write(Reg::Scc), None);
+            let lowered = lower_with(&[pack, S_ENDPGM], vec![], vec![])
+                .unwrap_or_else(|error| panic!("SOP2 opcode {opcode:#x}: {error}"));
+            assert!(!lowered.dxil.is_empty(), "SOP2 opcode {opcode:#x}");
+        }
     }
 
     /// project-flamingo #720 (`7e956a90a`): a typeless RAW view bound with a

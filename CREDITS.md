@@ -708,3 +708,11 @@ Adjacent call grouping follows the ordered batching in
 [bymsec/victory-rx580 commit 1d40def](https://github.com/bymsec/victory-rx580/commit/1d40def0ed40c68a8d79791377e604068445d44f).
 Bittersweet limits runs to compatible list state and retains the standalone
 capacity of each GPU-driven call.
+
+### Scalar halfword packing
+
+The `s_pack_ll_b32_b16`, `s_pack_lh_b32_b16`, and `s_pack_hh_b32_b16`
+DXIL lowering follows the portable bit operations in
+[realblastex/flamingo commit a66c9d6153df54425eee7055d49c468061a84ac7](https://github.com/realblastex/flamingo/commit/a66c9d6153df54425eee7055d49c468061a84ac7).
+The port uses bittersweet's scalar IR builder and preserves the instruction's
+unchanged SCC behavior. A lowering regression test covers all three forms.

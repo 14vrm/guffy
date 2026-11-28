@@ -1639,6 +1639,16 @@ impl HostHeap {
             return None;
         };
         if made[index as usize] != key {
+            // The title can rewrite a descriptor for the same placed
+            // texture after streaming new pixels into its memory. The host
+            // resource is unchanged, but its staging upload must run again.
+            if let Some(resource) = rebound_placed_resource(
+                view_at(made[index as usize] as u32, (made[index as usize] >> 32) as u32)
+                    .as_ref(),
+                &view,
+            ) {
+                crate::texture::upload_again(resource as crate::object::This);
+            }
             // Views of other textures in the memory this one describes
             // are stale: their host slots read nothing from here on, and
             // let go of the host copies they held.
@@ -2432,6 +2442,23 @@ fn same_placed_texture(a: &View, b: &View) -> bool {
     }
 }
 
+/// Resource to refresh when a descriptor is rebound to another view of the
+/// same placed texture. The host texture may be unchanged while its console
+/// memory has received newly streamed pixels.
+fn rebound_placed_resource(old: Option<&View>, new: &View) -> Option<usize> {
+    if !is_placed_rebind(old, new) {
+        return None;
+    }
+    match placed_texture(new)? {
+        View::Shader(resource, _) => Some(resource),
+        _ => None,
+    }
+}
+
+fn is_placed_rebind(old: Option<&View>, new: &View) -> bool {
+    old.is_some_and(|old| same_placed_texture(old, new))
+}
+
 /// A shader view of a texture the title placed in memory itself, as a view
 /// of the resource made for that memory (on first use).
 pub(crate) fn placed_texture(view: &View) -> Option<View> {
@@ -2757,9 +2784,13 @@ mod tests {
         };
         let low = view(texture, 3, 0x1000_0000);
         // more mips of the same texture
-        assert!(same_placed_texture(&low, &view(texture, 0, 0x1000_0000)));
+        let rebound = view(texture, 0, 0x1000_0000);
+        assert!(same_placed_texture(&low, &rebound));
+        assert!(is_placed_rebind(Some(&low), &rebound));
         // another address, another description, a buffer, an unordered view
-        assert!(!same_placed_texture(&low, &view(texture, 3, 0x2000_0000)));
+        let other_address = view(texture, 3, 0x2000_0000);
+        assert!(!same_placed_texture(&low, &other_address));
+        assert!(!is_placed_rebind(Some(&low), &other_address));
         let mut wider = texture;
         wider[4] = 1024;
         assert!(!same_placed_texture(&low, &view(wider, 3, 0x1000_0000)));

@@ -37,6 +37,10 @@ repository.
 
 ## Adaptations on main
 
+- Adapted from victory-rx580 commit `eef9f95`: when a descriptor is rebound
+  to another view of the same placed texture, mark its staging upload for a
+  fresh submission so streamed pixels replace the prior host contents.
+
 - Bittersweet: retain the graphics bindings of each adjacent indirect mesh
   call when a descriptor table changes between calls.
 

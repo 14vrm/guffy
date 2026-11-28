@@ -346,6 +346,13 @@ It is restricted to the two identified final-gather shader hashes, requires
 supported formats. Native ray tracing and all other compute passes are left
 unchanged. The adaptation uses the existing D3D12 resource-state tracking.
 
+Placed texture descriptor slots also reuse an already-created host texture
+instead of leaving a rewritten slot null until a later draw. This adapts the
+existing-texture lookup from
+[victory-rx580 commit `365c159`](https://github.com/bymsec/victory-rx580/commit/365c159a5dbe6d1d50bbcf8e7b11f6753c9a74ce)
+to this repository's placed-resource map and host-copy lifetime. It does not
+allocate textures during descriptor-table mirroring.
+
 ## RAM pressure cache cleanup
 
 System-memory caches now become eligible for cleanup sooner when available RAM

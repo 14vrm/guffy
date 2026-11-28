@@ -1665,7 +1665,10 @@ impl HostHeap {
             if let Some(texture) = waiting {
                 super::wait_for(texture, handle);
             }
-            let later = !for_draw && (view.is_buffer() || waiting.is_some());
+            let already_made = !for_draw && placed_texture_is_made(&view);
+            let later = !for_draw
+                && (view.is_buffer() || waiting.is_some())
+                && !already_made;
             // Another view of the placed texture the slot shows already (a
             // title that streams a texture in writes its view again with
             // more mips each time some arrive): the slot goes on showing
@@ -2442,6 +2445,21 @@ fn same_placed_texture(a: &View, b: &View) -> bool {
     }
 }
 
+/// Whether this placed texture already has a live host copy. This lookup
+/// makes no resources and lets new descriptor slots bind streamed images
+/// that another slot has already brought onto the GPU.
+fn placed_texture_is_made(view: &View) -> bool {
+    const BUFFER: u32 = 1;
+    let View::Placed(false, resource, desc) = view else {
+        return false;
+    };
+    if resource[0] == BUFFER {
+        return false;
+    }
+    let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+    crate::resource::made_texture_at(address, resource).is_some()
+}
+
 /// Resource to refresh when a descriptor is rebound to another view of the
 /// same placed texture. The host texture may be unchanged while its console
 /// memory has received newly streamed pixels.
@@ -2787,6 +2805,7 @@ mod tests {
         let rebound = view(texture, 0, 0x1000_0000);
         assert!(same_placed_texture(&low, &rebound));
         assert!(is_placed_rebind(Some(&low), &rebound));
+        assert!(!placed_texture_is_made(&low));
         // another address, another description, a buffer, an unordered view
         let other_address = view(texture, 3, 0x2000_0000);
         assert!(!same_placed_texture(&low, &other_address));
@@ -2796,6 +2815,7 @@ mod tests {
         assert!(!same_placed_texture(&low, &view(wider, 3, 0x1000_0000)));
         let mut buffer = texture;
         buffer[0] = 1;
+        assert!(!placed_texture_is_made(&view(buffer, 3, 0x1000_0000)));
         assert!(!same_placed_texture(&view(buffer, 3, 0x1000_0000), &view(buffer, 3, 0x1000_0000)));
         let View::Placed(_, resource, desc) = low.clone() else { unreachable!() };
         assert!(!same_placed_texture(&low, &View::Placed(true, resource, desc)));

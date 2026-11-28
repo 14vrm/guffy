@@ -2323,6 +2323,24 @@ pub(crate) fn texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
     Some(out)
 }
 
+/// A placed texture resource and host copy already made for this address,
+/// without creating either. Used when a streamed texture is rebound into a
+/// new descriptor slot so an existing GPU image can be reused immediately.
+#[cfg(windows)]
+pub(crate) fn made_texture_at(address: u64, desc: &[u32; 14]) -> Option<This> {
+    let this = {
+        let map = PLACED_TEXTURES.lock().unwrap_or_else(|e| e.into_inner());
+        *map.get(&(address, *desc))?
+    } as This;
+    resource(this)
+        .host
+        .made
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .is_some()
+        .then_some(this)
+}
+
 pub(crate) extern "system" fn create_placed(
     _: This,
     heap: This,

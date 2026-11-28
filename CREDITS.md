@@ -733,3 +733,6 @@ documented in the local `decantlabs/decant` GFX10 arithmetic reference.
 
 The opaque mask predecessor check uses bittersweet's existing immediate
 dominator analysis. It refuses an unavailable mask before bitcode emission.
+
+Scalar bit replication follows the GFX10 semantics documented in the local
+`decantlabs/decant` arithmetic reference.

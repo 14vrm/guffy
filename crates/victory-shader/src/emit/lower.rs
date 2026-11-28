@@ -5687,7 +5687,8 @@ impl<'a> Lower<'a> {
             self.set(scc, Val::Bit(r));
             return Ok(());
         }
-        let wide = name.ends_with("_b64") || name.ends_with("_u64") || name.ends_with("_i64");
+        let wide = name.ends_with("_b64") || name.ends_with("_u64") || name.ends_with("_i64")
+            || name == "s_bitreplicate_b64_b32";
         if wide {
             let hi = dst_code.and_then(|c| inst.write(Reg::S(c + 1)));
             let nonzero = |l: &mut Self, a: V, b: V| {
@@ -5696,6 +5697,26 @@ impl<'a> Lower<'a> {
                 l.s.m.cmp(c, pred::NE, o, z)
             };
             return match name {
+                "s_bitreplicate_b64_b32" => {
+                    let source = src32(self, 0)?;
+                    let shift16 = self.s.m.i32(16);
+                    let high = self.s.m.bin(c, Bin::LShr, source, shift16);
+                    for (part, dst) in [(source, lo), (high, hi)] {
+                        let mut x = part;
+                        for (shift, mask) in [(8, 0x00ff_00ff), (4, 0x0f0f_0f0f), (2, 0x3333_3333), (1, 0x5555_5555)] {
+                            let n = self.s.m.i32(shift);
+                            let moved = self.s.m.bin(c, Bin::Shl, x, n);
+                            let combined = self.s.m.bin(c, Bin::Or, x, moved);
+                            let mask = self.s.m.i32(mask);
+                            x = self.s.m.bin(c, Bin::And, combined, mask);
+                        }
+                        let one = self.s.m.i32(1);
+                        let moved = self.s.m.bin(c, Bin::Shl, x, one);
+                        let result = self.s.m.bin(c, Bin::Or, x, moved);
+                        self.set(dst, Val::I32(result));
+                    }
+                    Ok(())
+                }
                 "s_bcnt1_i32_b64" => {
                     let (a, b) = (half(self, 0, 0)?, half(self, 0, 1)?);
                     let i32t = self.s.t.i32;
@@ -12670,6 +12691,20 @@ mod tests {
             S_ENDPGM,
         ];
         lower_with(&words, vec![], vec![]).expect("absolute difference and SCC");
+    }
+
+    #[test]
+    fn scalar_bit_replication_lowers_both_output_words() {
+        let words = [
+            0xBE80_3BFF, 0x8421_0F0F, // s_bitreplicate_b64_b32 s[0:1], literal
+            0xBF06_8000, // s_cmp_eq_u32 s0, 0
+            0x8502_0100, // s_cselect_b32 s2, s0, s1
+            0xBF07_8002, // s_cmp_lg_u32 s2, 0
+            0xBF85_0001, // s_cbranch_scc1 to end
+            0xBE83_0380, // s_mov_b32 s3, 0
+            S_ENDPGM,
+        ];
+        lower_with(&words, vec![], vec![]).expect("bit replication");
     }
 
     /// project-flamingo #720 (`7e956a90a`): a typeless RAW view bound with a

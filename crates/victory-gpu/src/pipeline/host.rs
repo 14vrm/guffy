@@ -388,7 +388,7 @@ pub(crate) struct MeshFallback {
     pub(crate) compute: ID3D12PipelineState,
     pub(crate) layout: victory_shader::emit::MeshLayout,
     pub(crate) outputs: [u32; 3],
-    pub(crate) grid: (u32, u32),
+    pub(crate) grid: Option<(u32, u32)>,
     pub(crate) inputs: [u32; 3],
     pub(crate) expanded: bool,
     pub(crate) signatures: Option<crate::mesh_indirect::Signatures>,
@@ -716,10 +716,10 @@ impl HostPipeline {
                     word.root == victory_shader::RootType::Other(victory_shader::emit::USER_MESH_GRID)
                 }).map(|word| (param, word.index))
             });
-            let Some(grid) = grid else {
+            if crate::mesh_indirect::grid_enabled() && grid.is_none() {
                 tracing::warn!(?shaders, "mesh compute fallback refused: missing grid root constant");
                 return None;
-            };
+            }
             let compute_code = D3D12_SHADER_BYTECODE { pShaderBytecode: fallback.compute.dxil.as_ptr().cast(), BytecodeLength: fallback.compute.dxil.len() };
             let compute_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: unsafe { std::mem::transmute_copy(&root) }, CS: compute_code, ..Default::default()

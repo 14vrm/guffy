@@ -119,6 +119,7 @@ fn lowered_on(
         prims: Vec::new(),
         mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
     });
     lower::TEST_HOST_WAVE.set(was);
     let lowered = lowered?;

@@ -88,12 +88,12 @@ void main(uint3 id : SV_DispatchThreadID) {
         cost = g.x * g.y * g.z * 64u;
         groups = g;
     } else {
-        // Mesh dispatches preserve valid three-dimensional grids.
+        // Mesh dispatches: the console's are one-dimensional.
         uint3 g = src_args.Load3(src_at);
         // Ahead of its draw, a record over the most a dispatch runs is a
         // slot the title has not filled (the title leaves all
         // ones there): empty, and not counted below either.
-        if (ahead && any(g > 65535u)) {
+        if (ahead && g.x > 65535u) {
             g = uint3(0, 0, 0);
         }
         // Diagnostics, in the budget buffer's next words: the largest
@@ -101,10 +101,7 @@ void main(uint3 id : SV_DispatchThreadID) {
         uint was;
         InterlockedMax(budget[1], g.x, was);
         InterlockedAdd(budget[2], min(g.x, 1u << 24), was);
-        g = min(g, uint3(65535u, 65535u, 65535u));
-        if (g.z != 0 && g.x * g.y > (1u << 22) / g.z) {
-            g = uint3(0, 0, 0);
-        }
+        g = uint3(min(g.x, 65535u), min(g.y, 1u), min(g.z, 1u));
         cost = g.x * g.y * g.z * 128u;
         groups = g;
     }

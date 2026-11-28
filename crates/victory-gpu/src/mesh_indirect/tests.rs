@@ -222,6 +222,7 @@ fn check(expanded: bool, count: Option<u32>, data: u64) {
                 expanded,
                 data,
                 draws,
+                true,
             )
         },
         out_dwords,
@@ -311,7 +312,7 @@ fn parallel_batches_keep_order_and_skip_only_records_that_do_not_fit() {
         &args,
         (records, 12),
         Some(69),
-        |_| plan((records, 12, true), &layout, &regions, false, data, draws),
+        |_| plan((records, 12, true), &layout, &regions, false, data, draws, true),
         ((draws + records * draw_stride(false)) / 4) as usize,
     );
     let mut used = 0;
@@ -323,4 +324,22 @@ fn parallel_batches_keep_order_and_skip_only_records_that_do_not_fit() {
         used += g;
     }
     assert_eq!(used, regions.capacity);
+}
+
+#[test]
+fn legacy_single_record_uses_only_x_and_keeps_the_command_layout() {
+    let Some(device) = device() else { return };
+    let layout = layout(0);
+    let regions = regions(&layout);
+    let draws = COMPUTE_STRIDE;
+    let words = run(
+        &device,
+        &[17, 0, u32::MAX],
+        (1, 12),
+        None,
+        |_| plan((1, 12, false), &layout, &regions, false, 0x1_0000_0000, draws, false),
+        ((draws + draw_stride(false)) / 4) as usize,
+    );
+    assert_eq!(words[6..10], [17, 1, 1, 0]);
+    assert_eq!(words[12..16], [17 * 32 * 3, 1, 0, 0]);
 }

@@ -2295,6 +2295,10 @@ impl State {
         mesh_hotspot(&p.name, false);
         let [x, y, z] = grid;
         let Some(groups) = crate::mesh_indirect::group_count(grid) else { return false };
+        if fallback.grid.is_none() && (y != 1 || z != 1) {
+            once!(pipeline = %p.name, x, y, z, "3D mesh grid requires VICTORY_MESH_GRID_3D=1");
+            return false;
+        }
         let [vertices, indices, primitives] = fallback.layout.bytes(groups);
         let align = |bytes: u64| bytes.next_multiple_of(256);
         let at_indices = align(vertices);
@@ -2314,8 +2318,9 @@ impl State {
             for (parameter, offset) in fallback.outputs.into_iter().zip([0, at_indices, at_primitives]) {
                 list.list.SetComputeRootUnorderedAccessView(parameter, base + offset);
             }
-            let (parameter, offset) = fallback.grid;
-            list.list.SetComputeRoot32BitConstant(parameter, x | (y << 16), offset);
+            if let Some((parameter, offset)) = fallback.grid {
+                list.list.SetComputeRoot32BitConstant(parameter, x | (y << 16), offset);
+            }
             list.list.Dispatch(x, y, z);
         }
         list.begin_command();
@@ -3093,7 +3098,8 @@ impl State {
             return false;
         }
         let (Ok(compute_offset), Ok(index_bytes)) = (u32::try_from(compute_bytes), u32::try_from(regions.index_bytes)) else { return false };
-        let record_bytes = u64::from(stride) * u64::from(records - 1) + 12;
+        let grid = fallback.grid.is_some();
+        let record_bytes = u64::from(stride) * u64::from(records - 1) + if grid { 12 } else { 4 };
         if !arguments.is_multiple_of(4) || count.is_some_and(|at| !at.is_multiple_of(4)) {
             once!(pipeline = %p.name, "indirect mesh argument or count buffer is not dword aligned");
             return false;
@@ -3123,7 +3129,7 @@ impl State {
         if let Some((shadow, _)) = &count_shadow { list.buffer_state(&shadow.buffer, crate::host::BUFFER_READ); }
         list.buffer_state(&commands, crate::host::BUFFER_WRITE);
         let constants = crate::mesh_indirect::plan((records, stride, count.is_some()),
-            &fallback.layout, &regions, fallback.expanded, data_gpu, compute_offset);
+            &fallback.layout, &regions, fallback.expanded, data_gpu, compute_offset, grid);
         crate::mesh_indirect::record(&list.list, convert, &constants, args.gpu(arguments),
             count_shadow.as_ref().map(|(shadow, at)| shadow.gpu(*at)), command_gpu);
         // Cross the command boundary so BufferStates emits a UAV to

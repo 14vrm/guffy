@@ -46,6 +46,8 @@ repository.
 - Bittersweet: process mesh argument reads and command writes in parallel,
   preserving ordered allocation from the shared scratch budget. Reuse the
   fallback's argument validation and narrow its buffer refresh range.
+- Bittersweet: retain the established X-only Series mesh command layout by
+  default after the title showed corrupted frames with the 3D layout.
 
 - [Belobug/VIctory-Belobug-AMD PR #70](https://github.com/Belobug/VIctory-Belobug-AMD/pull/70),
   head `98ec4ec1805bfd0428221dd133e1cabdd6ceaec1`: partial shader-translator

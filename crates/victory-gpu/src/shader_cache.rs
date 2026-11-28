@@ -347,10 +347,12 @@ fn decode(bytes: &[u8]) -> Option<HostShader> {
 /// Translates and caches the compute and vertex programs used when the host
 /// cannot execute native mesh shaders.
 pub(crate) fn mesh_fallback(container: &[u8]) -> Result<MeshFallback, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate_mesh_as_compute(c).map_err(|e| e.to_string());
+    let grid = crate::mesh_indirect::grid_enabled();
+    let translate = |c: &[u8]| victory_shader::emit::translate_mesh_compute_grid(c, grid)
+        .map_err(|e| e.to_string());
     let Some(cache) = CACHE.get() else { return translate(container) };
     let input = [translation_fingerprint().as_slice(), container].concat();
-    let converter = FallbackTranslate(AtomicBool::new(false));
+    let converter = FallbackTranslate(AtomicBool::new(false), grid);
     for _ in 0..2 {
         let path = cache.get_or_convert(&converter, &input).map_err(|e| format!("{e:#}"))?;
         if let Some(fallback) = std::fs::read(&path).ok().and_then(|b| decode_fallback(&b)) {
@@ -363,13 +365,13 @@ pub(crate) fn mesh_fallback(container: &[u8]) -> Result<MeshFallback, String> {
     translate(container)
 }
 
-struct FallbackTranslate(AtomicBool);
+struct FallbackTranslate(AtomicBool, bool);
 impl Converter for FallbackTranslate {
     fn id(&self) -> &'static str { "shader.mesh-fallback" }
-    fn version(&self) -> u32 { 3 }
+    fn version(&self) -> u32 { if self.1 { 3 } else { 2 } }
     fn convert(&self, input: &[u8]) -> anyhow::Result<Vec<u8>> {
         self.0.store(true, Ordering::Relaxed);
-        let fallback = victory_shader::emit::translate_mesh_as_compute(&input[32..]).map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let fallback = victory_shader::emit::translate_mesh_compute_grid(&input[32..], self.1).map_err(|e| anyhow::anyhow!(e.to_string()))?;
         Ok(encode_fallback(&fallback))
     }
 }

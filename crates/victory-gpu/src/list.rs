@@ -1683,6 +1683,7 @@ mod state {
                 return;
             }
             if std::env::var_os("VICTORY_MESH_X_INDIRECT").is_some_and(|v| v == "1")
+                && crate::mesh_indirect::grid_enabled()
                 && indirect.is_multiple_of(4)
             {
                 let mut ran = false;

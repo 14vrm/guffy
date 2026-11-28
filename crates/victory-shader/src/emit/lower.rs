@@ -109,6 +109,7 @@ pub(crate) struct Parts<'a> {
     /// Mesh: emit a compute shader that writes the outputs to the mesh
     /// output UAVs ([`super::MeshLayout`]) instead of a mesh shader.
     pub mesh_as_compute: bool,
+    pub mesh_grid: bool,
 }
 
 enum Stop {
@@ -4660,12 +4661,18 @@ impl<'a> Lower<'a> {
 
     /// Linear scratch index. The guest mesh input still receives group ID X.
     fn mesh_group_id(&mut self) -> V {
-        let [x, y, z] = [0, 1, 2].map(|axis| {
+        let mesh_grid = self.x.mesh_grid;
+        let mut id = |axis| {
             let Val::I32(id) = self.compute_id("groupId.i32", 94, axis) else {
                 unreachable!()
             };
             id
-        });
+        };
+        let x = id(0);
+        if !mesh_grid {
+            return x;
+        }
+        let [y, z] = [id(1), id(2)];
         let grid = self.host_word(RootType::Other(super::shader::USER_MESH_GRID), 0, 0);
         let e = self.s.entry;
         let mask = self.s.m.i32(0xffff);
@@ -12450,6 +12457,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
     }
 
@@ -12706,6 +12714,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
         .map(|_| ())
     }
@@ -12790,6 +12799,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
     }
 
@@ -12914,6 +12924,7 @@ mod tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
         .unwrap();
 

@@ -636,6 +636,11 @@ pub struct MeshFallback {
 /// shader that writes its vertices and triangles to buffers, and the
 /// vertex shader that draws them ([`MeshFallback`]).
 pub fn translate_mesh_as_compute(container: &[u8]) -> Result<MeshFallback, ShaderError> {
+    translate_mesh_compute_grid(container, false)
+}
+
+/// Translate for a host that supplies a three-dimensional dispatch grid.
+pub fn translate_mesh_compute_grid(container: &[u8], mesh_grid: bool) -> Result<MeshFallback, ShaderError> {
     let c = Container::parse(container)?;
     let dxil = c
         .part(FourCC::DXIL)
@@ -652,7 +657,7 @@ pub fn translate_mesh_as_compute(container: &[u8]) -> Result<MeshFallback, Shade
     let res = resource::track(&p, &native.layout, native.stage, st.as_ref().ok())?;
     let io = io::raise(&p, &native)?;
     let st = st?;
-    emit_mesh_as_compute(&c, &native, &p, &st, &io, &res)
+    emit_mesh_compute_grid(&c, &native, &p, &st, &io, &res, mesh_grid)
 }
 
 /// [`translate_mesh_as_compute`] for a program whose earlier stages already ran.
@@ -664,13 +669,25 @@ pub fn emit_mesh_as_compute(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<MeshFallback, ShaderError> {
+    emit_mesh_compute_grid(c, native, p, st, io, res, false)
+}
+
+fn emit_mesh_compute_grid(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+    st: &structure::Structured,
+    io: &io::Io,
+    res: &resource::Resources,
+    mesh_grid: bool,
+) -> Result<MeshFallback, ShaderError> {
     let crate::native::StageIo::Ms(ms) = &native.io else {
         return Err(ShaderError::Unsupported {
             offset: 0,
             what: "a mesh program run as compute that is no mesh program",
         });
     };
-    let (compute, _, outputs, prims) = emit_program_with(c, native, p, st, io, res, true)?;
+    let (compute, _, outputs, prims) = emit_program_with(c, native, p, st, io, res, (true, mesh_grid))?;
     let layout = MeshLayout {
         threads: ms.threads,
         max_vertices: ms.max_vertices,
@@ -719,7 +736,7 @@ fn emit_program(
     io: &io::Io,
     res: &resource::Resources,
 ) -> Result<(HostShader, Option<u32>), ShaderError> {
-    let (shader, wave_size, _, _) = emit_program_with(c, native, p, st, io, res, false)?;
+    let (shader, wave_size, _, _) = emit_program_with(c, native, p, st, io, res, (false, false))?;
     Ok((shader, wave_size))
 }
 
@@ -730,7 +747,7 @@ fn emit_program_with(
     st: &structure::Structured,
     io: &io::Io,
     res: &resource::Resources,
-    mesh_as_compute: bool,
+    (mesh_as_compute, mesh_grid): (bool, bool),
 ) -> Result<(HostShader, Option<u32>, Vec<container::SigElement>, Vec<container::SigElement>), ShaderError> {
     let sig = |fourcc| -> Result<Vec<container::SigElement>, ShaderError> {
         match c.part(fourcc) {
@@ -800,6 +817,7 @@ fn emit_program_with(
         prims: prims.clone(),
         mesh_stride,
         mesh_as_compute,
+        mesh_grid,
     })?;
     let wave_size = l.wave_size;
     let shader = HostShader {
@@ -1686,6 +1704,7 @@ mod tests {
             prims: Vec::new(),
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
         .unwrap();
         #[allow(unused_mut)]
@@ -1790,7 +1809,7 @@ mod mesh_as_compute_tests {
             lower::lower(&lower::Parts {
                 native: &native, p: &p, st: &st, io: &io, res: &res,
                 inputs: vec![], outputs: vec![], prims: vec![], mesh_stride: 128,
-                mesh_as_compute,
+                mesh_as_compute, mesh_grid: false,
             }).unwrap().wave_ops
         };
         // v_readfirstlane_b32 s2, v5: the unmodified mesh group input.
@@ -1879,7 +1898,9 @@ mod mesh_as_compute_tests {
         let st = structure::structure(&p).unwrap();
         let io = io::raise(&p, &native).unwrap();
         let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
-        let fallback = emit_mesh_as_compute(&c, &native, &p, &st, &io, &res).unwrap();
+        let legacy = emit_mesh_as_compute(&c, &native, &p, &st, &io, &res).unwrap();
+        assert!(legacy.compute.user_data.is_empty());
+        let fallback = emit_mesh_compute_grid(&c, &native, &p, &st, &io, &res, true).unwrap();
         let (mesh, _) = emit_program(&c, &native, &p, &st, &io, &res).unwrap();
 
         let word = |bytes, offset| crate::dxbc::u32_at(bytes, offset).unwrap();

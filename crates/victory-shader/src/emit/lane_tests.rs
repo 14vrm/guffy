@@ -59,6 +59,7 @@ mod dpp_fi_tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
         .expect("lower")
     }
@@ -111,6 +112,7 @@ mod swizzle_exec_tests {
             prims: vec![],
             mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
         })
         .expect("lower")
     }

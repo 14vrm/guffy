@@ -377,6 +377,7 @@ fn lower_words(words: Vec<u32>, threads: u32, lds_bytes: u32, rsrc2: u32) -> Hos
         prims: Vec::new(),
         mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
     })
     .expect("lower");
 
@@ -1960,6 +1961,7 @@ fn whole_wave_f64_sum_and_cvt_f32_f64() {
         prims: Vec::new(),
         mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
     })
     .expect("lower");
 
@@ -2158,6 +2160,7 @@ fn glc_heap_uav_loads_stores_and_atomics_execute_on_gpu() {
         prims: Vec::new(),
         mesh_stride: 0,
             mesh_as_compute: false,
+            mesh_grid: false,
     })
     .expect("lower");
 

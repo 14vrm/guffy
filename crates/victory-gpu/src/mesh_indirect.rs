@@ -32,6 +32,11 @@ use windows::core::s;
 /// per-primitive records of all its records' groups, with their regions'
 /// alignment): a power of two, so the list's buffer is no bigger.
 pub(crate) const BYTES: u64 = 32 << 20;
+pub(crate) fn grid_enabled() -> bool {
+    static GRID: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *GRID.get_or_init(|| std::env::var_os("VICTORY_MESH_GRID_3D").is_some_and(|v| v == "1"))
+}
+
 pub(crate) fn group_count(grid: [u32; 3]) -> Option<u32> {
     if grid.iter().any(|&axis| axis > 65_535) {
         return None;
@@ -64,7 +69,7 @@ const SOURCE: &str = r#"
 cbuffer Plan : register(b0) {
     uint records; uint stride; uint counted; uint capacity;
     uint vertex_bytes; uint primitives; uint prim_bytes; uint expanded;
-    uint2 vertices; uint2 indices; uint2 prims; uint draws; uint unused;
+    uint2 vertices; uint2 indices; uint2 prims; uint draws; uint mesh_grid;
 };
 // The title's dispatch grids and their optional record count.
 ByteAddressBuffer args : register(t0);
@@ -79,6 +84,10 @@ uint groups(uint3 grid) {
     uint xy = grid.x * grid.y;
     return xy <= (1u << 22) / grid.z ? xy * grid.z : 0;
 }
+uint3 load_grid(uint i) {
+    if (mesh_grid != 0) return args.Load3(i * stride);
+    return uint3(args.Load(i * stride), 1, 1);
+}
 void emit_record(uint i, uint3 grid, uint used, uint g) {
     if (g == 0) grid = uint3(0, 1, 1);
     uint c = i * 10;
@@ -91,10 +100,17 @@ void emit_record(uint i, uint3 grid, uint used, uint g) {
     commands[c + 3] = index.y;
     commands[c + 4] = prim.x;
     commands[c + 5] = prim.y;
-    commands[c + 6] = grid.x | (grid.y << 16);
-    commands[c + 7] = grid.x;
-    commands[c + 8] = grid.y;
-    commands[c + 9] = grid.z;
+    if (mesh_grid != 0) {
+        commands[c + 6] = grid.x | (grid.y << 16);
+        commands[c + 7] = grid.x;
+        commands[c + 8] = grid.y;
+        commands[c + 9] = grid.z;
+    } else {
+        commands[c + 6] = grid.x;
+        commands[c + 7] = 1;
+        commands[c + 8] = 1;
+        commands[c + 9] = 0;
+    }
     uint first = used * primitives * 3;
     uint d = draws / 4 + i * (expanded != 0 ? 6 : 8);
     commands[d] = vertex.x;
@@ -118,7 +134,7 @@ void main(uint lane : SV_GroupIndex) {
     uint n = counted != 0 ? min(count.Load(0), records) : records;
     if (records == 1) {
         if (lane == 0) {
-            uint3 grid = n != 0 ? args.Load3(0) : uint3(0, 0, 0);
+            uint3 grid = n != 0 ? load_grid(0) : uint3(0, 0, 0);
             uint g = groups(grid);
             emit_record(0, grid, 0, g <= capacity ? g : 0);
         }
@@ -128,7 +144,7 @@ void main(uint lane : SV_GroupIndex) {
     uint used = 0;
     for (uint first = 0; first < records; first += 64) {
         uint i = first + lane;
-        uint3 grid = i < n ? args.Load3(i * stride) : uint3(0, 0, 0);
+        uint3 grid = i < n ? load_grid(i) : uint3(0, 0, 0);
         sizes[lane] = groups(grid);
         GroupMemoryBarrierWithGroupSync();
         if (lane == 0) {
@@ -282,7 +298,7 @@ pub(crate) fn signatures(
     device: &ID3D12Device,
     root: &ID3D12RootSignature,
     outputs: [u32; 3],
-    grid: (u32, u32),
+    grid: Option<(u32, u32)>,
     vertices: u32,
     expanded: bool,
 ) -> windows::core::Result<Signatures> {
@@ -298,22 +314,20 @@ pub(crate) fn signatures(
         Type: kind,
         ..Default::default()
     };
-    let compute = [
-        uav(outputs[0]),
-        uav(outputs[1]),
-        uav(outputs[2]),
-        D3D12_INDIRECT_ARGUMENT_DESC {
+    let mut compute = vec![uav(outputs[0]), uav(outputs[1]), uav(outputs[2])];
+    if let Some((parameter, offset)) = grid {
+        compute.push(D3D12_INDIRECT_ARGUMENT_DESC {
             Type: D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT,
             Anonymous: D3D12_INDIRECT_ARGUMENT_DESC_0 {
                 Constant: D3D12_INDIRECT_ARGUMENT_DESC_0_1 {
-                    RootParameterIndex: grid.0,
-                    DestOffsetIn32BitValues: grid.1,
+                    RootParameterIndex: parameter,
+                    DestOffsetIn32BitValues: offset,
                     Num32BitValuesToSet: 1,
                 },
             },
-        },
-        plain(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH),
-    ];
+        });
+    }
+    compute.push(plain(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH));
     let draw = [
         D3D12_INDIRECT_ARGUMENT_DESC {
             Type: D3D12_INDIRECT_ARGUMENT_TYPE_SHADER_RESOURCE_VIEW,
@@ -387,6 +401,7 @@ pub(crate) fn plan(
     expanded: bool,
     data: u64,
     draws: u32,
+    mesh_grid: bool,
 ) -> [u32; 16] {
     let split = |a: u64| [a as u32, (a >> 32) as u32];
     let [v, _, p] = layout.bytes(1);
@@ -409,7 +424,7 @@ pub(crate) fn plan(
         pl,
         ph,
         draws,
-        0,
+        u32::from(mesh_grid),
     ]
 }
 

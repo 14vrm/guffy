@@ -6473,7 +6473,7 @@ impl HostList {
         let buffer = if let Some(MeshScratch(buffer)) = spare {
             buffer
         } else {
-            let buffer = host()?.uav_buffer(needed)?;
+            let buffer = host()?.mesh_output_buffer(needed)?;
             name(&buffer, || format!("mesh output scratch {needed:#x}"));
             buffer
         };
@@ -8493,6 +8493,42 @@ impl Host {
         }
     }
 
+    /// Mesh outputs can use non-local memory on a discrete adapter. The
+    /// scratch buffer remains GPU-only and follows the same list lifetime.
+    fn mesh_output_buffer(&self, size: u64) -> Option<ID3D12Resource> {
+        static REQUESTED: OnceLock<bool> = OnceLock::new();
+        if self.mesh_support == MeshShaderSupport::ExplicitlyUnsupported
+            && *REQUESTED.get_or_init(|| {
+                std::env::var_os("VICTORY_MESH_SCRATCH_L0").is_some_and(|v| v == "1")
+            })
+        {
+            let heap = D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_CUSTOM,
+                CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
+                MemoryPoolPreference: D3D12_MEMORY_POOL_L0,
+                ..Default::default()
+            };
+            static L0_SUPPORTED: OnceLock<bool> = OnceLock::new();
+            if *L0_SUPPORTED.get_or_init(|| {
+                let probe = self.make_uav_buffer(64 << 10, &heap);
+                tracing::info!(supported = probe.is_ok(), "mesh scratch non-local heap probe");
+                probe.is_ok()
+            }) {
+                match self.make_uav_buffer(size, &heap) {
+                    Ok(buffer) => {
+                        MADE[4].fetch_add(1, Ordering::Relaxed);
+                        MADE[5].fetch_add(size, Ordering::Relaxed);
+                        return Some(buffer);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, size, "non-local mesh scratch allocation failed");
+                    }
+                }
+            }
+        }
+        self.uav_buffer(size)
+    }
+
     /// A device-local buffer shaders may write (unordered access) and indirect
     /// execution may read, starting in the common state.
     pub(crate) fn uav_buffer(&self, size: u64) -> Option<ID3D12Resource> {
@@ -8502,6 +8538,20 @@ impl Host {
             Type: D3D12_HEAP_TYPE_DEFAULT,
             ..Default::default()
         };
+        match self.make_uav_buffer(size, &heap) {
+            Ok(buffer) => Some(buffer),
+            Err(error) => {
+                tracing::warn!(%error, size, "no unordered-access buffer");
+                None
+            }
+        }
+    }
+
+    fn make_uav_buffer(
+        &self,
+        size: u64,
+        heap: &D3D12_HEAP_PROPERTIES,
+    ) -> windows::core::Result<ID3D12Resource> {
         let desc = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
             Width: size.max(1),
@@ -8517,24 +8567,18 @@ impl Host {
             ..Default::default()
         };
         let mut buffer: Option<ID3D12Resource> = None;
-        // SAFETY: plain creation of a device-local buffer.
-        let made = unsafe {
+        // SAFETY: the heap and resource descriptors live through the call.
+        unsafe {
             self.device.CreateCommittedResource(
-                &heap,
+                heap,
                 D3D12_HEAP_FLAG_NONE,
                 &desc,
                 D3D12_RESOURCE_STATE_COMMON,
                 None,
                 &mut buffer,
-            )
-        };
-        match made {
-            Ok(()) => buffer,
-            Err(e) => {
-                tracing::warn!(error = %e, size, "no unordered-access buffer");
-                None
-            }
+            )?;
         }
+        buffer.ok_or_else(windows::core::Error::empty)
     }
 }
 
@@ -8740,7 +8784,8 @@ mod trail {
 
 #[cfg(test)]
 mod spare {
-    use super::{BUFFER_WRITE, Spare, host};
+    use super::{BUFFER_WRITE, MeshShaderSupport, Spare, host};
+    use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_PROPERTIES, D3D12_MEMORY_POOL_L0};
     use windows::core::Interface;
 
     #[test]
@@ -8832,6 +8877,13 @@ mod spare {
         let first = host.new_list().unwrap();
         let second = host.new_list().unwrap();
         let original = first.mesh_scratch(6 << 20).unwrap();
+        if std::env::var_os("VICTORY_REQUIRE_MESH_L0").is_some() {
+            assert_eq!(host.mesh_support, MeshShaderSupport::ExplicitlyUnsupported);
+            let mut heap = D3D12_HEAP_PROPERTIES::default();
+            // SAFETY: the committed resource and output structure are live.
+            unsafe { original.GetHeapProperties(Some(&mut heap), None) }.unwrap();
+            assert_eq!(heap.MemoryPoolPreference, D3D12_MEMORY_POOL_L0);
+        }
         let address = original.as_raw();
         first.begin_command();
         first.buffer_state(&original, BUFFER_WRITE);

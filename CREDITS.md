@@ -37,6 +37,8 @@ repository.
 
 ## Adaptations on main
 
+- Bittersweet: experimental system-memory placement for compute mesh output scratch.
+
 - Bittersweet: distinguish native, unsupported and unknown mesh capability
   using queries on the selected D3D12 device.
 - Bittersweet: retain three-dimensional mesh grids and index compute

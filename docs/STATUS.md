@@ -4,6 +4,18 @@ This page records the current, locally verified state of the Linux/Proton
 effort. External project status is not tracked in this repository; agents
 should research current upstream sources when a task depends on them.
 
+## RX 5700 mesh scratch trial: 2026-11-28
+
+With `VICTORY_MESH_SCRATCH_L0=1` and VKD3D-Proton `71cae09`, the compute
+mesh fallback rendered recognizable cutscene geometry through its
+270-second limit. Peak sampled VRAM was 4,317 MiB, compared with 7,458 MiB
+in the preceding device-local trial that stopped at the watchdog. No GPU
+reset or OOM was logged. Peak swap rose from 1,860 to 3,447 MiB. Median
+frame rate was 0.4 fps in both sets of late samples with no pending
+pipelines. Sampling frequency and cache state differed between the runs,
+so the result shows a usable lower-VRAM configuration without establishing
+a speedup. The system-memory placement remains opt-in.
+
 ## Latest validation: 2026-11-28
 
 With `VICTORY_AMBIENT=1` and the ray-tracing structure builder off, the

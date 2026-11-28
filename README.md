@@ -132,6 +132,11 @@ kernel queries for mapped buffers already protected by the runtime.
 The renderer shares completed state-transition command lists. Set
 `VICTORY_PRELUDE_POOL=0` to compare against per-list allocation.
 
+`VICTORY_MESH_SCRATCH_L0=1` tries system memory for compute mesh output
+scratch on adapters without native mesh shaders. It reduced sampled VRAM
+in an RX 5700 trial and increased swap use. See [Linux status](docs/STATUS.md)
+for the measurements.
+
 `VICTORY_GPU_UPLOAD=1` tests VRAM-backed texture staging and command-list
 scratch on GPUs that support upload heaps in VRAM. The runtime falls back
 to system-memory uploads when the local GPU budget is tight.

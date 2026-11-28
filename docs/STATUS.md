@@ -36,6 +36,16 @@ reported median frame rate was 0.5 fps. Median write-watch time rose to
 settings and scene mix prevents attributing the timing differences to
 clean-page tracking alone.
 
+With `VICTORY_MESH_SCRATCH_LOCAL_MB=128`, an RX 5700 run rendered the
+cutscene through its 270-second timeout without a logged GPU reset or OOM
+kill. Sampled peaks were 4,697 MiB VRAM, 7,579 MiB RAM and 3,280 MiB swap.
+Mesh scratch peaked at 109.4 MiB local and 1,216 MiB non-local in the
+runtime's samples. Eleven 3D samples after the pipeline queue emptied
+had a median of 0.3 fps, with dark materials still visible. The preceding
+uncapped scratch run hit the 6,200 MiB watchdog while pipelines were
+still building. The different compile workloads prevent a matched
+frame-rate comparison.
+
 ## Latest validation: 2026-11-28
 
 With `VICTORY_AMBIENT=1` and the ray-tracing structure builder off, the

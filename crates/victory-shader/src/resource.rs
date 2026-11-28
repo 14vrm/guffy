@@ -2400,6 +2400,14 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
     if inst.name() == "s_movk_i32" {
         return Some(Moved::Const(i32::from((*imm)? as i16) as u32));
     }
+    if let ("s_bfm_b64", 0..=1, [Operand::Const(w), Operand::Const(at)]) =
+        (inst.name(), k, &src[..])
+    {
+        let width = inline(*w)? & 63;
+        let shift = inline(*at)? & 63;
+        let mask = ((1u64 << width) - 1).wrapping_shl(shift);
+        return Some(Moved::Const((mask >> (k * 32)) as u32));
+    }
     let src = src.first()?;
     match (inst.name(), *src) {
         ("s_mov_b32" | "s_mov_b64", Operand::Scalar { code, .. }) if code != NULL => {
@@ -2407,6 +2415,9 @@ fn copy_source(inst: &Inst, k: usize) -> Option<Moved> {
         }
         ("s_mov_b32" | "s_mov_b64", Operand::Scalar { .. }) => Some(Moved::Const(0)),
         ("s_mov_b32", Operand::Literal(x)) => Some(Moved::Const(x)),
+        ("s_mov_b64", Operand::Literal(x)) if x >> 31 == 0 => {
+            Some(Moved::Const(if k == 0 { x } else { 0 }))
+        }
         ("s_mov_b32", Operand::Const(c)) => inline(c).map(Moved::Const),
         // shortcut: only the one-operand ways the compiler makes a constant
         // that has no inline form; fold more if descriptors need it.
@@ -2565,6 +2576,22 @@ pub(crate) mod tests {
         let result = track_words(&code, &[param(ResourceHeap, 10, 1)], HwStage::Cs);
         assert_eq!(result.scalar[0].1.param, 0);
         assert!(matches!(result.descriptors[0].source, Source::Loaded { .. }));
+    }
+
+    #[test]
+    fn constant_sampler_from_64_bit_mask_and_literal_is_tracked() {
+        let words = [
+            0x92B0_B682, // s_bfm_b64 s[48:49], 2, 54
+            0xBEB2_04FF, 0x1850_0000, // s_mov_b64 s[50:51], literal
+            0xBE95_0380, // s_mov_b32 s21, 0
+            0xF40C_120A, 0xFA00_02C0, // s_load_dwordx8 s[72:79], s[20:21], 0x2c0
+            0xF09C_0308, 0x0192_2828, // image_sample_lz with s[48:51] sampler
+            S_ENDPGM,
+        ];
+        // The image descriptor load needs a table base.
+        let result = track_words(&words, &[param(Table, 20, 1)], HwStage::Cs);
+        assert!(result.descriptors.iter().any(|d| d.role == Role::Sampler
+            && d.source == Source::Constant(vec![0, 0x00c0_0000, 0x1850_0000, 0])));
     }
 
     #[test]

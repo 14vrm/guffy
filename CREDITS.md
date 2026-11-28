@@ -723,3 +723,7 @@ The heap carry case was identified from local runtime diagnostics. It uses
 bittersweet's existing zero-based heap representation and view index clamp.
 The general raw-address fallback in bymsec/victory-rx580 was inspected but
 is not used for heap addresses.
+
+The constant sampler tracking extends the bit-mask folding approach in
+[bymsec/victory-rx580](https://github.com/bymsec/victory-rx580) to the
+64-bit mask form observed in local shader diagnostics.

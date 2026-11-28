@@ -304,4 +304,64 @@ mod tests {
             back.Unmap(0, None);
         }
     }
+
+    #[test]
+    fn gi_standin_clears_a_packed_texture_on_the_host() {
+        let host = crate::host::host().unwrap();
+        let list = host.new_list().unwrap();
+        let mut texture: Option<ID3D12Resource> = None;
+        // SAFETY: synthetic UAV texture and readback are held through execution.
+        unsafe {
+            host.device
+                .CreateCommittedResource(
+                    &D3D12_HEAP_PROPERTIES {
+                        Type: D3D12_HEAP_TYPE_DEFAULT,
+                        ..Default::default()
+                    },
+                    D3D12_HEAP_FLAG_NONE,
+                    &D3D12_RESOURCE_DESC {
+                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                        Width: 3,
+                        Height: 2,
+                        DepthOrArraySize: 1,
+                        MipLevels: 1,
+                        Format: DXGI_FORMAT_R32_UINT,
+                        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                            Count: 1,
+                            Quality: 0,
+                        },
+                        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                        ..Default::default()
+                    },
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    None,
+                    &mut texture,
+                )
+                .unwrap();
+            let texture = texture.unwrap();
+            assert!(record_gi_standin(&list, &texture, 42, [0.04, 0.05, 0.07, 1.0]).unwrap());
+            list.list.ResourceBarrier(&[crate::host::transition(
+                &texture,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+            )]);
+            let (back, layout) =
+                crate::capture::read_back(&host.device, &list.list, &texture).unwrap();
+            list.close();
+            host.execute(&[&list]);
+            let mut data = std::ptr::null_mut();
+            back.Map(0, None, Some(&mut data)).unwrap();
+            let expected = pack_r9g9b9e5([0.04, 0.05, 0.07, 1.0]);
+            for y in 0..2 {
+                let offset = layout.Offset as usize + y * layout.Footprint.RowPitch as usize;
+                let row = data
+                    .cast::<u8>()
+                    .add(offset)
+                    .cast::<[u32; 3]>()
+                    .read_unaligned();
+                assert_eq!(row, [expected; 3]);
+            }
+            back.Unmap(0, None);
+        }
+    }
 }

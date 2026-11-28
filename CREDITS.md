@@ -736,3 +736,7 @@ dominator analysis. It refuses an unavailable mask before bitcode emission.
 
 Scalar bit replication follows the GFX10 semantics documented in the local
 `decantlabs/decant` arithmetic reference.
+
+Formatted raw-view tracking extends the existing stride-to-byte matcher,
+adapted from the shared VIctory resource tracker, to formatted buffer loads
+that bittersweet already converts from raw bytes.

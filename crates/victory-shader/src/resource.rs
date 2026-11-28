@@ -1144,7 +1144,9 @@ impl<'a> Tracer<'a> {
             .map(|k| inst.read(Reg::S(code + k)).map(|v| self.origin(v)))
             .collect::<Option<Vec<_>>>()
             .ok_or("a descriptor not in SGPRs")?;
-        if !inst.name().contains("format")
+        // Formatted tbuffer loads are lowered as raw byte reads followed by
+        // explicit format conversion, so the same raw-view rewrite applies.
+        if (!inst.name().contains("format") || inst.name().starts_with("tbuffer_load_format_"))
             && let Some(raw) = self.made_raw(&words)
         {
             words = raw.to_vec();
@@ -4062,6 +4064,29 @@ pub(crate) mod tests {
                 what: "a descriptor changed after loading"
             }
         );
+    }
+
+    #[test]
+    fn formatted_load_tracks_a_descriptor_made_raw() {
+        let words = |mask: u32| [
+            0xBE88_0304, 0xBE89_0380,
+            0xF408_0204, 0xFA00_0160, // descriptor s[8:11]
+            0x938C_FF09, 0x000E_0010, // extract stride
+            0x848C_810C, // max stride, 1
+            0x8709_FF09, mask,
+            0x870B_FF0B, 0xCFFF_FFFF,
+            0x930A_0C0A,
+            0x880B_FF0B, 0x3000_0000,
+            0xE8C1_1000, 0x8002_0007, // tbuffer_load_format_xy
+            S_ENDPGM,
+        ];
+        let run = |mask| {
+            let code: Vec<u8> = words(mask).iter().flat_map(|word| word.to_le_bytes()).collect();
+            let p = crate::ir::build(&code, false, 256).unwrap();
+            track(&p, &[param(Table, 4, 1)], HwStage::Cs, lanes(&p).as_ref())
+        };
+        assert!(run(0xC000_FFFF).is_ok());
+        assert!(run(0xC000_FFFE).is_err());
     }
 
 }

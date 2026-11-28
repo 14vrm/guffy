@@ -727,3 +727,6 @@ is not used for heap addresses.
 The constant sampler tracking extends the bit-mask folding approach in
 [bymsec/victory-rx580](https://github.com/bymsec/victory-rx580) to the
 64-bit mask form observed in local shader diagnostics.
+
+Scalar absolute difference follows the wrapping subtract and SCC semantics
+documented in the local `decantlabs/decant` GFX10 arithmetic reference.

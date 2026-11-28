@@ -5833,6 +5833,14 @@ impl<'a> Lower<'a> {
                 let carry = (name == "s_sub_u32").then(|| self.s.m.cmp(c, pred::IULT, a, b));
                 (r, carry)
             }
+            "s_absdiff_i32" => {
+                let (a, b) = (src32(self, 0)?, src32(self, 1)?);
+                let difference = self.s.m.bin(c, Bin::Sub, a, b);
+                let zero = self.s.m.i32(0);
+                let negative = self.s.m.cmp(c, pred::SLT, difference, zero);
+                let negated = self.s.m.bin(c, Bin::Sub, zero, difference);
+                (self.s.m.select(c, negative, negated, difference), None)
+            }
             "s_addc_u32" | "s_subb_u32" => {
                 let (a, b) = (src32(self, 0)?, src32(self, 1)?);
                 let cin = self.scc_in(inst)?;
@@ -12610,6 +12618,21 @@ mod tests {
                 .unwrap_or_else(|error| panic!("SOP2 opcode {opcode:#x}: {error}"));
             assert!(!lowered.dxil.is_empty(), "SOP2 opcode {opcode:#x}");
         }
+    }
+
+    #[test]
+    fn scalar_absolute_difference_preserves_scc_dependency() {
+        let words = [
+            0xBE81_0385, // s_mov_b32 s1, 5
+            0xBE82_0387, // s_mov_b32 s2, 7
+            0x9603_0201, // s_absdiff_i32 s3, s1, s2
+            0x8504_8003, // s_cselect_b32 s4, s3, 0
+            0xBF07_8004, // s_cmp_lg_u32 s4, 0
+            0xBF85_0001, // s_cbranch_scc1 to end
+            0xBE85_0380, // s_mov_b32 s5, 0
+            S_ENDPGM,
+        ];
+        lower_with(&words, vec![], vec![]).expect("absolute difference and SCC");
     }
 
     /// project-flamingo #720 (`7e956a90a`): a typeless RAW view bound with a

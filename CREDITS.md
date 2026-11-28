@@ -655,3 +655,10 @@ It retains bittersweet's flush boundaries, write watch and per-buffer serializat
 The runtime compiler check addresses the compatibility issue described in
 [DoubleGhosty/cool_fox docs/linux.md at 42b95b9](https://github.com/DoubleGhosty/cool_fox/blob/42b95b990f2dd05c34cf174f35b81df07a714cd7/docs/linux.md).
 It exercises bittersweet's existing helper pipeline builders.
+
+### GPU-local buffer admission
+
+The logical-size threshold and bounded room for large buffers follow
+[DoubleGhosty/cool_fox commit 6e434c6](https://github.com/DoubleGhosty/cool_fox/commit/6e434c690772030daa7980c607a77549f398532d)
+and its [profiling notes](https://github.com/DoubleGhosty/cool_fox/blob/42b95b990f2dd05c34cf174f35b81df07a714cd7/docs/buffer-admission-performance.md).
+Bittersweet counts charged small buffers separately under its existing total.

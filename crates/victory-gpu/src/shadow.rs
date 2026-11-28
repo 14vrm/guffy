@@ -148,15 +148,56 @@ pub(crate) fn cards() -> bool {
 fn card_limits() -> (u64, u64) {
     static LIMITS: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
     *LIMITS.get_or_init(|| {
-        let mb = |name: &str, default: u64| {
-            std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(default) << 20
+        let number = |name: &str| {
+            std::env::var(name)
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
         };
-        (mb("VICTORY_CARD_BUFFERS_MIN_MB", 16).max(1 << 20), mb("VICTORY_CARD_BUFFERS_MB", 512))
+        let least = number("VICTORY_CARD_BUFFERS_MIN_KB")
+            .filter(|&kib| kib != 0)
+            .map(|kib| kib.saturating_mul(1 << 10))
+            .unwrap_or_else(|| {
+                number("VICTORY_CARD_BUFFERS_MIN_MB")
+                    .unwrap_or(16)
+                    .max(1)
+                    .saturating_mul(1 << 20)
+            });
+        (least, number("VICTORY_CARD_BUFFERS_MB").unwrap_or(512).saturating_mul(1 << 20))
     })
 }
 
 /// Bytes alive of copies' card sides, and of their "before" twins.
 static CARD_BYTES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+
+const LARGE_CARD_BUFFER: u64 = 16 << 20;
+static SMALL_CARD_BYTES: Mutex<u64> = Mutex::new(0);
+
+fn card_buffer_fits(len: u64, size: u64, least: u64, most: u64, used: u64, small: u64) -> bool {
+    let reserve = (most / 8).min(64 << 20);
+    len >= least
+        && size < 1 << 30
+        && size <= most.saturating_sub(used)
+        && (len >= LARGE_CARD_BUFFER || size <= (most - reserve).saturating_sub(small))
+}
+
+fn release_card_buffer(len: u64, size: u64) {
+    let mut small = SMALL_CARD_BYTES.lock().unwrap_or_else(|e| e.into_inner());
+    if len < LARGE_CARD_BUFFER {
+        *small -= size;
+    }
+    CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+}
+
+#[test]
+fn card_buffer_admission_uses_logical_size_and_keeps_large_buffer_room() {
+    let mib = 1 << 20;
+    let (least, most) = (64 << 10, 256 * mib);
+    assert!(!card_buffer_fits(4 << 10, 64 << 10, least, most, 0, 0));
+    assert!(card_buffer_fits(least, least, least, most, 0, 0));
+    assert!(!card_buffer_fits(mib, mib, least, most, 224 * mib, 224 * mib));
+    assert!(card_buffer_fits(32 * mib, 32 * mib, least, most, 224 * mib, 224 * mib));
+    assert!(!card_buffer_fits(32 * mib, 32 * mib, least, most, 225 * mib, 224 * mib));
+}
 
 /// The copies in the card's memory.
 static CARDED: Mutex<Vec<std::sync::Weak<Shadow>>> = Mutex::new(Vec::new());
@@ -190,12 +231,12 @@ pub(crate) fn card_hash_bytes(size: u64) -> u64 {
 /// copy, if the copy is to be there: [`cards`] is on, the size is within
 /// [`card_limits`] and below 1 GiB (the compare counts in 32 bits), and the
 /// host has what it takes (`Host::card_ready`).
-fn card_for(size: u64) -> Option<ID3D12Resource> {
+fn card_for(len: u64, size: u64) -> Option<ID3D12Resource> {
     if !cards() {
         return None;
     }
     let (least, most) = card_limits();
-    if size < least || size >= 1 << 30 {
+    if len < least || size >= 1 << 30 {
         return None;
     }
     let host = host()?;
@@ -213,13 +254,20 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
     {
         return None;
     }
-    if CARD_BYTES[0].fetch_add(size, Ordering::Relaxed) + size > most {
-        CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
-        return None;
+    {
+        let mut small = SMALL_CARD_BYTES.lock().unwrap_or_else(|e| e.into_inner());
+        let used = CARD_BYTES[0].load(Ordering::Relaxed);
+        if !card_buffer_fits(len, size, least, most, used, *small) {
+            return None;
+        }
+        if len < LARGE_CARD_BUFFER {
+            *small += size;
+        }
+        CARD_BYTES[0].fetch_add(size, Ordering::Relaxed);
     }
     let buffer = host.uav_buffer(size);
     if buffer.is_none() {
-        CARD_BYTES[0].fetch_sub(size, Ordering::Relaxed);
+        release_card_buffer(len, size);
     }
     buffer
 }
@@ -1403,7 +1451,7 @@ impl Drop for Shadow {
             if window {
                 WINDOW_CARD_BYTES.fetch_sub(card.size, Ordering::Relaxed);
             } else {
-                CARD_BYTES[0].fetch_sub(card.size, Ordering::Relaxed);
+                release_card_buffer(self.len, card.size);
             }
             if card.before.get_mut().unwrap_or_else(|e| e.into_inner()).is_some() {
                 CARD_BYTES[1].fetch_sub(card_hash_bytes(card.size), Ordering::Relaxed);
@@ -2797,7 +2845,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         // (`crate::inplace::place_for`): the buffer is the title's own
         // memory. Not the big ones `cards` puts in the card's memory: those
         // are read too often to stay in the PC's.
-        let big = cards() && size >= card_limits().0;
+        let big = cards() && len >= card_limits().0;
         if !big && let Some(placed) = crate::inplace::place_for(key.0, len, false) {
             entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
             return entry.shadow.clone();
@@ -2806,7 +2854,7 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
         // A big one, with `cards`: shaders get a buffer in the card's own
         // memory, and the one just made is the CPU's side.
-        let (buffer, card) = match card_for(size) {
+        let (buffer, card) = match card_for(len, size) {
             Some(on_card) => {
                 crate::host::name(&on_card, || format!("title buffer {:#x}+{len:#x} on the card", key.0));
                 tracing::info!(

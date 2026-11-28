@@ -120,6 +120,11 @@ Experimental: `VICTORY_SPLIT_REFRESH_SPANS=1` skips large gaps between
 buffer refresh ranges. Compare frame preparation time and bytes copied
 with this setting enabled and disabled.
 
+GPU-local buffer copies use the buffer's logical size for admission.
+`VICTORY_CARD_BUFFERS_MIN_KB` optionally overrides the minimum in KiB.
+`VICTORY_CARD_BUFFERS_MB` limits their padded allocations, with part of
+that quota reserved for buffers of at least 16 MiB.
+
 For pipeline diagnostics, `VICTORY_NATIVE_COMPUTE=1` enables the experimental
 native compute creation method. Leave it unset for gameplay. The RX 7600
 test presented a black screen with it enabled.

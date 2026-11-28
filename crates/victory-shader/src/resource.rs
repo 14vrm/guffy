@@ -514,7 +514,7 @@ impl<'a> Tracer<'a> {
                 }
                 for inst in &block.insts {
                     for (k, &(_, v)) in inst.writes.iter().enumerate() {
-                        let new = match copy_source(inst, k).or_else(|| self.restored(inst)) {
+                        let new = match copy_source(inst, k).or_else(|| self.restored(inst, &o)) {
                             Some(Moved::Const(c)) => Some(Term::Const(c)),
                             Some(Moved::Value(s)) => o[s.0 as usize],
                             None => Some(Term::Value(v)),
@@ -2325,7 +2325,7 @@ enum Moved {
 impl Tracer<'_> {
     /// For `v_readlane_b32` of a constant lane: the SGPR spilled to that
     /// lane, found by following the VGPR's `v_writelane_b32` writes.
-    fn restored(&self, inst: &Inst) -> Option<Moved> {
+    fn restored(&self, inst: &Inst, origins: &[Option<Term>]) -> Option<Moved> {
         let Fields::Valu(v) = &inst.fields else {
             return None;
         };
@@ -2335,14 +2335,20 @@ impl Tracer<'_> {
         let [Operand::Vector { reg, .. }, lane] = v.src[..] else {
             return None;
         };
-        self.spilled(inst.read(Reg::V(reg))?, lane_of(lane)?, &mut Vec::new())
+        self.spilled(inst.read(Reg::V(reg))?, lane_of(lane)?, &mut Vec::new(), origins)
             .ok()
             .flatten()
     }
 
     /// What lane `lane` of VGPR value `v` holds: `Ok(None)` for a phi in
     /// `seen` (already being resolved), `Err` if not a spilled SGPR.
-    fn spilled(&self, v: Value, lane: u32, seen: &mut Vec<Value>) -> Result<Option<Moved>, ()> {
+    fn spilled(
+        &self,
+        v: Value,
+        lane: u32,
+        seen: &mut Vec<Value>,
+        origins: &[Option<Term>],
+    ) -> Result<Option<Moved>, ()> {
         if let Some((b, i)) = self.phis[v.0 as usize] {
             if seen.contains(&v) {
                 return Ok(None);
@@ -2350,7 +2356,7 @@ impl Tracer<'_> {
             seen.push(v);
             let mut found = None;
             for &a in &self.p.blocks[b].phis[i].args {
-                if let Some(m) = self.spilled(a, lane, seen)? {
+                if let Some(m) = self.spilled(a, lane, seen, origins)? {
                     if found.is_some_and(|f| f != m) {
                         return Err(());
                     }
@@ -2370,11 +2376,15 @@ impl Tracer<'_> {
             return Err(());
         }
         if lane_of(*at).ok_or(())? != lane {
-            return self.spilled(inst.read(Reg::V(reg)).ok_or(())?, lane, seen);
+            return self.spilled(inst.read(Reg::V(reg)).ok_or(())?, lane, seen, origins);
         }
         match *value {
             Operand::Scalar { code, .. } if code != NULL => {
-                inst.read(Reg::S(code)).map(Moved::Value)
+                inst.read(Reg::S(code)).map(|v| match origins.get(v.0 as usize).copied().flatten() {
+                    Some(Term::Const(c)) => Moved::Const(c),
+                    Some(Term::Value(source)) => Moved::Value(source),
+                    None => Moved::Value(v),
+                })
             }
             Operand::Literal(x) => Some(Moved::Const(x)),
             Operand::Const(c) => inline(c).map(Moved::Const),
@@ -2681,6 +2691,31 @@ pub(crate) mod tests {
             HwStage::Ps,
         );
         assert_eq!(r.scalar, [((0, 3), at(0, 0x20))]);
+    }
+
+    #[test]
+    fn spilled_copies_through_branches_share_their_origin() {
+        let code = [
+            0xBF06_8001, // s_cmp_eq_u32 s1, 0
+            0xBF85_0004, // s_cbranch_scc1 to second arm
+            0xBE82_0309, // s_mov_b32 s2, s9
+            0xD761_0000, 0x0001_0602, // v_writelane_b32 v0, s2, 3
+            0xBF82_0003, // s_branch to join
+            0xBE83_0309, // s_mov_b32 s3, s9
+            0xD761_0000, 0x0001_0603, // v_writelane_b32 v0, s3, 3
+            0xD760_0002, 0x0001_0700, // v_readlane_b32 s2, v0, 3
+            0xBE83_0380, // s_mov_b32 s3, 0
+            0xF40C_0001, 0xFA00_0020, // s_load_dwordx8 s[0:7], s[2:3], 0x20
+            S_ENDPGM,
+        ];
+        let r = track_words(&code, &[param(Table, 9, 1)], HwStage::Ps);
+        assert_eq!(r.scalar.len(), 1);
+        assert_eq!(r.scalar[0].1, at(0, 0x20));
+        let mut different = code;
+        different[6] = 0xBE83_0308; // second arm copies a different input
+        let code: Vec<u8> = different.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let p = crate::ir::build(&code, false, 256).unwrap();
+        assert!(track(&p, &[param(Table, 9, 1)], HwStage::Ps, lanes(&p).as_ref()).is_err());
     }
 
     #[test]

@@ -740,3 +740,6 @@ Scalar bit replication follows the GFX10 semantics documented in the local
 Formatted raw-view tracking extends the existing stride-to-byte matcher,
 adapted from the shared VIctory resource tracker, to formatted buffer loads
 that bittersweet already converts from raw bytes.
+
+Spilled scalar comparison uses bittersweet's existing copy-origin analysis
+to recognize equivalent values across control-flow joins.

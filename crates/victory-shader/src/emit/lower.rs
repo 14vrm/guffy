@@ -15,7 +15,7 @@ use super::shader::{Shader, flags};
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
 use crate::io::{Barycentric, Export, Input, Interp, Io, Target};
-use crate::ir::{EXEC, Inst, Program, Reg, Value};
+use crate::ir::{self, EXEC, Inst, Program, Reg, Value};
 use crate::native::{HwStage, NativeProgram, ResourceType, RootType, StageIo, Usage, UsedResource};
 use crate::resource::{Address, CODE, MEMORY, Resources, Role, Site, Source};
 use crate::structure::{Atom, Bool, LaneExit, Structured};
@@ -208,6 +208,20 @@ fn buffer_format(format: u8) -> Option<(&'static [u32], Numeric)> {
 fn half_shift(width: u32) -> u32 {
     debug_assert!(matches!(width, 10 | 11 | 16), "{width}-bit float");
     if width == 16 { 0 } else { 15 - width }
+}
+
+/// Whether a block lies on the immediate-dominator chain of another block.
+fn dominates_block(idom: &[usize], definition: usize, mut use_block: usize) -> bool {
+    while let Some(&parent) = idom.get(use_block) {
+        if use_block == definition {
+            return true;
+        }
+        if parent == usize::MAX || parent == use_block {
+            return false;
+        }
+        use_block = parent;
+    }
+    false
 }
 
 struct Lower<'a> {
@@ -4012,6 +4026,16 @@ impl<'a> Lower<'a> {
             // With console lanes, a mask held as a number is the console's:
             // the lane tests its own bit.
             Atom::Opaque(v) if self.console_lanes => {
+                let edge_from = self.tail.iter().position(|&tail| tail == Some(at)).or_else(|| {
+                    self.edges.iter().find_map(|(&(from, _), &block)| (block == at).then_some(from))
+                });
+                if let (Some(&defined), Some(from)) = (self.def_block.get(&v), edge_from) {
+                    let order = ir::reverse_postorder(&self.x.p.blocks);
+                    let idom = ir::idoms(&self.x.p.blocks, &order, &self.rpo);
+                    if !dominates_block(&idom, defined, from) {
+                        return Err("an opaque mask unavailable on a predecessor edge");
+                    }
+                }
                 let hi = match self.pair_high(v) {
                     Some(h) => Some(self.get(h)?),
                     None => None,
@@ -12528,6 +12552,19 @@ fn interp_mode(kind: Barycentric) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use crate::ir::Reg;
+
+    #[test]
+    fn opaque_mask_edge_requires_a_dominating_definition() {
+        // Entry 0 branches to 1 and 2, which merge at loop header 3.
+        // The loop body 4 returns to 3; 5 is unreachable.
+        let idom = [0, 0, 0, 0, 3, usize::MAX];
+        assert!(super::dominates_block(&idom, 0, 4));
+        assert!(super::dominates_block(&idom, 3, 4));
+        assert!(super::dominates_block(&idom, 4, 4));
+        assert!(!super::dominates_block(&idom, 1, 3));
+        assert!(!super::dominates_block(&idom, 4, 3));
+        assert!(!super::dominates_block(&idom, 0, 5));
+    }
 
     #[test]
     fn compute_mesh_keeps_its_output_layout_beyond_native_limit() {

@@ -730,3 +730,6 @@ The constant sampler tracking extends the bit-mask folding approach in
 
 Scalar absolute difference follows the wrapping subtract and SCC semantics
 documented in the local `decantlabs/decant` GFX10 arithmetic reference.
+
+The opaque mask predecessor check uses bittersweet's existing immediate
+dominator analysis. It refuses an unavailable mask before bitcode emission.

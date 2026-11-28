@@ -550,6 +550,9 @@ The scatter-clear batching in `victory-hle` follows the grouping approach
 in the `cool_fox` snapshot at `565f4a5`. Bittersweet joins adjacent clears
 into one unmap under its existing range lock and keeps maps in input order.
 
+The mesh scratch allocation limit and lifetime accounting were developed
+in Bittersweet using the existing command-list pool and non-local heap.
+
 Mesh fallback recording-time profiling was added locally to measure direct
 and indirect command preparation on the Linux host.
 Optional per-pipeline call counts were added locally to identify candidates

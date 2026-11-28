@@ -160,6 +160,11 @@ On adapters without native mesh shaders, `VICTORY_MESH_SCRATCH_L0=1` tries
 system memory for the GPU's mesh output scratch. The extra traffic across
 the bus can slow draws. If the heap is unavailable, the runtime uses its
 usual device-local buffers.
+`VICTORY_MESH_SCRATCH_LOCAL_MB` sets a soft limit in MiB on local mesh
+output allocations. Above it, new output buffers try system memory first.
+The limit includes pooled buffers and buffers replaced during recording
+that a command list still holds. `VICTORY_MESH_PROFILE=1` reports both
+local and non-local allocation totals. The limit is unset by default.
 
 The default mesh fallback reads only X from Series indirect records.
 `VICTORY_MESH_GRID_3D=1` selects an experimental compute shader and command

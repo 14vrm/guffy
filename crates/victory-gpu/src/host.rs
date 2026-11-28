@@ -5,7 +5,7 @@
 //! (unless `VICTORY_LATE_WAIT=1`, see [`late`]);
 //! overlap them with per-submission fences once more than clears run.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
@@ -1207,8 +1207,8 @@ pub(crate) struct HostList {
     /// Device-local scratch buffer for clamped indirect arguments (`indirect`),
     /// grown to the largest indirect execution recorded on the list.
     indirect_args: Mutex<Option<(ID3D12Resource, u64)>>,
-    /// Device-local mesh output reused by fallback draws in this list.
-    mesh_scratch: Mutex<Option<(ID3D12Resource, u64)>>,
+    /// Mesh output reused by fallback draws in this list.
+    mesh_scratch: Mutex<Option<MeshScratch>>,
     /// Counts the list in [`ALIVE`] while it lives.
     _alive: Counted,
     /// The texts of the markers `note_op` set, in order (for device-removed
@@ -2011,11 +2011,38 @@ static SPARE: Mutex<Spare<Chunk>> = Mutex::new(Spare::new());
 
 /// Free mesh output buffers. A command list owns one until its last
 /// submission has completed and it is reset.
-struct MeshScratch(ID3D12Resource);
+struct MeshScratch {
+    buffer: ID3D12Resource,
+    allocation: MeshAllocation,
+}
 // SAFETY: D3D12 resources are free-threaded. Only the owning list records
 // commands using the buffer.
 unsafe impl Send for MeshScratch {}
 
+struct MeshAllocation {
+    bytes: u64,
+    counter: &'static AtomicU64,
+}
+
+impl MeshAllocation {
+    fn reserve(counter: &'static AtomicU64, bytes: u64, limit: u64) -> Option<Self> {
+        counter
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+                used.checked_add(bytes).filter(|&total| total <= limit)
+            })
+            .ok()?;
+        Some(Self { bytes, counter })
+    }
+}
+
+impl Drop for MeshAllocation {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+static MESH_LOCAL_BYTES: AtomicU64 = AtomicU64::new(0);
+static MESH_NON_LOCAL_BYTES: AtomicU64 = AtomicU64::new(0);
 static SPARE_MESH: Mutex<Spare<MeshScratch>> = Mutex::new(Spare::new());
 const SPARE_MESH_MAX: u64 = 64 << 20;
 
@@ -2338,6 +2365,8 @@ struct Deferred {
     kept: Vec<windows::core::IUnknown>,
     /// Mesh fallback objects already held by this list.
     mesh_kept: std::collections::HashSet<usize>,
+    /// Superseded output buffers still named by commands in this list.
+    mesh_replaced: Vec<MeshScratch>,
     /// Buffer ranges refreshed since the last title copy (host copy,
     /// address, bytes): refreshing them again would find the same bytes.
     refreshed: std::collections::HashSet<(usize, usize, usize)>,
@@ -5697,12 +5726,13 @@ impl HostList {
         #[cfg(feature = "diagnostics")]
         let started = std::time::Instant::now();
         self._alive.used();
-        let transfers = {
+        let (transfers, replaced_mesh) = {
             let mut deferred = self.deferred();
             let transfers = std::mem::take(&mut deferred.transfers);
+            let replaced_mesh = std::mem::take(&mut deferred.mesh_replaced);
             ALIVE[6].fetch_sub(transfers.len() as u64, Ordering::Relaxed);
             *deferred = Deferred::default();
-            transfers
+            (transfers, replaced_mesh)
         };
         self.states
             .lock()
@@ -5737,6 +5767,7 @@ impl HostList {
         if let Err(e) = reset {
             fail(format_args!("a host command list did not reset ({e})"));
         }
+        drop(replaced_mesh);
         for (upload, size) in transfers {
             let excess = SPARE_TRANSFERS
                 .lock()
@@ -5762,11 +5793,12 @@ impl HostList {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        if let Some((buffer, capacity)) = mesh {
+        if let Some(mesh) = mesh {
+            let capacity = mesh.allocation.bytes;
             let excess = SPARE_MESH
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .give(MeshScratch(buffer), capacity, SPARE_MESH_MAX);
+                .give(mesh, capacity, SPARE_MESH_MAX);
             drop(excess);
         }
         #[cfg(feature = "diagnostics")]
@@ -6200,6 +6232,7 @@ impl HostList {
                 && deferred.uploads.is_empty()
                 && deferred.transfers.is_empty()
                 && deferred.kept.is_empty()
+                && deferred.mesh_replaced.is_empty()
                 && deferred.textures.is_empty()
                 && deferred.writes.is_empty()
                 && deferred.backs.is_empty())
@@ -6466,28 +6499,31 @@ impl HostList {
         Some(buffer)
     }
 
-    /// A device-local UAV buffer reused by mesh fallback dispatches.
+    /// A UAV buffer reused by mesh fallback dispatches.
     pub(crate) fn mesh_scratch(&self, size: u64) -> Option<ID3D12Resource> {
         // A small set of allocation sizes lets different lists reuse the
         // same buffers without exceeding the next power-of-two capacity.
         let needed = size.max(64 << 10).checked_next_power_of_two()?;
         let mut slot = self.mesh_scratch.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((buffer, capacity)) = &*slot && *capacity >= needed {
-            return Some(buffer.clone());
+        if let Some(mesh) = &*slot
+            && mesh.allocation.bytes >= needed
+        {
+            return Some(mesh.buffer.clone());
         }
         let spare = SPARE_MESH
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take(needed);
-        let buffer = if let Some(MeshScratch(buffer)) = spare {
-            buffer
+        let mesh = if let Some(mesh) = spare {
+            mesh
         } else {
-            let buffer = host()?.mesh_output_buffer(needed)?;
-            name(&buffer, || format!("mesh output scratch {needed:#x}"));
-            buffer
+            let mesh = host()?.mesh_output_buffer(needed)?;
+            name(&mesh.buffer, || format!("mesh output scratch {needed:#x}"));
+            mesh
         };
-        if let Some((old, _)) = slot.replace((buffer.clone(), needed)) {
-            self.keep(&old);
+        let buffer = mesh.buffer.clone();
+        if let Some(old) = slot.replace(mesh) {
+            self.deferred().mesh_replaced.push(old);
         }
         Some(buffer)
     }
@@ -7972,6 +8008,10 @@ impl Meter {
                 indirect_cpu_ms = indirect_ns as f64 / 1e6,
                 refresh_calls,
                 indirect_arg_refresh_recording_ms = refresh_ns as f64 / 1e6,
+                scratch_local_mib =
+                    MESH_LOCAL_BYTES.load(Ordering::Relaxed) as f64 / (1 << 20) as f64,
+                scratch_non_local_mib =
+                    MESH_NON_LOCAL_BYTES.load(Ordering::Relaxed) as f64 / (1 << 20) as f64,
                 frames,
                 "mesh fallback CPU recording time"
             );
@@ -8548,13 +8588,23 @@ impl Host {
 
     /// Mesh outputs can use non-local memory on a discrete adapter. The
     /// scratch buffer remains GPU-only and follows the same list lifetime.
-    fn mesh_output_buffer(&self, size: u64) -> Option<ID3D12Resource> {
-        static REQUESTED: OnceLock<bool> = OnceLock::new();
-        if self.mesh_support == MeshShaderSupport::ExplicitlyUnsupported
-            && *REQUESTED.get_or_init(|| {
-                std::env::var_os("VICTORY_MESH_SCRATCH_L0").is_some_and(|v| v == "1")
+    fn mesh_output_buffer(&self, size: u64) -> Option<MeshScratch> {
+        static LOCAL_LIMIT: OnceLock<u64> = OnceLock::new();
+        let limit = if self.mesh_support == MeshShaderSupport::ExplicitlyUnsupported {
+            *LOCAL_LIMIT.get_or_init(|| {
+                if std::env::var_os("VICTORY_MESH_SCRATCH_L0").is_some_and(|v| v == "1") {
+                    return 0;
+                }
+                std::env::var("VICTORY_MESH_SCRATCH_LOCAL_MB")
+                    .ok()
+                    .and_then(|mb| mb.trim().parse::<u64>().ok())
+                    .map_or(u64::MAX, |mb| mb.saturating_mul(1 << 20))
             })
-        {
+        } else {
+            u64::MAX
+        };
+        let local = MeshAllocation::reserve(&MESH_LOCAL_BYTES, size, limit);
+        if local.is_none() {
             let heap = D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_CUSTOM,
                 CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
@@ -8564,14 +8614,19 @@ impl Host {
             static L0_SUPPORTED: OnceLock<bool> = OnceLock::new();
             if *L0_SUPPORTED.get_or_init(|| {
                 let probe = self.make_uav_buffer(64 << 10, &heap);
-                tracing::info!(supported = probe.is_ok(), "mesh scratch non-local heap probe");
+                tracing::info!(
+                    supported = probe.is_ok(),
+                    "mesh scratch non-local heap probe"
+                );
                 probe.is_ok()
-            }) {
+            }) && let Some(allocation) =
+                MeshAllocation::reserve(&MESH_NON_LOCAL_BYTES, size, u64::MAX)
+            {
                 match self.make_uav_buffer(size, &heap) {
                     Ok(buffer) => {
                         MADE[4].fetch_add(1, Ordering::Relaxed);
                         MADE[5].fetch_add(size, Ordering::Relaxed);
-                        return Some(buffer);
+                        return Some(MeshScratch { buffer, allocation });
                     }
                     Err(error) => {
                         tracing::warn!(%error, size, "non-local mesh scratch allocation failed");
@@ -8579,7 +8634,10 @@ impl Host {
                 }
             }
         }
-        self.uav_buffer(size)
+        let allocation =
+            local.or_else(|| MeshAllocation::reserve(&MESH_LOCAL_BYTES, size, u64::MAX))?;
+        let buffer = self.uav_buffer(size)?;
+        Some(MeshScratch { buffer, allocation })
     }
 
     /// A device-local buffer shaders may write (unordered access) and indirect
@@ -8954,6 +9012,57 @@ mod spare {
         second.close();
         host.execute(&[&second]);
         eprintln!("mesh scratch reused on a second submitted D3D12 list");
+    }
+
+    #[test]
+    fn mesh_scratch_spills_while_a_replaced_buffer_is_still_held() {
+        use std::sync::atomic::Ordering;
+        use windows::Win32::Graphics::Direct3D12::{D3D12_HEAP_TYPE_DEFAULT, ID3D12Resource};
+
+        if std::env::var_os("VICTORY_REQUIRE_MESH_SCRATCH_BUDGET_TEST").is_none() {
+            return;
+        }
+        let host = host().expect("the scratch budget test needs a D3D12 device");
+        assert_eq!(host.mesh_support, MeshShaderSupport::ExplicitlyUnsupported);
+        assert_eq!(
+            std::env::var("VICTORY_MESH_SCRATCH_LOCAL_MB").as_deref(),
+            Ok("8")
+        );
+        let assert_heap = |buffer: &ID3D12Resource, non_local| {
+            let mut heap = D3D12_HEAP_PROPERTIES::default();
+            // SAFETY: a live committed resource and a writable heap description.
+            unsafe { buffer.GetHeapProperties(Some(&mut heap), None) }.unwrap();
+            if non_local {
+                assert_eq!(heap.MemoryPoolPreference, D3D12_MEMORY_POOL_L0);
+            } else {
+                assert_eq!(heap.Type, D3D12_HEAP_TYPE_DEFAULT);
+            }
+        };
+        let recorded = host.new_list().unwrap();
+        let other = host.new_list().unwrap();
+        let original = recorded.mesh_scratch(8 << 20).unwrap();
+        assert_heap(&original, false);
+        recorded.begin_command();
+        recorded.buffer_state(&original, BUFFER_WRITE);
+        drop(original);
+
+        let expanded = recorded.mesh_scratch(16 << 20).unwrap();
+        assert_heap(&expanded, true);
+        let spill = other.mesh_scratch(4 << 20).unwrap();
+        assert_heap(&spill, true);
+        assert_eq!(super::MESH_LOCAL_BYTES.load(Ordering::Relaxed), 8 << 20);
+        assert_eq!(
+            super::MESH_NON_LOCAL_BYTES.load(Ordering::Relaxed),
+            20 << 20
+        );
+
+        recorded.close();
+        host.execute(&[&recorded]);
+        recorded.reset();
+        assert_eq!(super::MESH_LOCAL_BYTES.load(Ordering::Relaxed), 0);
+        let new = host.new_list().unwrap();
+        let local = new.mesh_scratch(1 << 20).unwrap();
+        assert_heap(&local, false);
     }
 
     #[test]

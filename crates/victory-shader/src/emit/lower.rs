@@ -1112,10 +1112,28 @@ pub fn host_barycentrics_supported() -> bool {
     }
 }
 
+/// Whether a host without native pixel-shader barycentrics may approximate a
+/// weighted first interpolation half with its paired conventional input
+/// interpolation. This is lossy, so it is opt-in and limited to matched pairs.
+pub fn approximate_weighted_barycentrics() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_BARYCENTRIC_APPROXIMATION.get() {
+        return on;
+    }
+    std::env::var_os("VICTORY_BARYCENTRIC_APPROX").is_some_and(|v| v == "1")
+}
+
 #[cfg(test)]
 thread_local! {
     /// A test's choice for [`host_barycentrics_supported`], for its thread.
     pub(super) static TEST_BARYCENTRICS_SUPPORTED: std::cell::Cell<Option<bool>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for weighted interpolation approximation.
+    pub(super) static TEST_BARYCENTRIC_APPROXIMATION: std::cell::Cell<Option<bool>> =
         const { std::cell::Cell::new(None) };
 }
 
@@ -10150,6 +10168,29 @@ impl<'a> Lower<'a> {
             Interp::Vertex { .. } => return Err("a non-provoking vertex value"),
             // A half of an interpolation with computed i or j: P0 + i P10,
             // or the old dst (f16: the third operand) + j P20.
+            Interp::Weighted { attribute } if !host_barycentrics_supported() => {
+                let paired_mode = self.x.io.interps.iter().find_map(|(_, paired)| match paired {
+                    Interp::Interpolated {
+                        attribute: paired_attribute,
+                        barycentric,
+                        ..
+                    } if *paired_attribute == attribute => interp_mode(*barycentric),
+                    _ => None,
+                });
+                if name.starts_with("v_interp_p1")
+                    && approximate_weighted_barycentrics()
+                    && let Some(mode) = paired_mode
+                {
+                    // There is no exact host form for this intermediate
+                    // value. Use the paired perspective or linear input
+                    // interpolation only when the runtime switch is enabled.
+                    (attribute, Eval::Mode(mode))
+                } else {
+                    return Err(
+                        "weighted barycentric interpolation unsupported on a host without barycentrics",
+                    );
+                }
+            }
             Interp::Weighted { attribute } if name.starts_with("v_interp_p1") => {
                 if !host_barycentrics_supported() {
                     return Err(

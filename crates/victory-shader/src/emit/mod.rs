@@ -118,8 +118,8 @@ use crate::{ShaderError, io, ir, resource, structure};
 pub use bitcode::census;
 pub use sampler::StaticSampler;
 pub use lower::{
-    host_barycentrics_supported, set_host_barycentrics_supported, set_host_max_wave,
-    set_host_pixel_wave,
+    approximate_weighted_barycentrics, host_barycentrics_supported,
+    set_host_barycentrics_supported, set_host_max_wave, set_host_pixel_wave,
 };
 pub use rect::rect_list_gs;
 pub use shader::{
@@ -2347,6 +2347,13 @@ mod barycentric_tests {
         r
     }
 
+    fn with_weighted_barycentric_approximation<R>(f: impl FnOnce() -> R) -> R {
+        lower::TEST_BARYCENTRIC_APPROXIMATION.with(|c| c.set(Some(true)));
+        let r = f();
+        lower::TEST_BARYCENTRIC_APPROXIMATION.with(|c| c.set(None));
+        r
+    }
+
     /// RDNA 1 has no `SV_Barycentrics`: a read that no interpolation needs
     /// becomes zero and declares no barycentric input.
     #[test]
@@ -2381,8 +2388,8 @@ mod barycentric_tests {
         validate(&shader);
     }
 
-    /// A weighted interpolation cannot be expressed without barycentrics:
-    /// the translation says so rather than emitting a form the host refuses.
+    /// Fully computed weights cannot use the paired-input approximation and
+    /// remain refused rather than emitting a form the host rejects.
     #[test]
     fn without_native_barycentrics_weighted_interpolation_is_refused() {
         let [e0, e1] = exp_mrt0(2);
@@ -2394,11 +2401,37 @@ mod barycentric_tests {
             e1,
             S_ENDPGM,
         ];
-        let err = without_native_barycentrics(|| pixel(&words, PERSP_CENTER).unwrap_err());
+        let err = without_native_barycentrics(|| {
+            with_weighted_barycentric_approximation(|| pixel(&words, PERSP_CENTER).unwrap_err())
+        });
         assert!(
             format!("{err:?}").contains("weighted barycentric interpolation unsupported"),
             "{err:?}"
         );
+    }
+
+    /// A weighted first half used outside its paired interpolation can use
+    /// the same conventional input mode as that pair when approximation is
+    /// explicitly enabled. Fully computed weights remain unsupported.
+    #[test]
+    fn weighted_first_half_uses_paired_input_mode_when_approximation_is_enabled() {
+        let [e0, e1] = exp_mrt0(2);
+        let words = [
+            0xC808_0000,        // v_interp_p1_f32 v2, v0, attr0.x
+            v_add_f32(3, 2, 2), // v3 = first half + first half
+            0xC809_0001,        // v_interp_p2_f32 v2, v1, attr0.x
+            e0,
+            e1,
+            S_ENDPGM,
+        ];
+        let shader = without_native_barycentrics(|| {
+            with_weighted_barycentric_approximation(|| pixel(&words, PERSP_CENTER).unwrap())
+        });
+        let (features, inputs) = parts(&shader);
+        assert_eq!(features & 0x2_0000, 0, "no native Barycentrics feature");
+        assert!(inputs.iter().all(|e| e.kind != 28), "{inputs:?}");
+        assert_eq!(texcoord_mode(&shader), 2, "paired perspective interpolation");
+        validate(&shader);
     }
 
     /// P10 or P20 asks for one vertex's attribute value; without barycentrics

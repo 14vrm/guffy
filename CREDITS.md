@@ -453,6 +453,13 @@ refused with a named reason rather than failing pipeline creation.
 `VICTORY_BARYCENTRICS=0` selects the fallback before a device exists for
 offline translation. The capability is part of the shader cache
 fingerprint.
+An opt-in `VICTORY_BARYCENTRIC_APPROX=1` mode also lets a weighted first
+interpolation half use the matching conventional input mode when that same
+attribute has a supported interpolation pair. This is a lossy approximation
+for hosts without native barycentrics; computed-weight pairs without a
+matching conventional input remain refused. The setting is included in the
+shader cache fingerprint, and native-barycentric hosts keep their existing
+translation.
 
 ## RDNA 1 mesh-as-compute fallback infrastructure
 

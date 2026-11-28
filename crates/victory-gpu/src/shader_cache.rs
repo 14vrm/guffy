@@ -68,6 +68,11 @@ pub fn translation_fingerprint() -> &'static [u8; 32] {
                 bytes.push(u8::from(
                     victory_shader::emit::host_barycentrics_supported(),
                 ));
+                // This approximation changes emitted pixel shaders, so it
+                // must not share translations with the conservative default.
+                bytes.push(u8::from(
+                    victory_shader::emit::approximate_weighted_barycentrics(),
+                ));
                 // So are the switches that pick the form of a wave64 program:
                 // without them here a run with `VICTORY_WAVE_WIDE=0` was
                 // served the translations an earlier run of the same

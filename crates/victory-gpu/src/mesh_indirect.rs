@@ -140,18 +140,21 @@ pub(crate) enum AdjacentPolicy {
     Ordered,
 }
 
-static ADJACENT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static ADJACENT: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 
-pub(crate) fn note_adjacent(calls: u32, ordered: bool) {
+pub(crate) fn note_adjacent(calls: u32, ordered: bool, table_change: bool) {
     ADJACENT[0].fetch_add(1, Relaxed);
     ADJACENT[1].fetch_add(u64::from(calls), Relaxed);
     if ordered {
         ADJACENT[2].fetch_add(1, Relaxed);
         ADJACENT[3].fetch_add(u64::from(calls), Relaxed);
     }
+    if table_change {
+        ADJACENT[4].fetch_add(1, Relaxed);
+    }
 }
 
-pub(crate) fn take_adjacent() -> [u64; 4] {
+pub(crate) fn take_adjacent() -> [u64; 5] {
     ADJACENT.each_ref().map(|count| count.swap(0, Relaxed))
 }
 

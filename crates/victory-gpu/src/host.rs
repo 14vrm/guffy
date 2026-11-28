@@ -8066,9 +8066,9 @@ impl Meter {
             );
         }
         crate::mesh_indirect::report_adjacent_blocks(frames);
-        let [runs, calls, ordered_runs, ordered_calls] = crate::mesh_indirect::take_adjacent();
+        let [runs, calls, ordered_runs, ordered_calls, table_change_runs] = crate::mesh_indirect::take_adjacent();
         if runs != 0 {
-            tracing::info!(runs, calls, ordered_runs, ordered_calls, frames, "adjacent mesh batching");
+            tracing::info!(runs, calls, ordered_runs, ordered_calls, table_change_runs, frames, "adjacent mesh batching");
         }
         for (pipeline, [direct, indirect]) in crate::draw::take_mesh_hotspots() {
             tracing::info!(pipeline, direct, indirect, frames, "mesh fallback pipeline calls");

@@ -138,6 +138,8 @@ both calls' scratch limits. If mesh compute reads images, the calls share
 argument conversion and reuse scratch while each compute dispatch still
 runs before its own draw and after the preceding draw. The frame log
 reports total and ordered batches and reasons for rejection or early flush.
+A graphics table change between compatible GPU-driven calls keeps each
+call's bindings and selects the same ordered route.
 
 For pipeline diagnostics, `VICTORY_NATIVE_COMPUTE=1` enables the experimental
 native compute creation method. Leave it unset for gameplay. The RX 7600

@@ -37,6 +37,9 @@ repository.
 
 ## Adaptations on main
 
+- Bittersweet: retain the graphics bindings of each adjacent indirect mesh
+  call when a descriptor table changes between calls.
+
 - Bittersweet: share mesh argument conversion across adjacent image-reading
   calls while preserving compute and raster order and reusing scratch.
 

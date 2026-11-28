@@ -262,12 +262,22 @@ fn windows() -> bool {
 
 enum MeshRun {
     Direct { groups: Vec<u32>, total: u32 },
-    Indirect { shadow: std::sync::Arc<crate::shadow::Shadow>, addresses: Vec<u64> },
+    Indirect {
+        shadow: std::sync::Arc<crate::shadow::Shadow>,
+        addresses: Vec<u64>,
+        first_graphics: Option<Vec<Root>>,
+    },
 }
 
 struct PendingMesh {
     run: MeshRun,
     _pipeline: crate::pipeline::MeshPipelineRef,
+}
+
+enum MeshBatch<'a> {
+    Standalone,
+    Adjacent,
+    WithTableChange(&'a mut Vec<Root>),
 }
 
 struct MeshArguments {
@@ -633,7 +643,15 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Table(old)) if *old == handle)
         {
-            self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsTableChange);
+            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, .. }, .. }) =
+                &mut self.pending_mesh
+            {
+                // The next indirect call can share conversion. Each draw still
+                // binds the table values the title set before that call.
+                first_graphics.get_or_insert_with(|| self.graphics.clone());
+            } else {
+                self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsTableChange);
+            }
         }
         self.set_table(compute, slot, handle);
     }
@@ -2425,7 +2443,7 @@ impl State {
                 return false;
             }
         };
-        if let Some(PendingMesh { run: MeshRun::Indirect { shadow: prior, addresses }, .. }) =
+        if let Some(PendingMesh { run: MeshRun::Indirect { shadow: prior, addresses, .. }, .. }) =
             &mut self.pending_mesh
             && std::sync::Arc::ptr_eq(prior, &shadow)
         {
@@ -2440,7 +2458,7 @@ impl State {
         };
         self.interrupt_adjacent_mesh(list, reason);
         self.pending_mesh = Some(PendingMesh {
-            run: MeshRun::Indirect { shadow, addresses: vec![address] },
+            run: MeshRun::Indirect { shadow, addresses: vec![address], first_graphics: None },
             _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
         });
         true
@@ -2465,9 +2483,9 @@ impl State {
                         total
                     };
                     if self.emit_indirect_mesh(list, p, fallback, (records, 4),
-                        &regions_for(&fallback.layout, capacity), args, true)
+                        &regions_for(&fallback.layout, capacity), args, MeshBatch::Adjacent)
                     {
-                        crate::mesh_indirect::note_adjacent(records, ordered);
+                        crate::mesh_indirect::note_adjacent(records, ordered, false);
                         return;
                     }
                 }
@@ -2476,7 +2494,9 @@ impl State {
                     self.dispatch_mesh(list, [x, 1, 1]);
                 }
             }
-            MeshRun::Indirect { shadow, addresses } => {
+            MeshRun::Indirect { shadow, addresses, mut first_graphics } => {
+                let table_change = first_graphics.is_some();
+                let ordered = ordered || table_change;
                 let records = addresses.len() as u32;
                 if records == 2 && let Some((offsets, ptr)) = list.scratch(8) {
                     let capacity = regions(&fallback.layout).capacity;
@@ -2494,21 +2514,36 @@ impl State {
                         gather: true,
                     };
                     let budget = if ordered { capacity } else { 2 * capacity };
+                    let batch = first_graphics.as_mut().map_or(MeshBatch::Adjacent, MeshBatch::WithTableChange);
                     if self.emit_indirect_mesh(list, p, fallback, (records, capacity),
-                        &regions_for(&fallback.layout, budget), args, true)
+                        &regions_for(&fallback.layout, budget), args, batch)
                     {
-                        crate::mesh_indirect::note_adjacent(records, ordered);
+                        crate::mesh_indirect::note_adjacent(records, ordered, table_change);
                         return;
                     }
                 }
                 if records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
-                for address in addresses {
-                    if !self.indirect_mesh_fallback(list, p, fallback, (12, 1, address, None)) {
+                for (record, address) in addresses.into_iter().enumerate() {
+                    let snapshot = if record == 0 { first_graphics.as_mut() } else { None };
+                    let drew = self.with_mesh_graphics(snapshot, |state| {
+                        state.indirect_mesh_fallback(list, p, fallback, (12, 1, address, None))
+                    });
+                    if !drew {
                         DROPPED.fetch_add(1, Ordering::Relaxed);
                     }
                 }
             }
         }
+    }
+
+    fn with_mesh_graphics<T>(
+        &mut self, snapshot: Option<&mut Vec<Root>>, record: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let Some(snapshot) = snapshot else { return record(self) };
+        std::mem::swap(&mut self.graphics, snapshot);
+        let result = record(self);
+        std::mem::swap(&mut self.graphics, snapshot);
+        result
     }
 
     pub(crate) fn dispatch_mesh(&mut self, list: &HostList, grid: [u32; 3]) {
@@ -3374,7 +3409,7 @@ impl State {
             gather: false,
         };
         self.emit_indirect_mesh(list, p, fallback, (records, stride),
-            &crate::mesh_indirect::regions(&fallback.layout), args, false)
+            &crate::mesh_indirect::regions(&fallback.layout), args, MeshBatch::Standalone)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -3382,7 +3417,7 @@ impl State {
         &mut self, list: &HostList, p: &HostPipeline,
         fallback: &crate::pipeline::host::MeshFallback,
         (records, stride): (u32, u32), regions: &crate::mesh_indirect::Regions,
-        args: MeshArguments, adjacent: bool,
+        args: MeshArguments, mut batch: MeshBatch<'_>,
     ) -> bool {
         use crate::mesh_indirect::{
             BatchMode, COMPUTE_STRIDE, FLAT_MAX_RECORDS, FLAT_TABLE_BYTES, FLAT_TABLE_OFFSET,
@@ -3393,7 +3428,9 @@ impl State {
             return false;
         };
         let want = batch_mode();
-        let ordered = adjacent && matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered));
+        let adjacent = !matches!(batch, MeshBatch::Standalone);
+        let ordered = matches!(batch, MeshBatch::WithTableChange(_))
+            || (adjacent && matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered)));
         let flat = fallback.flat.as_ref().filter(|_| {
             !ordered && want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
         }).and_then(|(pso, parameter)| {
@@ -3463,71 +3500,75 @@ impl State {
         list.buffer_state(&commands, command_state);
         self.host_pipeline = 0;
         self.host_roots[1] = 0;
-        // For image-reading mesh shaders, preserve each raster draw's
-        // position before the next mesh dispatch. Share only argument conversion.
+        // Ordered batches only share conversion. Bind each record's own
+        // tables and keep each draw before the next mesh dispatch.
         let iterations = if ordered { records } else { 1 };
         let calls = if ordered { 1 } else { records };
         for record in 0..iterations {
             if record != 0 {
                 list.begin_command();
             }
-            if !self.bind_mesh_fallback_compute(list, p) {
-                if record == 0 { return false; }
-                DROPPED.fetch_add(u64::from(records - record), Ordering::Relaxed);
-                break;
-            }
-            list.buffer_state(&data, crate::host::BUFFER_WRITE);
-            unsafe {
-                if let Some((pso, parameter, dispatch, _, _)) = &flat {
-                    list.keep_mesh(*pso);
-                    list.keep_mesh(dispatch);
-                    list.list.SetPipelineState(*pso);
-                    self.host_pipeline = pso.as_raw() as usize;
-                    list.list.SetComputeRootShaderResourceView(*parameter,
-                        command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET));
-                    for (parameter, offset) in fallback.outputs.into_iter()
-                        .zip([0, regions.indices, regions.prims])
-                    {
-                        list.list.SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
+            let snapshot = match &mut batch {
+                MeshBatch::WithTableChange(first) if record == 0 => Some(&mut **first),
+                _ => None,
+            };
+            let drew = self.with_mesh_graphics(snapshot, |state| {
+                if !state.bind_mesh_fallback_compute(list, p) { return false; }
+                list.buffer_state(&data, crate::host::BUFFER_WRITE);
+                unsafe {
+                    if let Some((pso, parameter, dispatch, _, _)) = &flat {
+                        list.keep_mesh(*pso);
+                        list.keep_mesh(dispatch);
+                        list.list.SetPipelineState(*pso);
+                        state.host_pipeline = pso.as_raw() as usize;
+                        list.list.SetComputeRootShaderResourceView(*parameter,
+                            command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET));
+                        for (parameter, offset) in fallback.outputs.into_iter()
+                            .zip([0, regions.indices, regions.prims])
+                        {
+                            list.list.SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
+                        }
+                        list.list.ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
+                    } else {
+                        let offset = u64::from(record) * u64::from(COMPUTE_STRIDE);
+                        list.list.ExecuteIndirect(&signatures.compute, calls, &commands, offset, None, 0);
                     }
-                    list.list.ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
-                } else {
-                    let offset = u64::from(record) * u64::from(COMPUTE_STRIDE);
-                    list.list.ExecuteIndirect(&signatures.compute, calls, &commands, offset, None, 0);
                 }
-            }
-            list.begin_command();
-            let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
-                | D3D12_RESOURCE_STATE_INDEX_BUFFER.0 as u32;
-            list.buffer_state(&data, read);
-            if !self.prepare_for(list, false, false) {
+                list.begin_command();
+                let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
+                    | D3D12_RESOURCE_STATE_INDEX_BUFFER.0 as u32;
+                list.buffer_state(&data, read);
+                if !state.prepare_for(list, false, false) { return false; }
+                state.mesh_scissor(list, true);
+                unsafe {
+                    list.list.SetGraphicsRootShaderResourceView(fallback.inputs[1], data_gpu + regions.indices);
+                    list.list.SetGraphicsRootShaderResourceView(fallback.inputs[2], data_gpu + regions.prims);
+                    list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(4));
+                    if !fallback.expanded {
+                        list.list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+                            BufferLocation: data_gpu + regions.indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
+                        }));
+                    }
+                    if let Some((draw, draws)) = flat.as_ref().map(|(_, _, _, draw, _)| (draw, 1))
+                        .or_else(|| merged_draw.as_ref().map(|draw| (draw, records)))
+                    {
+                        list.keep_mesh(draw);
+                        list.list.SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
+                        list.list.ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
+                    } else {
+                        let offset = compute_bytes + u64::from(record) * u64::from(draw_stride(fallback.expanded));
+                        list.list.ExecuteIndirect(&signatures.draw, calls, &commands, offset, None, 0);
+                    }
+                }
+                state.mesh_scissor(list, false);
+                state.set_topology(list, state.topology);
+                true
+            });
+            if !drew {
                 if record == 0 { return false; }
                 DROPPED.fetch_add(u64::from(records - record), Ordering::Relaxed);
                 break;
             }
-            self.mesh_scissor(list, true);
-            unsafe {
-                list.list.SetGraphicsRootShaderResourceView(fallback.inputs[1], data_gpu + regions.indices);
-                list.list.SetGraphicsRootShaderResourceView(fallback.inputs[2], data_gpu + regions.prims);
-                list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(4));
-                if !fallback.expanded {
-                    list.list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
-                        BufferLocation: data_gpu + regions.indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
-                    }));
-                }
-                if let Some((draw, draws)) = flat.as_ref().map(|(_, _, _, draw, _)| (draw, 1))
-                    .or_else(|| merged_draw.as_ref().map(|draw| (draw, records)))
-                {
-                    list.keep_mesh(draw);
-                    list.list.SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
-                    list.list.ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
-                } else {
-                    let offset = compute_bytes + u64::from(record) * u64::from(draw_stride(fallback.expanded));
-                    list.list.ExecuteIndirect(&signatures.draw, calls, &commands, offset, None, 0);
-                }
-            }
-            self.mesh_scissor(list, false);
-            self.set_topology(list, self.topology);
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         if want != BatchMode::Original {
@@ -3542,6 +3583,24 @@ impl State {
         }
         true
     }
+}
+
+#[test]
+fn mesh_batch_restores_graphics_tables_after_recording() {
+    let mut state = State::default();
+    state.set_table(false, 2, 0x1000);
+    state.set_table(true, 2, 0x2000);
+    let mut first = state.graphics.clone();
+    state.set_table(false, 2, 0x3000);
+
+    let drew = state.with_mesh_graphics(Some(&mut first), |state| {
+        assert!(matches!(state.graphics[2], Root::Table(0x1000)));
+        assert!(matches!(state.compute[2], Root::Table(0x2000)));
+        false
+    });
+    assert!(!drew);
+    assert!(matches!(state.graphics[2], Root::Table(0x3000)));
+    assert!(matches!(first[2], Root::Table(0x1000)));
 }
 
 /// Where a compute pipeline's program takes the number of its first thread

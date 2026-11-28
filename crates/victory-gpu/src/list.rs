@@ -12,6 +12,8 @@
 
 use std::mem::offset_of;
 
+#[cfg(windows)]
+use crate::mesh_indirect::AdjacentReason;
 use crate::object::{
     self, ALLOCATOR, E_INVALIDARG, HRESULT, Iid, LIST, Object, S_OK, Table, This, guid,
 };
@@ -144,7 +146,7 @@ const _: () = assert!(offset_of!(List, pipeline_shadow) + 32 == 0x560);
 #[cfg(windows)]
 fn with_state(this: This, f: impl FnOnce(&crate::host::HostList, &mut crate::draw::State)) {
     with_mesh_state(this, |list, state| {
-        state.flush_adjacent_mesh(list);
+        state.interrupt_adjacent_mesh(list, AdjacentReason::OtherState);
         f(list, state);
     });
 }
@@ -196,7 +198,7 @@ pub(crate) fn host_list<'a>(this: This) -> Option<&'a crate::host::HostList> {
     if crate::mesh_indirect::adjacent_enabled() {
         // Direct host commands must follow any deferred mesh work.
         unsafe { &*this.cast::<List>() }.state.lock()
-            .unwrap_or_else(|e| e.into_inner()).flush_adjacent_mesh(host);
+            .unwrap_or_else(|e| e.into_inner()).interrupt_adjacent_mesh(host, AdjacentReason::HostCommand);
     }
     Some(host)
 }
@@ -346,7 +348,7 @@ fn cut(this: This, wait: ValueWait) {
     let Some(current) = list.host.as_ref() else {
         return;
     };
-    list.state.lock().unwrap_or_else(|e| e.into_inner()).flush_adjacent_mesh(current);
+    list.state.lock().unwrap_or_else(|e| e.into_inner()).interrupt_adjacent_mesh(current, AdjacentReason::WaitOrCut);
     if current.untouched() {
         list.gate.push(wait);
         return;
@@ -1462,7 +1464,7 @@ extern "system" fn set_pipeline(this: This, pipeline: This) {
     #[cfg(windows)]
     with_mesh_state(this, |list, state| {
         if !state.pipeline_is(pipeline) {
-            state.flush_adjacent_mesh(list);
+            state.interrupt_adjacent_mesh(list, AdjacentReason::PipelineChange);
         }
         state.set_pipeline(pipeline);
     });
@@ -1814,12 +1816,11 @@ extern "system" fn execute_indirect(
             *kind
         };
         with_mesh_state(this, |list, s| {
-            if kind == 10 && max == 1 && counter.is_none() && stride >= 12 && stride % 4 == 0
-                && s.try_adjacent_indirect(list, address)
+            if kind == 10 && s.try_adjacent_indirect(list, address, stride, max, counter)
             {
                 ran = true;
             } else {
-                s.flush_adjacent_mesh(list);
+                s.interrupt_adjacent_mesh(list, AdjacentReason::OtherState);
                 ran = s.execute_indirect(list, (kind, stride, max), address, counter);
             }
         });
@@ -2153,7 +2154,7 @@ fn value_written(this: This, address: u64, value: u64) {
         let Some(current) = list.host.as_ref() else {
             return;
         };
-        list.state.lock().unwrap_or_else(|e| e.into_inner()).flush_adjacent_mesh(current);
+        list.state.lock().unwrap_or_else(|e| e.into_inner()).interrupt_adjacent_mesh(current, AdjacentReason::WaitOrCut);
         let Some(fresh) = fresh_list() else {
             return;
         };

@@ -386,7 +386,7 @@ pub(crate) struct HostPipeline {
 
 pub(crate) struct MeshFallback {
     pub(crate) compute: ID3D12PipelineState,
-    pub(crate) adjacent: bool,
+    pub(crate) adjacent: Result<(), crate::mesh_indirect::AdjacentReason>,
     pub(crate) flat: Option<(ID3D12PipelineState, u32)>,
     pub(crate) layout: victory_shader::emit::MeshLayout,
     pub(crate) outputs: [u32; 3],
@@ -645,13 +645,22 @@ impl HostPipeline {
         };
         // Mesh compute may move before the preceding raster draw only if it
         // cannot sample the draw's attachments. Neither stage may write UAVs.
-        let adjacent = crate::mesh_indirect::adjacent_enabled()
-            && mesh_fallback.is_some_and(|fallback| !fallback.expanded)
-            && mesh.is_some_and(|ms| read_only(ms)
-                && ms.translated().is_some_and(|translated| !translated.image_access))
-            && find("pixel").is_none_or(|ps| {
-                read_only(ps) && ps.translated().is_some_and(|t| !t.image_writes)
-            });
+        use crate::mesh_indirect::AdjacentReason;
+        let adjacent = if mesh_fallback.is_none() || !crate::mesh_indirect::adjacent_enabled() {
+            Err(AdjacentReason::NativeOrNonMesh)
+        } else if mesh_fallback.is_some_and(|f| f.expanded) {
+            Err(AdjacentReason::Expanded)
+        } else if !mesh.is_some_and(|ms| read_only(ms)) {
+            Err(AdjacentReason::MeshWrites)
+        } else if mesh.is_some_and(|ms| ms.translated().is_some_and(|t| t.image_access)) {
+            Err(AdjacentReason::MeshImageAccess)
+        } else if find("pixel").is_some_and(|ps| {
+            !read_only(ps) || ps.translated().is_some_and(|t| t.image_writes)
+        }) {
+            Err(AdjacentReason::PixelWrites)
+        } else {
+            Ok(())
+        };
         let flat_shader = mesh_fallback.filter(|f| {
             batch_mode() == BatchMode::Flat
                 && !f.expanded

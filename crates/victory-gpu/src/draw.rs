@@ -21,6 +21,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::Interface;
 
 use crate::host::HostList;
+use crate::mesh_indirect::{AdjacentReason, adjacent_block, adjacent_enabled};
 use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 
@@ -632,7 +633,7 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Table(old)) if *old == handle)
         {
-            self.flush_adjacent_mesh(list);
+            self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsTableChange);
         }
         self.set_table(compute, slot, handle);
     }
@@ -641,7 +642,7 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::View(old)) if *old == address)
         {
-            self.flush_adjacent_mesh(list);
+            self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsViewChange);
         }
         self.set_view(compute, slot, address);
     }
@@ -653,7 +654,7 @@ impl State {
         if self.pending_mesh.is_some() && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Constants(old)) if same(old))
         {
-            self.flush_adjacent_mesh(list);
+            self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsConstantsChange);
         }
         self.set_constants(compute, slot, values, offset);
     }
@@ -2317,30 +2318,52 @@ impl State {
         self.pipeline == pipeline as usize
     }
 
-    fn adjacent_pipeline(&self) -> Option<&'static HostPipeline> {
-        if !crate::mesh_indirect::adjacent_enabled() || mesh_test() != 0
-            || !mesh_kept(self.pipeline) || crate::pipeline::is_skipped(self.pipeline as This)
+    fn adjacent_pipeline(&self) -> Result<&'static HostPipeline, AdjacentReason> {
+        use AdjacentReason::*;
+        if mesh_test() != 0 || !mesh_kept(self.pipeline)
+            || crate::pipeline::is_skipped(self.pipeline as This)
         {
-            return None;
+            return Err(TestOrSkipped);
         }
-        let p = crate::pipeline::host_pipeline(self.pipeline as This)?;
-        let fallback = p.fallback.as_ref()?;
-        if !fallback.adjacent || fallback.grid.is_some() {
-            return None;
+        let p = crate::pipeline::host_pipeline(self.pipeline as This).ok_or(PipelineUnavailable)?;
+        let fallback = p.fallback.as_ref().ok_or(NativeOrNonMesh)?;
+        fallback.adjacent?;
+        if fallback.grid.is_some() {
+            return Err(Grid3d);
         }
         if fallback.flat.is_none() && !crate::mesh_indirect::supports_merge() {
-            return None;
+            return Err(SignatureUnavailable);
         }
-        Some(p)
+        Ok(p)
+    }
+
+    pub(crate) fn interrupt_adjacent_mesh(&mut self, list: &HostList, reason: AdjacentReason) {
+        if self.pending_mesh.is_some() {
+            adjacent_block(reason);
+            self.flush_adjacent_mesh(list);
+        }
     }
 
     pub(crate) fn record_mesh(&mut self, list: &HostList, grid: [u32; 3]) {
         let [x, y, z] = grid;
-        let capacity = (x > 0 && y == 1 && z == 1)
-            .then(|| self.adjacent_pipeline())
-            .flatten()
-            .and_then(|p| p.fallback.as_ref())
-            .map(|f| crate::mesh_indirect::regions(&f.layout).capacity.min(65_535));
+        let capacity = if !adjacent_enabled() || x == 0 {
+            None
+        } else if y != 1 || z != 1 {
+            adjacent_block(AdjacentReason::Grid3d);
+            None
+        } else {
+            match self.adjacent_pipeline() {
+                Ok(p) => p.fallback.as_ref()
+                    .map(|f| crate::mesh_indirect::regions(&f.layout).capacity.min(65_535)),
+                Err(reason) => {
+                    adjacent_block(reason);
+                    None
+                }
+            }
+        };
+        if capacity.is_some_and(|capacity| x > capacity) {
+            adjacent_block(AdjacentReason::DirectSize);
+        }
         if let Some(capacity) = capacity.filter(|&capacity| x <= capacity) {
             if let Some(PendingMesh { run: MeshRun::Direct { groups, total }, .. }) =
                 &mut self.pending_mesh
@@ -2351,7 +2374,12 @@ impl State {
                 *total += x;
                 return;
             }
-            self.flush_adjacent_mesh(list);
+            let reason = if self.pending_mesh.as_ref().is_some_and(|pending| matches!(pending.run, MeshRun::Direct { .. })) {
+                AdjacentReason::BatchCapacity
+            } else {
+                AdjacentReason::DifferentCallKind
+            };
+            self.interrupt_adjacent_mesh(list, reason);
             self.pending_mesh = Some(PendingMesh {
                 run: MeshRun::Direct { groups: vec![x], total: x },
                 _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
@@ -2362,20 +2390,36 @@ impl State {
         }
     }
 
-    pub(crate) fn try_adjacent_indirect(&mut self, list: &HostList, address: u64) -> bool {
-        let Some(p) = self.adjacent_pipeline() else { return false };
-        let Some(fallback) = &p.fallback else { return false };
-        // An indirect group count is not known until the GPU reads it.
-        // Keep room for both standalone capacities so no valid call is lost.
-        if crate::mesh_indirect::regions(&fallback.layout).capacity > 65_535 / 2
-            || !address.is_multiple_of(4)
-        {
+    pub(crate) fn try_adjacent_indirect(
+        &mut self, list: &HostList, address: u64, stride: u32, max: u32, count: Option<u64>,
+    ) -> bool {
+        use AdjacentReason::*;
+        if !adjacent_enabled() {
             return false;
         }
-        let Some(shadow) = crate::shadow::find_any(address, 4) else { return false };
-        if shadow.offset_in(address).and_then(|offset| u32::try_from(offset).ok()).is_none() {
-            return false;
-        }
+        let check = || {
+            if max != 1 { return Err(IndirectRecordCount); }
+            if count.is_some() { return Err(IndirectCountBuffer); }
+            if stride < 12 || !stride.is_multiple_of(4) { return Err(IndirectStride); }
+            let p = self.adjacent_pipeline()?;
+            let fallback = p.fallback.as_ref().ok_or(NativeOrNonMesh)?;
+            // Two unknown GPU counts must retain both standalone capacities.
+            if crate::mesh_indirect::regions(&fallback.layout).capacity > 65_535 / 2 {
+                return Err(IndirectSize);
+            }
+            if !address.is_multiple_of(4) { return Err(ArgumentAlignment); }
+            let shadow = crate::shadow::find_any(address, 4).ok_or(ArgumentBuffer)?;
+            shadow.offset_in(address).and_then(|offset| u32::try_from(offset).ok())
+                .ok_or(ArgumentOffset)?;
+            Ok(shadow)
+        };
+        let shadow = match check() {
+            Ok(shadow) => shadow,
+            Err(reason) => {
+                adjacent_block(reason);
+                return false;
+            }
+        };
         if let Some(PendingMesh { run: MeshRun::Indirect { shadow: prior, addresses }, .. }) =
             &mut self.pending_mesh
             && std::sync::Arc::ptr_eq(prior, &shadow)
@@ -2384,7 +2428,12 @@ impl State {
             self.flush_adjacent_mesh(list);
             return true;
         }
-        self.flush_adjacent_mesh(list);
+        let reason = if self.pending_mesh.as_ref().is_some_and(|pending| matches!(pending.run, MeshRun::Indirect { .. })) {
+            DifferentBuffer
+        } else {
+            DifferentCallKind
+        };
+        self.interrupt_adjacent_mesh(list, reason);
         self.pending_mesh = Some(PendingMesh {
             run: MeshRun::Indirect { shadow, addresses: vec![address] },
             _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
@@ -2411,6 +2460,7 @@ impl State {
                         return;
                     }
                 }
+                if records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
                 for x in groups {
                     self.dispatch_mesh(list, [x, 1, 1]);
                 }
@@ -2439,6 +2489,7 @@ impl State {
                         return;
                     }
                 }
+                if records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
                 for address in addresses {
                     if !self.indirect_mesh_fallback(list, p, fallback, (12, 1, address, None)) {
                         DROPPED.fetch_add(1, Ordering::Relaxed);

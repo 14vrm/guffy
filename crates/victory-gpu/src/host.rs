@@ -8065,6 +8065,7 @@ impl Meter {
                 "mesh indirect batching"
             );
         }
+        crate::mesh_indirect::report_adjacent_blocks(frames);
         let [runs, calls] = crate::mesh_indirect::take_adjacent();
         if runs != 0 {
             tracing::info!(runs, calls, frames, "adjacent mesh batching");

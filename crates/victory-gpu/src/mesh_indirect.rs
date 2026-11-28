@@ -95,6 +95,45 @@ pub(crate) fn adjacent_enabled() -> bool {
         && std::env::var_os("VICTORY_EI_ADJACENT").is_some_and(|v| v == "1"))
 }
 
+macro_rules! adjacent_reasons {
+    ($($reason:ident),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug)]
+        #[repr(usize)]
+        pub(crate) enum AdjacentReason { $($reason),+ }
+
+        const ADJACENT_REASONS: &[AdjacentReason] = &[$(AdjacentReason::$reason),+];
+    };
+}
+
+adjacent_reasons!(
+    TestOrSkipped, PipelineUnavailable, NativeOrNonMesh, Expanded, MeshWrites,
+    MeshImageAccess, PixelWrites, Grid3d, SignatureUnavailable, DirectSize,
+    IndirectCountBuffer, IndirectRecordCount, IndirectStride, IndirectSize,
+    ArgumentAlignment, ArgumentBuffer, ArgumentOffset, DifferentBuffer,
+    DifferentCallKind, BatchCapacity, PipelineChange, GraphicsTableChange,
+    GraphicsViewChange, GraphicsConstantsChange, OtherState, HostCommand,
+    WaitOrCut, ConverterOrScratch,
+);
+
+static ADJACENT_BLOCKS: [AtomicU64; ADJACENT_REASONS.len()] =
+    [const { AtomicU64::new(0) }; ADJACENT_REASONS.len()];
+
+pub(crate) fn adjacent_block(reason: AdjacentReason) {
+    ADJACENT_BLOCKS[reason as usize].fetch_add(1, Relaxed);
+}
+
+pub(crate) fn report_adjacent_blocks(frames: f64) {
+    if !adjacent_enabled() {
+        return;
+    }
+    for &reason in ADJACENT_REASONS {
+        let count = ADJACENT_BLOCKS[reason as usize].swap(0, Relaxed);
+        if count != 0 {
+            tracing::info!(?reason, count, frames, "adjacent mesh batch blocked");
+        }
+    }
+}
+
 static ADJACENT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 
 pub(crate) fn note_adjacent(calls: u32) {

@@ -107,7 +107,7 @@ macro_rules! adjacent_reasons {
 
 adjacent_reasons!(
     TestOrSkipped, PipelineUnavailable, NativeOrNonMesh, Expanded, MeshWrites,
-    MeshImageAccess, PixelWrites, Grid3d, SignatureUnavailable, DirectSize,
+    PixelWrites, Grid3d, SignatureUnavailable, DirectSize,
     IndirectCountBuffer, IndirectRecordCount, IndirectStride, IndirectSize,
     ArgumentAlignment, ArgumentBuffer, ArgumentOffset, DifferentBuffer,
     DifferentCallKind, BatchCapacity, PipelineChange, GraphicsTableChange,
@@ -134,14 +134,24 @@ pub(crate) fn report_adjacent_blocks(frames: f64) {
     }
 }
 
-static ADJACENT: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-
-pub(crate) fn note_adjacent(calls: u32) {
-    ADJACENT[0].fetch_add(1, Relaxed);
-    ADJACENT[1].fetch_add(u64::from(calls), Relaxed);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AdjacentPolicy {
+    Parallel,
+    Ordered,
 }
 
-pub(crate) fn take_adjacent() -> [u64; 2] {
+static ADJACENT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+
+pub(crate) fn note_adjacent(calls: u32, ordered: bool) {
+    ADJACENT[0].fetch_add(1, Relaxed);
+    ADJACENT[1].fetch_add(u64::from(calls), Relaxed);
+    if ordered {
+        ADJACENT[2].fetch_add(1, Relaxed);
+        ADJACENT[3].fetch_add(u64::from(calls), Relaxed);
+    }
+}
+
+pub(crate) fn take_adjacent() -> [u64; 4] {
     ADJACENT.each_ref().map(|count| count.swap(0, Relaxed))
 }
 
@@ -306,6 +316,9 @@ void main(uint lane : SV_GroupIndex) {
         if (lane == 0) {
             uint end = min(64u, records - first);
             for (uint j = 0; j < end; j++) {
+                // Ordered draws consume each dispatch before the next one
+                // writes, so their records can reuse the same output region.
+                if ((mode & 16u) != 0) used = 0;
                 uint g = sizes[j];
                 starts[j] = used;
                 if (g <= capacity - used) {

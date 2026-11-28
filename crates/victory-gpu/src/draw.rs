@@ -21,7 +21,7 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
 use windows::core::Interface;
 
 use crate::host::HostList;
-use crate::mesh_indirect::{AdjacentReason, adjacent_block, adjacent_enabled};
+use crate::mesh_indirect::{AdjacentPolicy, AdjacentReason, adjacent_block, adjacent_enabled};
 use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 
@@ -2327,11 +2327,14 @@ impl State {
         }
         let p = crate::pipeline::host_pipeline(self.pipeline as This).ok_or(PipelineUnavailable)?;
         let fallback = p.fallback.as_ref().ok_or(NativeOrNonMesh)?;
-        fallback.adjacent?;
+        let policy = fallback.adjacent?;
         if fallback.grid.is_some() {
             return Err(Grid3d);
         }
-        if fallback.flat.is_none() && !crate::mesh_indirect::supports_merge() {
+        if fallback.signatures.is_none()
+            || (policy == AdjacentPolicy::Parallel && fallback.flat.is_none()
+                && !crate::mesh_indirect::supports_merge())
+        {
             return Err(SignatureUnavailable);
         }
         Ok(p)
@@ -2404,7 +2407,9 @@ impl State {
             let p = self.adjacent_pipeline()?;
             let fallback = p.fallback.as_ref().ok_or(NativeOrNonMesh)?;
             // Two unknown GPU counts must retain both standalone capacities.
-            if crate::mesh_indirect::regions(&fallback.layout).capacity > 65_535 / 2 {
+            if matches!(fallback.adjacent, Ok(AdjacentPolicy::Parallel))
+                && crate::mesh_indirect::regions(&fallback.layout).capacity > 65_535 / 2
+            {
                 return Err(IndirectSize);
             }
             if !address.is_multiple_of(4) { return Err(ArgumentAlignment); }
@@ -2446,6 +2451,7 @@ impl State {
         let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else { return };
         let Some(fallback) = &p.fallback else { return };
         use crate::mesh_indirect::{regions, regions_for};
+        let ordered = matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered));
         match pending.run {
             MeshRun::Direct { groups, total } => {
                 let records = groups.len() as u32;
@@ -2453,10 +2459,15 @@ impl State {
                     // SAFETY: the list owns this upload slice until completion.
                     unsafe { std::ptr::copy_nonoverlapping(groups.as_ptr(), ptr.cast(), groups.len()) };
                     let args = MeshArguments { gpu, count: None, gather: false };
+                    let capacity = if ordered {
+                        groups.iter().copied().max().unwrap_or_default()
+                    } else {
+                        total
+                    };
                     if self.emit_indirect_mesh(list, p, fallback, (records, 4),
-                        &regions_for(&fallback.layout, total), args, true)
+                        &regions_for(&fallback.layout, capacity), args, true)
                     {
-                        crate::mesh_indirect::note_adjacent(records);
+                        crate::mesh_indirect::note_adjacent(records, ordered);
                         return;
                     }
                 }
@@ -2482,10 +2493,11 @@ impl State {
                         count: Some(offsets),
                         gather: true,
                     };
+                    let budget = if ordered { capacity } else { 2 * capacity };
                     if self.emit_indirect_mesh(list, p, fallback, (records, capacity),
-                        &regions_for(&fallback.layout, 2 * capacity), args, true)
+                        &regions_for(&fallback.layout, budget), args, true)
                     {
-                        crate::mesh_indirect::note_adjacent(records);
+                        crate::mesh_indirect::note_adjacent(records, ordered);
                         return;
                     }
                 }
@@ -3381,15 +3393,16 @@ impl State {
             return false;
         };
         let want = batch_mode();
+        let ordered = adjacent && matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered));
         let flat = fallback.flat.as_ref().filter(|_| {
-            want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
+            !ordered && want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
         }).and_then(|(pso, parameter)| {
             let dispatch = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 12)?;
             let draw = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 20)?;
             let converter = crate::mesh_indirect::convert_flat()?;
             Some((pso, *parameter, dispatch, draw, converter))
         });
-        let merged_draw = (!fallback.expanded && flat.is_none() && want != BatchMode::Original
+        let merged_draw = (!ordered && !fallback.expanded && flat.is_none() && want != BatchMode::Original
             && records >= 2 && crate::mesh_indirect::supports_merge())
             .then(|| host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 32))
             .flatten();
@@ -3408,7 +3421,7 @@ impl State {
             return false;
         }
         let (Ok(compute_offset), Ok(index_bytes)) = (u32::try_from(compute_bytes), u32::try_from(regions.index_bytes)) else { return false };
-        if adjacent && flat.is_none() && merged_draw.is_none() {
+        if adjacent && !ordered && flat.is_none() && merged_draw.is_none() {
             return false;
         }
         let (Some(data), Some(commands)) = (list.mesh_scratch(regions.bytes), list.indirect_scratch(command_bytes)) else { return false };
@@ -3432,6 +3445,9 @@ impl State {
         if args.gather {
             constants[15] |= 8;
         }
+        if ordered {
+            constants[15] |= 16;
+        }
         if merged_draw.is_some() {
             constants[15] |= 2 | (fallback.layout.max_vertices << 8);
         }
@@ -3447,50 +3463,72 @@ impl State {
         list.buffer_state(&commands, command_state);
         self.host_pipeline = 0;
         self.host_roots[1] = 0;
-        if !self.bind_mesh_fallback_compute(list, p) { return false; }
-        list.buffer_state(&data, crate::host::BUFFER_WRITE);
-        unsafe {
-            if let Some((pso, parameter, dispatch, _, _)) = &flat {
-                list.keep_mesh(*pso);
-                list.keep_mesh(dispatch);
-                list.list.SetPipelineState(*pso);
-                self.host_pipeline = pso.as_raw() as usize;
-                list.list.SetComputeRootShaderResourceView(*parameter,
-                    command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET));
-                for (parameter, offset) in fallback.outputs.into_iter()
-                    .zip([0, regions.indices, regions.prims])
-                {
-                    list.list.SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
+        // For image-reading mesh shaders, preserve each raster draw's
+        // position before the next mesh dispatch. Share only argument conversion.
+        let iterations = if ordered { records } else { 1 };
+        let calls = if ordered { 1 } else { records };
+        for record in 0..iterations {
+            if record != 0 {
+                list.begin_command();
+            }
+            if !self.bind_mesh_fallback_compute(list, p) {
+                if record == 0 { return false; }
+                DROPPED.fetch_add(u64::from(records - record), Ordering::Relaxed);
+                break;
+            }
+            list.buffer_state(&data, crate::host::BUFFER_WRITE);
+            unsafe {
+                if let Some((pso, parameter, dispatch, _, _)) = &flat {
+                    list.keep_mesh(*pso);
+                    list.keep_mesh(dispatch);
+                    list.list.SetPipelineState(*pso);
+                    self.host_pipeline = pso.as_raw() as usize;
+                    list.list.SetComputeRootShaderResourceView(*parameter,
+                        command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET));
+                    for (parameter, offset) in fallback.outputs.into_iter()
+                        .zip([0, regions.indices, regions.prims])
+                    {
+                        list.list.SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
+                    }
+                    list.list.ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
+                } else {
+                    let offset = u64::from(record) * u64::from(COMPUTE_STRIDE);
+                    list.list.ExecuteIndirect(&signatures.compute, calls, &commands, offset, None, 0);
                 }
-                list.list.ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
-            } else {
-                list.list.ExecuteIndirect(&signatures.compute, records, &commands, 0, None, 0);
             }
-        }
-        list.begin_command();
-        let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
-            | D3D12_RESOURCE_STATE_INDEX_BUFFER.0 as u32;
-        list.buffer_state(&data, read);
-        if !self.prepare_for(list, false, false) { return false; }
-        self.mesh_scissor(list, true);
-        unsafe {
-            list.list.SetGraphicsRootShaderResourceView(fallback.inputs[1], data_gpu + regions.indices);
-            list.list.SetGraphicsRootShaderResourceView(fallback.inputs[2], data_gpu + regions.prims);
-            list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(4));
-            if !fallback.expanded {
-                list.list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
-                    BufferLocation: data_gpu + regions.indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
-                }));
+            list.begin_command();
+            let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
+                | D3D12_RESOURCE_STATE_INDEX_BUFFER.0 as u32;
+            list.buffer_state(&data, read);
+            if !self.prepare_for(list, false, false) {
+                if record == 0 { return false; }
+                DROPPED.fetch_add(u64::from(records - record), Ordering::Relaxed);
+                break;
             }
-            if let Some((draw, draws)) = flat.as_ref().map(|(_, _, _, draw, _)| (draw, 1))
-                .or_else(|| merged_draw.as_ref().map(|draw| (draw, records)))
-            {
-                list.keep_mesh(draw);
-                list.list.SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
-                list.list.ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
-            } else {
-                list.list.ExecuteIndirect(&signatures.draw, records, &commands, compute_bytes, None, 0);
+            self.mesh_scissor(list, true);
+            unsafe {
+                list.list.SetGraphicsRootShaderResourceView(fallback.inputs[1], data_gpu + regions.indices);
+                list.list.SetGraphicsRootShaderResourceView(fallback.inputs[2], data_gpu + regions.prims);
+                list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(4));
+                if !fallback.expanded {
+                    list.list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
+                        BufferLocation: data_gpu + regions.indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
+                    }));
+                }
+                if let Some((draw, draws)) = flat.as_ref().map(|(_, _, _, draw, _)| (draw, 1))
+                    .or_else(|| merged_draw.as_ref().map(|draw| (draw, records)))
+                {
+                    list.keep_mesh(draw);
+                    list.list.SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
+                    list.list.ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
+                } else {
+                    let offset = compute_bytes + u64::from(record) * u64::from(draw_stride(fallback.expanded));
+                    list.list.ExecuteIndirect(&signatures.draw, calls, &commands, offset, None, 0);
+                }
             }
+            self.mesh_scissor(list, false);
+            self.set_topology(list, self.topology);
+            DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         if want != BatchMode::Original {
             let used = if flat.is_some() {
@@ -3502,9 +3540,6 @@ impl State {
             };
             crate::mesh_indirect::note_batch(records, used);
         }
-        self.mesh_scissor(list, false);
-        self.set_topology(list, self.topology);
-        DRAWN.fetch_add(1, Ordering::Relaxed);
         true
     }
 }

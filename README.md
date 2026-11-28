@@ -134,8 +134,10 @@ The frame log reports which route was used.
 Set `VICTORY_EI_ADJACENT=1` with either mode to batch compatible adjacent
 calls on one command list. Direct batches fit the existing scratch budget.
 GPU-driven batches pair two calls in the same argument buffer and retain
-both calls' scratch limits. The frame log reports adjacent runs, calls,
-and reasons for rejection or an early flush.
+both calls' scratch limits. If mesh compute reads images, the calls share
+argument conversion and reuse scratch while each compute dispatch still
+runs before its own draw and after the preceding draw. The frame log
+reports total and ordered batches and reasons for rejection or early flush.
 
 For pipeline diagnostics, `VICTORY_NATIVE_COMPUTE=1` enables the experimental
 native compute creation method. Leave it unset for gameplay. The RX 7600

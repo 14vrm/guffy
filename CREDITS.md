@@ -37,6 +37,9 @@ repository.
 
 ## Adaptations on main
 
+- Bittersweet: share mesh argument conversion across adjacent image-reading
+  calls while preserving compute and raster order and reusing scratch.
+
 - Bittersweet: track clean guarded pages as ranges so refreshes visit only
   gaps in clean coverage.
 

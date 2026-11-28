@@ -610,3 +610,31 @@ fn adjacent_calls_read_sparse_gpu_offsets_and_keep_separate_capacity() {
     assert_eq!(&words[..3], &[6, 1, 1]);
     assert_eq!(&words[table..][..2], &[0, 6]);
 }
+
+#[test]
+fn ordered_sparse_records_reuse_scratch_without_sharing_capacity() {
+    let Some(device) = device() else { return };
+    let layout = layout(0);
+    let regions = regions_for(&layout, 6);
+    let draws = 256;
+    let converter = make(&device).unwrap();
+    let words = run_with(
+        &device,
+        &[5, 7, 6, 8, 4, 0],
+        None,
+        (draws / 4 + 3 * 8) as usize,
+        |list, args, _, out| {
+            let mut constants = plan((3, 6, false), &layout, &regions, false, 0x1_0000_0000, draws, false);
+            constants[15] |= 8 | 16;
+            record(list, &converter, &constants, args, Some(args + 12),
+                unsafe { out.GetGPUVirtualAddress() });
+        },
+    );
+    assert_eq!(&words[..6], &words[2 * 10..2 * 10 + 6]);
+    assert_eq!([words[6], words[16], words[26]], [6, 0, 5]);
+    let draws = draws as usize / 4;
+    let indices = 3 * layout.max_primitives;
+    assert_eq!(words[draws..][..6], [0, 1, 6 * indices, 1, 0, 0]);
+    assert_eq!(words[draws + 8..][..6], [0, 1, 0, 1, 0, 0]);
+    assert_eq!(words[draws + 16..][..6], [0, 1, 5 * indices, 1, 0, 0]);
+}

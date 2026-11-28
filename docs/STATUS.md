@@ -193,6 +193,14 @@ GPU. A late frame showed Lucia's face with visible material and lighting
 artifacts. Different run lengths and starting memory limit comparison
 with the full-sort build.
 
+A separate run of that executable enabled parallel buffer refreshes. Its
+three world samples had a median of 2.6 fps and 195 ms per frame of buffer
+copy preparation. The window closed after 80 seconds. In the last ten
+seconds sampled, the title process recorded roughly 269,000 major page
+faults, 2.2 GiB in disk reads and 2.8 GiB in disk writes. Those counters
+include title I/O as well as activity from the file-backed pool. The
+shorter scene coverage leaves the sustained FPS effect unresolved.
+
 ## Validation: 2026-11-27
 
 The merged RX 5700 build reached the first 3D cutscene and presented

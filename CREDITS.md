@@ -37,6 +37,9 @@ repository.
 
 ## Adaptations on main
 
+- Bittersweet: preserve submission write-watch coverage across known guest
+  copies and movie upload reads.
+
 - Bittersweet: experimental system-memory placement for compute mesh output scratch.
 
 - Bittersweet: distinguish native, unsupported and unknown mesh capability

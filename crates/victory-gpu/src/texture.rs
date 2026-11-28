@@ -550,7 +550,9 @@ pub(crate) fn upload_from(list: &HostList, resource: This, texture: &ID3D12Resou
         };
         let plane = staging.clone();
         let destination = data as usize;
-        list.defer(move || plane.fill_movie_plane(destination, bytes, pitch));
+        list.defer_read(staging.memory as usize, staging.size, move || {
+            plane.fill_movie_plane(destination, bytes, pitch);
+        });
         buffer
     } else {
         staging.buffer.clone()

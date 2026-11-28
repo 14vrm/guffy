@@ -16,6 +16,16 @@ pipelines. Sampling frequency and cache state differed between the runs,
 so the result shows a usable lower-VRAM configuration without establishing
 a speedup. The system-memory placement remains opt-in.
 
+With `VICTORY_KEEP_COPY_WATCH=1` added, the RX 5700 again rendered the
+cutscene. Peak sampled VRAM was 4,175 MiB. The run stopped at about
+246 seconds, with no GPU reset or OOM logged. In nine late samples with
+no pending pipelines, median write-watch time was 216 ms and median
+frame preparation was 2,033 ms. In the preceding system-memory scratch
+trial, 12 such samples had medians of 603 ms and 2,299 ms respectively.
+The median number of write-watch queries was slightly higher in the
+new trial, and median frame rate remained 0.4 fps. Scene mix and cache
+state differed, so these runs do not establish a sustained speedup.
+
 ## Latest validation: 2026-11-28
 
 With `VICTORY_AMBIENT=1` and the ray-tracing structure builder off, the

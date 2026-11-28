@@ -2302,20 +2302,22 @@ enum Step {
     /// A copy into title memory (destination, source, bytes): the title's
     /// buffer copies, which later refreshes must see.
     Copy(usize, usize, usize),
+    /// A title copy that requires both whole ranges to be committed.
+    CommittedCopy(usize, usize, usize),
     /// A copy of title memory into the list's own upload memory.
     Fill(usize, usize, usize),
     /// Brings a range (address, bytes) of a buffer's host copy up to date:
     /// once per submission, whichever lists ask, until a `Copy` or `Run`
     /// intervenes.
     Refresh(std::sync::Arc<crate::shadow::Shadow>, usize, usize),
-    /// Work that may write title memory.
-    Run(Box<dyn Fn() + Send>),
+    /// A read of a known title range that writes only host memory.
+    Read(usize, usize, Box<dyn Fn() + Send>),
     /// Work that writes host memory only.
     Host(Box<dyn Fn() + Send>),
     /// Shaders write a range (address, bytes) of a buffer's host copy.
     GpuWrite(std::sync::Arc<crate::shadow::Shadow>, usize, usize),
     /// Brings a texture's staging buffer up to date: once per submission,
-    /// whichever lists sample it, until a `Copy` or `Run` intervenes.
+    /// whichever lists sample it, until a title write intervenes.
     Texture(std::sync::Arc<crate::texture::Staging>),
 }
 
@@ -2824,7 +2826,10 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
     for list in runs {
         for step in &list.deferred().copies {
             match step {
-                &Step::Copy(dst, src, len) => {
+                &Step::Copy(dst, src, len) | &Step::CommittedCopy(dst, src, len) => {
+                    if matches!(step, Step::CommittedCopy(..)) && !keep_known_watch() {
+                        return Some(WHY_RUN);
+                    }
                     if touches(written, src, src + len) || touches(written, dst, dst + len) {
                         if count {
                             LATE_STATS[15].fetch_add(1, Ordering::Relaxed);
@@ -2849,7 +2854,11 @@ fn blocked_by(written: &[(usize, usize)], runs: &[&HostList], count: bool) -> Op
                         return Some(WHY_READ);
                     }
                 }
-                Step::Run(_) => return Some(WHY_RUN),
+                &Step::Read(src, len, _) => {
+                    if !keep_known_watch() || touches(written, src, src.saturating_add(len)) {
+                        return Some(WHY_RUN);
+                    }
+                }
                 Step::Refresh(..) | Step::GpuWrite(..) | Step::Host(_) => {}
             }
         }
@@ -6509,16 +6518,21 @@ impl HostList {
         self.deferred().textures.insert(key)
     }
 
-    /// Runs `work` when the list is submitted, in order with its copies.
-    /// `work` may write title memory (refreshes after it copy again).
-    pub(crate) fn defer(&self, work: impl Fn() + Send + 'static) {
+    pub(crate) fn defer_committed_copy(&self, dst: usize, src: usize, len: usize) {
+        if len == 0 || dst.checked_add(len).is_none() || src.checked_add(len).is_none() {
+            return;
+        }
         let mut deferred = self.deferred();
-        deferred.copies.push(Step::Run(Box::new(work)));
+        deferred.copies.push(Step::CommittedCopy(dst, src, len));
         deferred.refreshed.clear();
         deferred.refreshed_ranges.clear();
     }
 
-    /// As [`HostList::defer`], for work that writes only host memory.
+    pub(crate) fn defer_read(&self, src: usize, len: usize, work: impl Fn() + Send + 'static) {
+        self.deferred().copies.push(Step::Read(src, len, Box::new(work)));
+    }
+
+    /// Defers work on host memory until submission.
     pub(crate) fn defer_host(&self, work: impl Fn() + Send + 'static) {
         self.deferred().copies.push(Step::Host(Box::new(work)));
     }
@@ -6550,6 +6564,23 @@ impl HostList {
                     crate::watch::wrote(dst, len);
                     len
                 }
+                &Step::CommittedCopy(dst, src, len) => {
+                    batch.title_written();
+                    let copied = copy_committed(dst, src, len);
+                    if !keep_known_watch() {
+                        crate::watch::ask_once_end();
+                    }
+                    if copied {
+                        #[cfg(feature = "diagnostics")]
+                        {
+                            add(C::Copies, 1);
+                            add(C::CopyBytes, len as u64);
+                        }
+                        len
+                    } else {
+                        0
+                    }
+                }
                 &Step::Fill(dst, src, len) => {
                     #[cfg(feature = "diagnostics")]
                     {
@@ -6568,14 +6599,17 @@ impl HostList {
                     batch.add(shadow, *address, *len);
                     continue;
                 }
-                Step::Run(work) | Step::Host(work) => {
-                    if matches!(step, Step::Run(_)) {
-                        batch.title_written();
+                Step::Read(_, _, work) | Step::Host(work) => {
+                    let read = matches!(step, Step::Read(..));
+                    if read {
+                        if keep_known_watch() {
+                            batch.flush();
+                        } else {
+                            batch.title_written();
+                        }
                     }
                     work();
-                    // It wrote title memory, where is not known here: the
-                    // submission's one asking ends, later refreshes ask anew.
-                    if matches!(step, Step::Run(_)) {
+                    if read && !keep_known_watch() {
                         crate::watch::ask_once_end();
                     }
                     #[cfg(feature = "diagnostics")]
@@ -6613,6 +6647,25 @@ impl HostList {
             PREPARING[1].fetch_add(copied as u64, Ordering::Relaxed);
         }
     }
+}
+
+fn keep_known_watch() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("VICTORY_KEEP_COPY_WATCH").is_some_and(|v| v == "1"))
+}
+
+/// Copies a fully committed pair of title ranges and records the write in
+/// the held submission journal. Like the guest operation, ranges may overlap.
+fn copy_committed(dst: usize, src: usize, len: usize) -> bool {
+    if !crate::texture::committed(src as *const u8, len)
+        || !crate::texture::committed(dst as *const u8, len)
+    {
+        return false;
+    }
+    // SAFETY: both title ranges were checked above. ptr::copy permits overlap.
+    unsafe { std::ptr::copy(src as *const u8, dst as *mut u8, len) };
+    crate::watch::wrote(dst, len);
+    true
 }
 
 /// Whether a submission's refreshes of host copies run on several threads,
@@ -8955,6 +9008,39 @@ mod batch {
         // A fresh submission starts over.
         let mut next = Batch::default();
         assert!(next.texture_due(&a));
+    }
+
+    #[test]
+    fn a_committed_title_copy_updates_only_its_destination_in_the_held_watch() {
+        use crate::watch::{PAGE, ask_once, ask_once_end, asked};
+        use windows_sys::Win32::System::Memory::{
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+        };
+
+        const MEM_WRITE_WATCH: u32 = 0x20_0000;
+        // SAFETY: this test owns the committed pages and frees them below.
+        unsafe {
+            let base = VirtualAlloc(
+                std::ptr::null(), PAGE * 3, MEM_RESERVE | MEM_COMMIT | MEM_WRITE_WATCH,
+                PAGE_READWRITE,
+            ).cast::<u8>();
+            assert!(!base.is_null());
+            let source = base as usize;
+            let destination = source + PAGE;
+            base.write(42);
+            ask_once(&[(source, source + PAGE * 3)]);
+            let (snapshot, _) = asked(source, source + PAGE * 3).unwrap();
+            assert!(super::copy_committed(destination, source, 1));
+            assert_eq!(base.add(PAGE).read(), 42);
+            assert!(!super::copy_committed(source + 2 * PAGE, 1, 1));
+            let (_, written) = asked(source, source + PAGE * 3).unwrap();
+            assert_eq!(
+                written.iter().filter(|&&(_, at)| at > snapshot).map(|&(p, _)| p).collect::<Vec<_>>(),
+                vec![destination / PAGE],
+            );
+            ask_once_end();
+            assert_ne!(VirtualFree(base.cast(), 0, MEM_RELEASE), 0);
+        }
     }
 
     /// The hashing a submission does for textures in physical-page memory,

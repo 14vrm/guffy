@@ -143,6 +143,12 @@ Host compositor, depth and indirect-mesh helpers serialize their root signatures
 They do not require Wine's HLSL compiler to embed root-signature attributes.
 The indirect-mesh converter reads its input buffers as SRVs and writes
 structured dwords to a UAV. Wine compiles that combination.
+With `VICTORY_KEEP_COPY_WATCH=1`, the submission retains its write-watch
+snapshot across movie uploads and guest copies with known ranges. A
+movie upload reads title memory into a host buffer. A completed guest
+copy records its destination in the journal and still flushes pending
+refreshes before writing.
+
 On adapters without native mesh shaders, `VICTORY_MESH_SCRATCH_L0=1` tries
 system memory for the GPU's mesh output scratch. The extra traffic across
 the bus can slow draws. If the heap is unavailable, the runtime uses its

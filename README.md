@@ -132,6 +132,10 @@ kernel queries for mapped buffers already protected by the runtime.
 The renderer shares completed state-transition command lists. Set
 `VICTORY_PRELUDE_POOL=0` to compare against per-list allocation.
 
+`VICTORY_KEEP_COPY_WATCH=1` retains the submission's write-watch snapshot
+across guest copies with known destinations and movie upload reads. The
+option remains experimental.
+
 `VICTORY_MESH_SCRATCH_L0=1` tries system memory for compute mesh output
 scratch on adapters without native mesh shaders. It reduced sampled VRAM
 in an RX 5700 trial and increased swap use. See [Linux status](docs/STATUS.md)

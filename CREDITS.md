@@ -39,6 +39,10 @@ repository.
 
 - Bittersweet: distinguish native, unsupported and unknown mesh capability
   using queries on the selected D3D12 device.
+- Bittersweet: retain three-dimensional mesh grids and index compute
+  scratch in X-fastest order. Experimental `DispatchMeshX` indirect argument
+  handling follows Belobug/VIctory-Belobug-AMD commit `63af596697f0`
+  (GPL-3.0-or-later). The console record layout remains unverified.
 
 - [Belobug/VIctory-Belobug-AMD PR #70](https://github.com/Belobug/VIctory-Belobug-AMD/pull/70),
   head `98ec4ec1805bfd0428221dd133e1cabdd6ceaec1`: partial shader-translator

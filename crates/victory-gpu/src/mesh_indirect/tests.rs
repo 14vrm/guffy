@@ -207,7 +207,7 @@ fn check(expanded: bool, count: Option<u32>, data: u64) {
     let regions = regions(&layout);
     let records = 3;
     let draws = records * COMPUTE_STRIDE;
-    let args = [2, 1, 1, 0, 0, 1, 1, 0, 5, 1, 1, 0];
+    let args = [2, 3, 4, 0, 65_535, 65_535, 65_535, 0, 5, 1, 1, 0];
     let out_dwords = ((draws + records * draw_stride(expanded)) / 4) as usize;
     let words = run(
         &device,
@@ -227,7 +227,8 @@ fn check(expanded: bool, count: Option<u32>, data: u64) {
         out_dwords,
     );
     let n = count.unwrap_or(records);
-    let groups = [2, 0, 5].map(|g| g as u64);
+    let groups = [24, 0, 5].map(|g| g as u64);
+    let grids = [[2, 3, 4], [0, 1, 1], [5, 1, 1]];
     let mut used = 0u64;
     let [vb, ib, pb] = layout.bytes(1);
     for i in 0..records as usize {
@@ -245,7 +246,9 @@ fn check(expanded: bool, count: Option<u32>, data: u64) {
             data + regions.prims + used * pb,
             "record {i}: u2"
         );
-        assert_eq!(c[6..9], [g as u32, 1, 1], "record {i}: dispatch");
+        let grid = if g == 0 { [0, 1, 1] } else { grids[i] };
+        assert_eq!(c[6], grid[0] | (grid[1] << 16), "record {i}: grid");
+        assert_eq!(c[7..10], grid, "record {i}: dispatch");
         let at = (draws / 4) as usize + i * (draw_stride(expanded) / 4) as usize;
         let d = &words[at..at + (draw_stride(expanded) / 4) as usize];
         assert_eq!(address(&d[0..2]), data + used * vb, "record {i}: t0");

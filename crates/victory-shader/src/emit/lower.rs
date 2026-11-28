@@ -4658,12 +4658,24 @@ impl<'a> Lower<'a> {
         self.mesh_out_store_at(out, slot, 0, vals);
     }
 
-    /// Mesh run as compute: the group's number (its id in x).
+    /// Linear scratch index. The guest mesh input still receives group ID X.
     fn mesh_group_id(&mut self) -> V {
-        let Val::I32(g) = self.compute_id("groupId.i32", 94, 0) else {
-            unreachable!()
-        };
-        g
+        let [x, y, z] = [0, 1, 2].map(|axis| {
+            let Val::I32(id) = self.compute_id("groupId.i32", 94, axis) else {
+                unreachable!()
+            };
+            id
+        });
+        let grid = self.host_word(RootType::Other(super::shader::USER_MESH_GRID), 0, 0);
+        let e = self.s.entry;
+        let mask = self.s.m.i32(0xffff);
+        let shift = self.s.m.i32(16);
+        let width = self.s.m.bin(e, Bin::And, grid, mask);
+        let height = self.s.m.bin(e, Bin::LShr, grid, shift);
+        let plane = self.s.m.bin(e, Bin::Mul, height, z);
+        let row = self.s.m.bin(e, Bin::Add, y, plane);
+        let base = self.s.m.bin(e, Bin::Mul, width, row);
+        self.s.m.bin(e, Bin::Add, x, base)
     }
 
     /// Mesh: the thread's index in the group, which is its vertex and

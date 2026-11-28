@@ -388,6 +388,7 @@ pub(crate) struct MeshFallback {
     pub(crate) compute: ID3D12PipelineState,
     pub(crate) layout: victory_shader::emit::MeshLayout,
     pub(crate) outputs: [u32; 3],
+    pub(crate) grid: (u32, u32),
     pub(crate) inputs: [u32; 3],
     pub(crate) expanded: bool,
     pub(crate) signatures: Option<crate::mesh_indirect::Signatures>,
@@ -437,13 +438,21 @@ impl HostPipeline {
             (Some(ms), MeshShaderSupport::ExplicitlyUnsupported) => {
                 let fallback = ms.mesh_fallback()?;
                 let translated = ms.translated()?;
-                if fallback.compute.user_data != translated.host.user_data
-                    || fallback.compute.root_cbvs != translated.host.root_cbvs
-                    || fallback.compute.root_srvs != translated.host.root_srvs
-                    || fallback.compute.root_uavs != translated.host.root_uavs
-                    || fallback.compute.static_samplers != translated.host.static_samplers
-                {
-                    return refuse("mesh program bindings change in compute fallback", shaders);
+                let fallback_user_data = fallback.compute.user_data.iter().filter(|word| {
+                    word.root != victory_shader::RootType::Other(victory_shader::emit::USER_MESH_GRID)
+                });
+                let mismatch = [
+                    (!fallback_user_data.eq(&translated.host.user_data), "user data"),
+                    (fallback.compute.root_cbvs != translated.host.root_cbvs, "root CBVs"),
+                    (fallback.compute.root_srvs != translated.host.root_srvs, "root SRVs"),
+                    (fallback.compute.root_uavs != translated.host.root_uavs, "root UAVs"),
+                    (fallback.compute.static_samplers != translated.host.static_samplers, "static samplers"),
+                    (fallback.compute.root_indexed_views != translated.host.root_indexed_views, "indexed views"),
+                    (fallback.compute.samplers != translated.host.samplers, "sampler metadata"),
+                ];
+                if let Some((_, binding)) = mismatch.into_iter().find(|(differs, _)| *differs) {
+                    tracing::warn!(hash = %ms.hash, binding, "mesh compute fallback refused: binding differs from mesh translation");
+                    return None;
                 }
                 Some(fallback)
             }
@@ -702,6 +711,15 @@ impl HostPipeline {
         let state = g.describe();
         if let Some(fallback) = mesh_fallback {
             let (outputs, inputs) = mesh_out?;
+            let grid = bound.first().and_then(|stage| stage.user_data).and_then(|(param, _)| {
+                fallback.compute.user_data.iter().find(|word| {
+                    word.root == victory_shader::RootType::Other(victory_shader::emit::USER_MESH_GRID)
+                }).map(|word| (param, word.index))
+            });
+            let Some(grid) = grid else {
+                tracing::warn!(?shaders, "mesh compute fallback refused: missing grid root constant");
+                return None;
+            };
             let compute_code = D3D12_SHADER_BYTECODE { pShaderBytecode: fallback.compute.dxil.as_ptr().cast(), BytecodeLength: fallback.compute.dxil.len() };
             let compute_desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: unsafe { std::mem::transmute_copy(&root) }, CS: compute_code, ..Default::default()
@@ -749,10 +767,16 @@ impl HostPipeline {
                     return None;
                 }
             };
-            let signatures = crate::mesh_indirect::signatures(&host.device, &root, outputs, inputs[0], fallback.expanded).ok();
+            let signatures = match crate::mesh_indirect::signatures(&host.device, &root, outputs, grid, inputs[0], fallback.expanded) {
+                Ok(signatures) => Some(signatures),
+                Err(error) => {
+                    tracing::warn!(error = %error, ?shaders, "mesh indirect command signature refused");
+                    None
+                }
+            };
             return Some(HostPipeline {
                 compute: false, mesh: true,
-                fallback: Some(MeshFallback { compute: compute_pso, layout: fallback.layout.clone(), outputs, inputs, expanded: fallback.expanded, signatures }),
+                fallback: Some(MeshFallback { compute: compute_pso, layout: fallback.layout.clone(), outputs, inputs, grid, expanded: fallback.expanded, signatures }),
                 pso, root, stages: bound, name: format!("{shaders:?}"), slots: 0, inputs: Vec::new(), rects: false, state,
             });
         }

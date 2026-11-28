@@ -2248,16 +2248,23 @@ impl State {
         }
     }
 
-    /// Runs a mesh dispatch of `x` groups on the host (the title's mesh
-    /// programs are one-dimensional).
-    pub(crate) fn dispatch_mesh(&mut self, list: &HostList, x: u32) {
+    pub(crate) fn dispatch_mesh(&mut self, list: &HostList, grid: [u32; 3]) {
+        let [x, y, z] = grid;
         self.window = None;
+        match crate::mesh_indirect::group_count(grid) {
+            Some(0) => return,
+            Some(_) => {}
+            None => {
+                once!(x, y, z, "mesh dispatch grid exceeds the D3D12 limit");
+                return;
+            }
+        }
         #[cfg(feature = "diagnostics")]
         self.trace("mesh", x, 0);
         let ran = mesh_test() != 1 && mesh_kept(self.pipeline)
             && if let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) {
                 if let Some(fallback) = &p.fallback {
-                    self.dispatch_mesh_fallback(list, p, fallback, x)
+                    self.dispatch_mesh_fallback(list, p, fallback, grid)
                 } else {
                     self.prepare_for(list, false, true)
                         && match list.list.cast::<ID3D12GraphicsCommandList6>() {
@@ -2266,7 +2273,7 @@ impl State {
                     list.note_op(|| self.op_text(format!("mesh {x}"), false));
                     self.mesh_scissor(list, true);
                     // SAFETY: an open list with everything set.
-                    unsafe { l6.DispatchMesh(x, 1, 1) };
+                    unsafe { l6.DispatchMesh(x, y, z) };
                     self.mesh_scissor(list, false);
                     DRAWN.fetch_add(1, Ordering::Relaxed);
                     true
@@ -2283,14 +2290,11 @@ impl State {
     }
 
     fn dispatch_mesh_fallback(&mut self, list: &HostList, p: &HostPipeline,
-        fallback: &crate::pipeline::host::MeshFallback, groups: u32) -> bool {
+        fallback: &crate::pipeline::host::MeshFallback, grid: [u32; 3]) -> bool {
         let _profile = MeshProfile::start(0);
         mesh_hotspot(&p.name, false);
-        if groups == 0 { return true; }
-        if groups > 65_535 {
-            once!(groups, "mesh fallback dispatch exceeds the host's 65,535 group limit and is clamped");
-        }
-        let groups = groups.min(65_535);
+        let [x, y, z] = grid;
+        let Some(groups) = crate::mesh_indirect::group_count(grid) else { return false };
         let [vertices, indices, primitives] = fallback.layout.bytes(groups);
         let align = |bytes: u64| bytes.next_multiple_of(256);
         let at_indices = align(vertices);
@@ -2310,7 +2314,9 @@ impl State {
             for (parameter, offset) in fallback.outputs.into_iter().zip([0, at_indices, at_primitives]) {
                 list.list.SetComputeRootUnorderedAccessView(parameter, base + offset);
             }
-            list.list.Dispatch(groups, 1, 1);
+            let (parameter, offset) = fallback.grid;
+            list.list.SetComputeRoot32BitConstant(parameter, x | (y << 16), offset);
+            list.list.Dispatch(x, y, z);
         }
         list.begin_command();
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
@@ -3075,6 +3081,10 @@ impl State {
             return false;
         }
         let records = max;
+        if stride.checked_mul(records).is_none() {
+            once!(pipeline = %p.name, stride, records, "indirect mesh argument range exceeds 32-bit buffer offsets");
+            return false;
+        }
         let regions = crate::mesh_indirect::regions(&fallback.layout);
         let compute_bytes = (u64::from(records) * u64::from(COMPUTE_STRIDE)).next_multiple_of(256);
         let command_bytes = compute_bytes + u64::from(records) * u64::from(draw_stride(fallback.expanded));

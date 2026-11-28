@@ -1663,33 +1663,43 @@ mod state {
         super::count_dispatch();
         with_state(this, |list, s| s.dispatch(list, x, y, z));
     }
-    /// `DispatchMesh(x, y, z)` (the PC method of List6); the title's mesh
-    /// programs take `x` groups only.
+    /// `DispatchMesh(x, y, z)` (the PC method of List6).
     pub(super) extern "system" fn dispatch_mesh(this: This, x: u32, y: u32, z: u32) {
         super::count_draw();
-        if y * z != 1 {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| tracing::warn!(x, y, z, "a mesh dispatch with y or z groups"));
-        }
-        with_state(this, |list, s| s.dispatch_mesh(list, x));
+        with_state(this, |list, s| s.dispatch_mesh(list, [x, y, z]));
     }
-    /// `DispatchMeshX(x, flags, indirect arguments, payload)`.
-    /// shortcut: dispatches whose group count is in GPU memory (indirect)
-    /// are dropped; make them ExecuteIndirect when the title uses them.
+    /// The indirect record layout is inferred from Belobug's implementation.
     pub(super) extern "system" fn dispatch_mesh_x(
         this: This,
         x: u32,
-        _flags: u64,
+        flags: u64,
         indirect: u64,
-        _payload: u64,
+        payload: u64,
     ) {
         super::count_draw();
-        if indirect != 0 {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| tracing::warn!("indirect mesh dispatches dropped"));
-            return;
+        if flags == 0 && payload == 0 {
+            if indirect == 0 {
+                with_state(this, |list, s| s.dispatch_mesh(list, [x, 1, 1]));
+                return;
+            }
+            if std::env::var_os("VICTORY_MESH_X_INDIRECT").is_some_and(|v| v == "1")
+                && indirect.is_multiple_of(4)
+            {
+                let mut ran = false;
+                with_state(this, |list, s| {
+                    ran = s.execute_indirect(list, (10, 12, 1), indirect, None);
+                });
+                if ran {
+                    return;
+                }
+            }
         }
-        with_state(this, |list, s| s.dispatch_mesh(list, x));
+        super::INDIRECT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| tracing::warn!(
+            x, flags, indirect = indirect != 0, payload = payload != 0,
+            "DispatchMeshX refused: unsupported flags or payload, or indirect record disabled or unreadable"
+        ));
     }
     pub(super) extern "system" fn draw_indexed(
         this: This,

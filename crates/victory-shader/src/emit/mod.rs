@@ -124,7 +124,7 @@ pub use lower::{
 pub use rect::rect_list_gs;
 pub use shader::{
     MEMORY_FAULTS, MEMORY_PAGES, MESH_COMPUTE_SPACE_BASE, MESH_OUT_SPACE, ROOT_CBV_SPACE, SAMPLER_SPACE, SLOT_FAULTS,
-    SLOT_MEMORY, SLOT_STRIDES, SLOT_STRIDES_COUNT, USER_DATA_SPACE, USER_GROUP_BASE,
+    SLOT_MEMORY, SLOT_STRIDES, SLOT_STRIDES_COUNT, USER_DATA_SPACE, USER_GROUP_BASE, USER_MESH_GRID,
     USER_MEMORY_BASE, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED,
     VIEW_STRIDE_BITS, set_view_heap_limit, view_heap_limit,
 };
@@ -1894,9 +1894,16 @@ mod mesh_as_compute_tests {
             let output = emitted.part(FourCC::OSG1).unwrap().data;
             assert_eq!(word(output, 0), u32::from(stage == HwStage::Ms));
             if stage == HwStage::Cs {
-                assert_eq!(word(psv, 52), 1);
-                assert_eq!(word(psv, 64), MESH_OUT_SPACE);
-                assert_eq!(word(psv, 68), 1); // u1: triangle indices
+                assert_eq!(word(psv, 52), 2);
+                let bindings: Vec<_> = (0..2)
+                    .map(|i| {
+                        let offset = 60 + i * word(psv, 56);
+                        (word(psv, offset as usize + 4), word(psv, offset as usize + 8))
+                    })
+                    .collect();
+                assert!(bindings.contains(&(MESH_OUT_SPACE, 1)));
+                assert!(bindings.contains(&(MESH_COMPUTE_SPACE_BASE + USER_DATA_SPACE, 0)));
+                assert_eq!(shader.user_data[0].root, RootType::Other(USER_MESH_GRID));
             }
         }
         let vertex = Container::parse(&fallback.vertex.dxil).unwrap();

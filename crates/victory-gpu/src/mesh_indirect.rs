@@ -30,8 +30,27 @@ use windows::core::s;
 /// per-primitive records of all its records' groups, with their regions'
 /// alignment): a power of two, so the list's buffer is no bigger.
 pub(crate) const BYTES: u64 = 32 << 20;
-/// Bytes per compute command: three root UAV addresses, a dispatch, and
-/// padding to keep addresses 8-byte aligned.
+pub(crate) fn group_count(grid: [u32; 3]) -> Option<u32> {
+    if grid.iter().any(|&axis| axis > 65_535) {
+        return None;
+    }
+    let [x, y, z] = grid;
+    let total = u64::from(x) * u64::from(y) * u64::from(z);
+    (total <= 1 << 22).then_some(total as u32)
+}
+
+#[test]
+fn mesh_grid_checks_axes_and_product() {
+    assert_eq!(group_count([2, 3, 4]), Some(24));
+    assert_eq!(group_count([65_535, 1, 0]), Some(0));
+    assert_eq!(group_count([256, 256, 64]), Some(1 << 22));
+    assert_eq!(group_count([256, 256, 65]), None);
+    assert_eq!(group_count([65_536, 1, 1]), None);
+    assert_eq!(group_count([u32::MAX; 3]), None);
+}
+
+/// Bytes per compute command: three root UAV addresses, packed grid
+/// dimensions as one root constant, and a dispatch.
 pub(crate) const COMPUTE_STRIDE: u32 = 40;
 /// Bytes per draw command: a root SRV address and an indexed draw (padded)
 /// or an unindexed one.
@@ -45,7 +64,7 @@ cbuffer Plan : register(b0) {
     uint vertex_bytes; uint primitives; uint prim_bytes; uint expanded;
     uint2 vertices; uint2 indices; uint2 prims; uint draws; uint unused;
 };
-// The title's records (clamped: x groups, then 1, 1) and their count.
+// The title's dispatch grids and their optional record count.
 ByteAddressBuffer args : register(t0);
 ByteAddressBuffer count : register(t1);
 RWStructuredBuffer<uint> commands : register(u0);
@@ -59,10 +78,14 @@ void main() {
     // Groups of the records so far: where the next record's output starts.
     uint used = 0;
     for (uint i = 0; i < records; i++) {
-        uint g = i < n ? args.Load(i * stride) : 0u;
-        if (g > 65535u || g > capacity - used) {
-            g = 0;
+        uint3 grid = i < n ? args.Load3(i * stride) : uint3(0, 0, 0);
+        uint g = 0;
+        if (all(grid > 0u) && all(grid <= 65535u)) {
+            uint xy = grid.x * grid.y;
+            if (xy <= min(capacity - used, 1u << 22) / grid.z)
+                g = xy * grid.z;
         }
+        if (g == 0) grid = uint3(0, 1, 1);
         uint c = i * 10;
         uint2 vertex = at(vertices, used * vertex_bytes);
         uint2 index = at(indices, used * primitives * 12);
@@ -73,10 +96,10 @@ void main() {
         commands[c + 3] = index.y;
         commands[c + 4] = prim.x;
         commands[c + 5] = prim.y;
-        commands[c + 6] = g;
-        commands[c + 7] = 1;
-        commands[c + 8] = 1;
-        commands[c + 9] = 0;
+        commands[c + 6] = grid.x | (grid.y << 16);
+        commands[c + 7] = grid.x;
+        commands[c + 8] = grid.y;
+        commands[c + 9] = grid.z;
         uint first = used * primitives * 3;
         uint d = draws / 4 + i * (expanded != 0 ? 6 : 8);
         commands[d] = vertex.x;
@@ -226,6 +249,7 @@ pub(crate) fn signatures(
     device: &ID3D12Device,
     root: &ID3D12RootSignature,
     outputs: [u32; 3],
+    grid: (u32, u32),
     vertices: u32,
     expanded: bool,
 ) -> windows::core::Result<Signatures> {
@@ -245,6 +269,16 @@ pub(crate) fn signatures(
         uav(outputs[0]),
         uav(outputs[1]),
         uav(outputs[2]),
+        D3D12_INDIRECT_ARGUMENT_DESC {
+            Type: D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT,
+            Anonymous: D3D12_INDIRECT_ARGUMENT_DESC_0 {
+                Constant: D3D12_INDIRECT_ARGUMENT_DESC_0_1 {
+                    RootParameterIndex: grid.0,
+                    DestOffsetIn32BitValues: grid.1,
+                    Num32BitValuesToSet: 1,
+                },
+            },
+        },
         plain(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH),
     ];
     let draw = [

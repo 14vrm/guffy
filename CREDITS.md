@@ -649,3 +649,9 @@ shared history with an independent cursor for each heap.
 The submission refresh experiment adapts the range coalescing policy from
 [bymsec/victory-rx580 commit 9038fc0](https://github.com/bymsec/victory-rx580/commit/9038fc09aa88df529582bc2e16059a7b17675dc2).
 It retains bittersweet's flush boundaries, write watch and per-buffer serialization.
+
+### Proton mesh helper check
+
+The runtime compiler check addresses the compatibility issue described in
+[DoubleGhosty/cool_fox docs/linux.md at 42b95b9](https://github.com/DoubleGhosty/cool_fox/blob/42b95b990f2dd05c34cf174f35b81df07a714cd7/docs/linux.md).
+It exercises bittersweet's existing helper pipeline builders.

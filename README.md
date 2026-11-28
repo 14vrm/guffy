@@ -87,6 +87,10 @@ incomplete. First runs can stutter during shader compilation. Caches and
 saves default to the external Wine prefix; see
 [victory.example.toml](victory.example.toml) to configure their locations.
 
+To check the runtime compiler under the same Proton prefix, run
+`victory.exe check-mesh-helpers` through Proton. The check builds the indirect
+argument clamp and mesh argument converter without loading the title.
+
 After rebuilding, you can warm pipelines observed in earlier runs before
 loading the world. Use the same Proton prefix and environment as above.
 

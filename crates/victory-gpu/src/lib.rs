@@ -81,3 +81,19 @@ pub use watch::{
     open_title_memory_for_write, title_memory_reading, title_memory_remapped, title_memory_remapping,
     title_memory_written, writing as kernel_will_write,
 };
+
+/// Build the runtime's indirect helper pipelines on the selected adapter
+/// without opening any title files.
+#[cfg(windows)]
+pub fn check_mesh_helpers() -> anyhow::Result<()> {
+    use anyhow::Context;
+    anyhow::ensure!(host::host().is_some(), "could not initialize the host D3D12 device");
+    let clamp = indirect::check_helper().context("could not build the indirect argument clamp");
+    let converter =
+        mesh_indirect::check_helper().context("could not build the mesh argument converter");
+    match (clamp, converter) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(clamp), Err(converter)) => anyhow::bail!("{clamp:#}; {converter:#}"),
+    }
+}

@@ -174,6 +174,10 @@ fn clamp() -> Option<&'static Clamp> {
         .as_ref()
 }
 
+pub(crate) fn check_helper() -> windows::core::Result<()> {
+    make().map(drop)
+}
+
 fn make() -> windows::core::Result<Clamp> {
     let device = &host().ok_or_else(windows::core::Error::empty)?.device;
     make_for(device)

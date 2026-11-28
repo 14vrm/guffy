@@ -98,6 +98,9 @@ enum Command {
         #[arg(long, requires = "cache")]
         early_only: bool,
     },
+    /// Check the host compiler and D3D12 pipelines used by mesh emulation.
+    #[cfg(windows)]
+    CheckMeshHelpers,
     /// Prepare, map and bind a title executable; with --execute, run it.
     Run {
         exe: PathBuf,
@@ -185,6 +188,12 @@ fn main() -> Result<()> {
                 victory_shader::emit::set_host_max_wave(n);
             }
             translate::run(paths, validate, pipelines, list, jobs)
+        }
+        #[cfg(windows)]
+        Command::CheckMeshHelpers => {
+            victory_gpu::check_mesh_helpers()?;
+            println!("Indirect argument clamp and mesh argument converter are ready.");
+            Ok(())
         }
         Command::Run {
             exe,

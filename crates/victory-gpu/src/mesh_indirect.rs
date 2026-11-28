@@ -193,6 +193,11 @@ pub(crate) fn convert() -> Option<&'static Convert> {
         .as_ref()
 }
 
+pub(crate) fn check_helper() -> windows::core::Result<()> {
+    let device = &crate::host::host().ok_or_else(windows::core::Error::empty)?.device;
+    make(device).map(drop)
+}
+
 // Serialize the signature separately. Wine's compiler handles this shader
 // using the same SRV reads and structured UAV writes as the argument clamp.
 fn converter_root(device: &ID3D12Device) -> windows::core::Result<ID3D12RootSignature> {

@@ -201,6 +201,15 @@ faults, 2.2 GiB in disk reads and 2.8 GiB in disk writes. Those counters
 include title I/O as well as activity from the file-backed pool. The
 shorter scene coverage leaves the sustained FPS effect unresolved.
 
+The warmed sparse-copy build reused 2.2 to 15.7 MB per frame that the
+guarded bulk copy had already moved before hitting a hole. Parallel
+refreshes were still enabled. The ten world samples had a 0.95 fps
+median, with about 403 ms per frame on buffer copies and 53 ms on the
+GPU. The monitor stopped the run after 113 seconds with 897 MiB of
+available RAM and no free swap. Starting memory and scene coverage
+differed from the prior run. The byte counts confirm the avoided work,
+while a sustained gameplay speedup remains unverified.
+
 ## Validation: 2026-11-27
 
 The merged RX 5700 build reached the first 3D cutscene and presented

@@ -373,8 +373,17 @@ fn next() -> Arc<Pending> {
     }
 }
 
+#[cfg(test)]
 fn worker_count(asked: Option<usize>, processors: usize) -> usize {
-    asked.map_or_else(|| (processors / 2).clamp(2, 8), |n| n.clamp(1, 64))
+    worker_count_for(asked, processors, false)
+}
+
+fn worker_count_for(asked: Option<usize>, processors: usize, limited_ram: bool) -> usize {
+    match asked {
+        Some(n) => n.clamp(1, 64),
+        None if limited_ram => (processors.saturating_mul(3) / 4).clamp(2, 8),
+        None => (processors.saturating_mul(2) / 3).clamp(2, 16),
+    }
 }
 
 /// Starts the configured pipeline workers on first use.
@@ -382,11 +391,12 @@ fn workers() -> bool {
     static RUNNING: OnceLock<bool> = OnceLock::new();
     *RUNNING.get_or_init(|| {
         let mut running = false;
-        let workers = worker_count(
+        let workers = worker_count_for(
             std::env::var("VICTORY_PIPELINE_WORKERS")
                 .ok()
                 .and_then(|value| value.trim().parse().ok()),
             std::thread::available_parallelism().map_or(2, |n| n.get()),
+            crate::host::limited_host_ram(),
         );
         tracing::info!(workers, "pipeline workers");
         for i in 0..workers {
@@ -444,8 +454,10 @@ mod tests {
     #[test]
     fn worker_count_accepts_bounded_overrides() {
         assert_eq!(worker_count(None, 1), 2);
-        assert_eq!(worker_count(None, 12), 6);
-        assert_eq!(worker_count(None, usize::MAX), 8);
+        assert_eq!(worker_count(None, 12), 8);
+        assert_eq!(worker_count(None, usize::MAX), 16);
+        assert_eq!(worker_count_for(None, 12, true), 8);
+        assert_eq!(worker_count_for(None, 4, true), 3);
         assert_eq!(worker_count(Some(1), 12), 1);
         assert_eq!(worker_count(Some(0), 12), 1);
         assert_eq!(worker_count(Some(16), 12), 16);

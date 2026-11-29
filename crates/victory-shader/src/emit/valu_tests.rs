@@ -657,6 +657,23 @@ fn packed_add_selects_halves_of_inline_constants() {
     }
 }
 
+/// `v_pk_fmac_f16` accumulates each packed half into its destination.
+#[test]
+fn packed_fmac_accumulates_each_half() {
+    let shader = build_valu_cs(&[
+        vop1(0x001, 0, vgpr(3)), // v_mov_b32 v0, v3
+        0x3C << 25 | 2 << 9 | vgpr(1) as u32, // v_pk_fmac_f16 v0, v1, v2
+    ]);
+    // (2.0, 1.0) * (3.0, 4.0) + (1.0, 0.5) = (7.0, 4.5)
+    run_cases(
+        &shader,
+        &[[0x4000_3C00, 0x4200_4400, 0x3C00_3800, 0]],
+        |backend, _, _, got| {
+            assert_eq!(got, 0x4700_4480, "{backend}");
+        },
+    );
+}
+
 /// The float `v_cvt_f32_f64` gives for `x`: Rust's rounding (to nearest
 /// even), with results below the smallest normal float flushed to signed
 /// zero as the console's default float mode does.

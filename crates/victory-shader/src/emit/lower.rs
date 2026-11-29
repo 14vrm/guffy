@@ -1128,13 +1128,36 @@ pub fn host_barycentrics_supported() -> bool {
 
 /// Whether a host without native pixel-shader barycentrics may approximate a
 /// weighted first interpolation half with its paired conventional input
-/// interpolation. This is lossy, so it is opt-in and limited to matched pairs.
+/// interpolation. It is limited to matched pairs; `VICTORY_BARYCENTRIC_APPROX=0`
+/// disables this lossy compatibility fallback.
 pub fn approximate_weighted_barycentrics() -> bool {
     #[cfg(test)]
     if let Some(on) = TEST_BARYCENTRIC_APPROXIMATION.get() {
         return on;
     }
-    std::env::var_os("VICTORY_BARYCENTRIC_APPROX").is_some_and(|v| v == "1")
+    let configured = std::env::var("VICTORY_BARYCENTRIC_APPROX").ok();
+    weighted_barycentric_approximation_for(
+        host_barycentrics_supported(),
+        configured.as_deref(),
+    )
+}
+
+/// Default to the paired input-mode fallback only when the host cannot
+/// provide native barycentrics. Explicit values let users compare or disable
+/// the lossy path without changing capable GPU behavior.
+pub(super) fn weighted_barycentric_approximation_for(
+    native_barycentrics: bool,
+    configured: Option<&str>,
+) -> bool {
+    if native_barycentrics {
+        return false;
+    }
+    match configured {
+        Some("1") => true,
+        Some("0") => false,
+        Some(_) => false,
+        None => true,
+    }
 }
 
 #[cfg(test)]
@@ -9433,6 +9456,34 @@ impl<'a> Lower<'a> {
         Ok(self.s.m.bin(c, Bin::And, x, m))
     }
 
+    /// Half `high` of source `k` of `v_pk_fmac_f16`, in the low 16 bits.
+    /// This VOP2 instruction accumulates into its destination and has no
+    /// `op_sel` fields.
+    fn fmac_half(&mut self, inst: &Inst, k: usize, high: bool) -> Result<V, Why> {
+        let Fields::Valu(v) = &inst.fields else {
+            unreachable!()
+        };
+        let op = if k == 2 {
+            v.dst
+        } else {
+            v.src.get(k).copied()
+        }
+        .ok_or("a missing operand")?;
+        if matches!(op, Operand::Const(_) | Operand::Literal(_)) {
+            return Err("a constant operand of v_pk_fmac_f16");
+        }
+        let x = self.operand(inst, &op)?;
+        let c = self.cur;
+        let x = if high {
+            let k16 = self.s.m.i32(16);
+            self.s.m.bin(c, Bin::LShr, x, k16)
+        } else {
+            x
+        };
+        let mask = self.s.m.i32(0xFFFF);
+        Ok(self.s.m.bin(c, Bin::And, x, mask))
+    }
+
     /// Packed 16-bit operations (`v_pk_*`): each half computed as the
     /// 16-bit operation does, f16 through f32 as in [`Self::valu16`].
     fn packed16(&mut self, inst: &Inst, op: &str, guard: Option<V>) -> Result<(), Why> {
@@ -9441,7 +9492,7 @@ impl<'a> Lower<'a> {
         };
         let float = op.ends_with("_f16");
         let n = match op {
-            "fma_f16" | "mad_u16" | "mad_i16" => 3,
+            "fma_f16" | "fmac_f16" | "mad_u16" | "mad_i16" => 3,
             "add_f16" | "mul_f16" | "min_f16" | "max_f16" | "add_u16" | "sub_u16" | "add_i16"
             | "sub_i16" | "mul_lo_u16" | "lshlrev_b16" | "lshrrev_b16" | "ashrrev_i16"
             | "max_u16" | "min_u16" | "max_i16" | "min_i16" => 2,
@@ -9456,7 +9507,11 @@ impl<'a> Lower<'a> {
         for high in [false, true] {
             let mut xs = Vec::new();
             for k in 0..n {
-                let h = self.packed_src(inst, k, high, float)?;
+                let h = if op == "fmac_f16" {
+                    self.fmac_half(inst, k, high)?
+                } else {
+                    self.packed_src(inst, k, high, float)?
+                };
                 if float {
                     let mut f = self
                         .s

@@ -2164,6 +2164,15 @@ mod barycentric_tests {
 
     use super::container::SigElement;
     use super::*;
+
+    #[test]
+    fn weighted_barycentric_approximation_defaults_only_without_native_support() {
+        assert!(lower::weighted_barycentric_approximation_for(false, None));
+        assert!(!lower::weighted_barycentric_approximation_for(true, None));
+        assert!(lower::weighted_barycentric_approximation_for(false, Some("1")));
+        assert!(!lower::weighted_barycentric_approximation_for(false, Some("0")));
+        assert!(!lower::weighted_barycentric_approximation_for(false, Some("invalid")));
+    }
     use crate::native::{PsInput, StageIo, Usage};
 
     /// `SPI_PS_INPUT_ADDR` bits: PERSP_CENTER, LINEAR_CENTER.

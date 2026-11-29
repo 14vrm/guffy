@@ -670,6 +670,12 @@ extern "system" fn list_type(this: This) -> u32 {
 extern "system" fn close(this: This) -> HRESULT {
     #[cfg(windows)]
     if let Some(host) = host_list(this) {
+        // Adjacent mesh fallback calls stay queued until another command
+        // forces a flush. The last mesh call in a list has no following
+        // command to do that, so emit it before closing the host list.
+        with_mesh_state(this, |list, state| {
+            state.interrupt_adjacent_mesh(list, AdjacentReason::OtherState);
+        });
         host.close();
     }
     let _ = this;

@@ -770,3 +770,12 @@ The selected GPU-written texture readback and tiled-memory writeback path is
 adapted from ITzNomadic/VIctory commit 976209a under GPL-3.0-or-later. It uses
 Bittersweet's existing title-memory guards, resource layout code and deferred
 submission lifetime handling.
+
+Pipeline-worker scaling for limited-memory hosts follows the RAM-aware worker
+count approach in ITzNomadic/VIctory commit 976209a. Bittersweet keeps its
+existing override and uses a lower eight-worker ceiling on hosts with 32 GiB
+or less.
+
+Packed half-precision fused multiply-accumulate lowering and its semantic test
+are adapted from the VIctory RX 580 fork's `v_pk_fmac_f16` implementation in
+commit 0b35b7f under GPL-3.0-or-later.

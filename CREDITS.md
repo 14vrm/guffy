@@ -341,10 +341,14 @@ This port uses an ordered D3D12 UAV clear through VKD3D-Proton.
 
 The optional final-gather GI stand-in adapts
 [victory-rx580 commit `d9f33f5`](https://github.com/bymsec/victory-rx580/commit/d9f33f5fe002ebb7ca02ff3973e1029c40125407).
-It is restricted to the two identified final-gather shader hashes, requires
+The expanded set of known final-gather hashes and opt-in ray-probe pass skip
+adapt [victory-rx580 commit `29e97b9`](https://github.com/bymsec/victory-rx580/commit/29e97b92c4d3a39b9172a2d138e48566dc0c0d3b).
+The stand-in is restricted to identified shader hashes, requires
 `VICTORY_GI_STANDIN`, and only clears whole single-mip 2D UAV views with
-supported formats. Native ray tracing and all other compute passes are left
-unchanged. The adaptation uses the existing D3D12 resource-state tracking.
+supported formats. `VICTORY_GI_STANDIN_SKIP=1` additionally skips ten known
+probe and ray-tracing-dependent compute passes while the stand-in is active;
+counter-clear passes and other compute work remain unchanged. The adaptation
+uses the existing D3D12 resource-state tracking.
 
 Placed texture descriptor slots also reuse an already-created host texture
 instead of leaving a rewritten slot null until a later draw. This adapts the

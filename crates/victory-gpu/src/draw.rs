@@ -25,6 +25,54 @@ use crate::mesh_indirect::{AdjacentPolicy, AdjacentReason, adjacent_block, adjac
 use crate::object::This;
 use crate::pipeline::host::HostPipeline;
 
+/// Compute passes in the screen-probe path that require ray tracing the host
+/// cannot provide. The counter clear passes are intentionally not included.
+const GI_SKIP_UPSTREAM_SHADERS: [&str; 10] = [
+    "39f0e9aeb156a61c",
+    "cb6adcc6da2613ff",
+    "66d8f8f6a74feddb",
+    "f22a76fcb967ee59",
+    "ffdb43445541c981",
+    "b48d48f8304e5bd3",
+    "6bb493a39685ddcc",
+    "34fb51b8a0312e82",
+    "8cb27ccf2d50c606",
+    "17e736204a05a105",
+];
+
+/// Every final-gather variant known by the RX 580 reference.
+const GI_FINAL_GATHER_SHADERS: [&str; 16] = [
+    "280ca1bc1c661b09",
+    "4ffbe3ba14ce55f2",
+    "6f2179fb967ad15a",
+    "6a6ba6d64dfab671",
+    "50d8d611c254e5ed",
+    "d0e2a82c01b3fdf1",
+    "2dc364df5d3278b8",
+    "d19c3febe49c9d35",
+    "fbfcd5cf080a1ed0",
+    "dcfecfae48dceed5",
+    "6f6258015564a908",
+    "743d27046a4314fb",
+    "1990de5f0da40d2e",
+    "c940b98b5601d7a8",
+    "940c2635dc1312f4",
+    "20b29129b7ef19a1",
+];
+
+fn is_gi_final_gather(hash: &str) -> bool {
+    GI_FINAL_GATHER_SHADERS.contains(&hash)
+}
+
+fn gi_standin_skips(hash: &str) -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        crate::ambient::gi_standin_color().is_some()
+            && std::env::var("VICTORY_GI_STANDIN_SKIP")
+                .is_ok_and(|value| matches!(value.trim(), "1" | "on" | "true"))
+    }) && GI_SKIP_UPSTREAM_SHADERS.contains(&hash)
+}
+
 // Optional CPU recording-time measurements for the emulated mesh path.
 static MESH_PROFILE: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 
@@ -2156,6 +2204,15 @@ impl State {
             }
             return;
         };
+        if p.compute
+            && p.stages
+                .first()
+                .is_some_and(|stage| gi_standin_skips(&stage.shader.hash))
+        {
+            DROPPED.fetch_add(1, Ordering::Relaxed);
+            once!("VICTORY_GI_STANDIN_SKIP=1: skipped a known ray-probe pass");
+            return;
+        }
         if !p.compute {
             once!("a dispatch with a graphics pipeline");
             return;
@@ -2198,12 +2255,11 @@ impl State {
     }
 
     fn gi_standin(&mut self, list: &HostList, p: &HostPipeline) {
-        const FINAL_GATHER: [&str; 2] = ["2dc364df5d3278b8", "940c2635dc1312f4"];
         let Some(color) = crate::ambient::gi_standin_color() else {
             return;
         };
         let Some(stage) = p.stages.first().filter(|stage| {
-            FINAL_GATHER.contains(&stage.shader.hash.as_str())
+            is_gi_final_gather(&stage.shader.hash)
         }) else {
             return;
         };
@@ -3248,6 +3304,15 @@ impl State {
                 p.compute, p.mesh, self.topology
             ));
             return false;
+        }
+        if kind == DISPATCH
+            && p
+                .stages
+                .first()
+                .is_some_and(|stage| gi_standin_skips(&stage.shader.hash))
+        {
+            once!("VICTORY_GI_STANDIN_SKIP=1: skipped a known indirect ray-probe pass");
+            return true;
         }
         if kind == MESH && let Some(fallback) = &p.fallback {
             if mesh_test() == 1 || !mesh_kept(self.pipeline) {

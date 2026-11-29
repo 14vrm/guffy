@@ -10747,11 +10747,6 @@ impl<'a> Lower<'a> {
             if name != "image_store" {
                 return Err("an image store to a mip level");
             }
-            // shortcut: stores are taken to write all four channels of a
-            // float format (the console converts by the view's format).
-            if *dmask != 0xF {
-                return Err("an image store of some channels");
-            }
             let iu = self.s.m.undef(self.s.t.i32);
             let mut cs = vec![iu; 3];
             for (k, slot) in cs.iter_mut().enumerate().take(coords) {
@@ -10760,14 +10755,19 @@ impl<'a> Lower<'a> {
             let Operand::Vector { reg, .. } = *data else {
                 return Err("image store data");
             };
-            let mut vals = Vec::new();
-            for k in 0..4u8 {
-                // d16: two f16 channels per VGPR, low half first.
-                let r = if *d16 { k / 2 } else { k };
-                let v = inst.read(Reg::V(reg + r)).ok_or("image store data")?;
-                vals.push(if *d16 {
+            let mut vals = [self.s.m.undef(self.s.t.f32); 4];
+            let mut packed = 0u8;
+            for channel in 0..4u8 {
+                if dmask >> channel & 1 == 0 {
+                    continue;
+                }
+                // The instruction packs enabled channels into consecutive
+                // VGPRs. With d16, two enabled half channels share a VGPR.
+                let source = reg + if *d16 { packed / 2 } else { packed };
+                let v = inst.read(Reg::V(source)).ok_or("image store data")?;
+                vals[channel as usize] = if *d16 {
                     let mut x = self.i32_of(v)?;
-                    if k % 2 == 1 {
+                    if packed % 2 == 1 {
                         let k16 = self.s.m.i32(16);
                         x = self.s.m.bin(self.cur, Bin::LShr, x, k16);
                     }
@@ -10776,15 +10776,18 @@ impl<'a> Lower<'a> {
                         .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
                 } else {
                     self.float_of(v)?
-                });
+                };
+                packed += 1;
             }
-            let vals: Vec<V> = vals.into_iter().map(|v| self.nan_guard(v, false)).collect();
+            for value in &mut vals {
+                *value = self.nan_guard(*value, false);
+            }
             let h = self.handle(site, src, false, props)?;
             let at = self.begin_guarded(guard);
             let mut args = vec![h];
             args.extend(cs);
             args.extend(vals);
-            args.push(self.s.m.i8(0xF));
+            args.push(self.s.m.i8(*dmask));
             let void = self.s.t.void;
             self.s.op(
                 self.cur,

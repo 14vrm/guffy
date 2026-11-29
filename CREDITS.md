@@ -55,6 +55,11 @@ repository.
 
 - Bittersweet: experimental system-memory placement for compute mesh output scratch.
 
+- Bittersweet: preserve partial GFX10 image-store component masks and compact
+  channel packing in the shader translator. The RX 580 branch still refuses
+  these stores; this local extension follows the GFX10 instruction's dmask
+  semantics and the DXIL texture-store write mask.
+
 - Bittersweet: distinguish native, unsupported and unknown mesh capability
   using queries on the selected D3D12 device.
 - Bittersweet: retain three-dimensional mesh grids and index compute

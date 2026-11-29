@@ -169,6 +169,35 @@ pub(crate) fn texture_layout(desc: &ResourceDesc) -> Option<texture::Texture> {
     .ok()
 }
 
+/// Width, height and format of a title texture eligible for readback.
+#[cfg(windows)]
+pub(crate) fn texture_kind(this: This) -> Option<(u64, u32, u32)> {
+    if this.is_null() {
+        return None;
+    }
+    let desc = &resource(this).desc;
+    const TEXTURE_2D: u32 = 3;
+    (desc.dimension == TEXTURE_2D && desc.sample_count <= 1)
+        .then_some((desc.width, desc.height, desc.format))
+}
+
+/// The console layout, address and allocation size of a single-plane title
+/// texture. Multi-plane formats are excluded until their tiling can be
+/// represented without changing adjacent plane data.
+#[cfg(windows)]
+pub(crate) fn title_texture(
+    this: This,
+) -> Option<(victory_formats::texture::Layout, usize, usize)> {
+    if this.is_null() || resource(this).desc.dimension == BUFFER {
+        return None;
+    }
+    let texture = texture_layout(&resource(this).desc)?;
+    let [plane] = &texture.planes[..] else {
+        return None;
+    };
+    Some((plane.layout.clone(), resource(this).data() as usize, texture.size as usize))
+}
+
 /// Bytes and alignment a resource takes: buffers their width (64 KiB
 /// aligned), textures their console layout (formats it does not know:
 /// every mip of every array slice and sample, packed, 64 KiB aligned),
@@ -2004,6 +2033,7 @@ fn hand_out_resource(
     if desc.dimension != BUFFER {
         let at = std::ptr::from_ref::<Resource>(&resource) as usize;
         textures().insert(at);
+        crate::texback::replaced(resource.data() as usize);
         if !fills(&desc) {
             TARGETS_AT
                 .lock()
@@ -2028,7 +2058,9 @@ impl Drop for Resource {
         // Out of the table of textures first: the sweep looks at the ones
         // in it, under its lock.
         if self.desc.dimension != BUFFER {
-            textures().remove(&(std::ptr::from_ref::<Resource>(self) as usize));
+            let owner = std::ptr::from_ref::<Resource>(self) as usize;
+            crate::texback::released(owner);
+            textures().remove(&owner);
             if !fills(&self.desc) {
                 let mut targets = TARGETS_AT.lock().unwrap_or_else(|e| e.into_inner());
                 let at = self.data() as u64;

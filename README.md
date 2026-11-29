@@ -168,6 +168,13 @@ queued for later frames; textures needed immediately by a draw use the normal
 on-demand path. The normal upload budget remains configurable with
 `VICTORY_TEXTURE_STAGE_MB` and `VICTORY_TEXTURE_STAGE_MS`.
 
+For title code that reads GPU-written water maps back from shared memory,
+`VICTORY_TEXTURE_BACK` selects texture dimensions and formats to copy back
+after a GPU submission. Its default allowlist is `256x256f41,256x256f16,
+64x64f16,128x128f36`; set it to `0` to disable or provide a comma-separated
+`<width>x<height>f<format>` list. This path is limited to single-plane 2D
+textures and is intended for the known small simulation maps.
+
 `VICTORY_GUARD_FAST=1` tests a shorter write-watch path and skips advance
 kernel queries for mapped buffers already protected by the runtime.
 

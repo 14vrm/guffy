@@ -765,3 +765,8 @@ Texture upload admission under low physical RAM follows the host-pressure
 throttling approach in ITzNomadic/VIctory commit 976209a. The thresholds and
 queue integration are adapted to Bittersweet's existing staging and residency
 budgets; no upstream texture readback implementation was copied.
+
+The selected GPU-written texture readback and tiled-memory writeback path is
+adapted from ITzNomadic/VIctory commit 976209a under GPL-3.0-or-later. It uses
+Bittersweet's existing title-memory guards, resource layout code and deferred
+submission lifetime handling.

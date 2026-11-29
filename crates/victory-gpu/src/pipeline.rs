@@ -64,7 +64,7 @@ pub(crate) struct Shader {
     pub(crate) hash: String,
     container: Vec<u8>,
     #[cfg(windows)]
-    pub(crate) ambient_resolve: bool,
+    pub(crate) ambient: Option<crate::ambient::Role>,
     #[cfg(windows)]
     translated: OnceLock<Option<Translated>>,
     #[cfg(windows)]
@@ -125,7 +125,9 @@ impl Shader {
             hash: blake3::hash(bytes).to_hex()[..16].to_owned(),
             container: bytes.to_vec(),
             #[cfg(windows)]
-            ambient_resolve: stage == "compute" && crate::ambient::selected(bytes),
+            ambient: (stage == "compute")
+                .then(|| crate::ambient::role(bytes))
+                .flatten(),
             #[cfg(windows)]
             translated: OnceLock::new(),
             #[cfg(windows)]

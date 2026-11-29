@@ -752,3 +752,16 @@ that bittersweet already converts from raw bytes.
 
 Spilled scalar comparison uses bittersweet's existing copy-origin analysis
 to recognize equivalent values across control-flow joins.
+
+### Adaptive ambient lighting
+
+The screen-radiance ambient estimate, depth-aware gather, temporal settling,
+air-light and optional reflection stand-ins are adapted from
+[ITzNomadic/VIctory commit 976209a](https://github.com/ITzNomadic/VIctory/commit/976209a)
+under GPL-3.0-or-later. Descriptor discovery and command recording are
+integrated with Bittersweet's host resource tracking.
+
+Texture upload admission under low physical RAM follows the host-pressure
+throttling approach in ITzNomadic/VIctory commit 976209a. The thresholds and
+queue integration are adapted to Bittersweet's existing staging and residency
+budgets; no upstream texture readback implementation was copied.

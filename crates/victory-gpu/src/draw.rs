@@ -83,9 +83,8 @@ static MESH_HOTSPOTS: std::sync::Mutex<Option<std::collections::HashMap<String, 
 
 fn mesh_hotspot(name: &str, indirect: bool) {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*ENABLED.get_or_init(|| {
-        std::env::var_os("VICTORY_MESH_HOTSPOTS").is_some_and(|v| v == "1")
-    }) {
+    if !*ENABLED.get_or_init(|| std::env::var_os("VICTORY_MESH_HOTSPOTS").is_some_and(|v| v == "1"))
+    {
         return;
     }
     let mut counts = MESH_HOTSPOTS.lock().unwrap_or_else(|e| e.into_inner());
@@ -93,7 +92,11 @@ fn mesh_hotspot(name: &str, indirect: bool) {
     count_mesh_hotspot(counts, name, indirect);
 }
 
-fn count_mesh_hotspot(counts: &mut std::collections::HashMap<String, [u64; 2]>, name: &str, indirect: bool) {
+fn count_mesh_hotspot(
+    counts: &mut std::collections::HashMap<String, [u64; 2]>,
+    name: &str,
+    indirect: bool,
+) {
     if let Some(count) = counts.get_mut(name) {
         count[usize::from(indirect)] += 1;
     } else {
@@ -116,7 +119,10 @@ fn mesh_hotspot_counts_direct_and_indirect_by_pipeline() {
 
 pub(crate) fn take_mesh_hotspots() -> Vec<(String, [u64; 2])> {
     let mut counts = MESH_HOTSPOTS.lock().unwrap_or_else(|e| e.into_inner());
-    let mut entries: Vec<_> = counts.as_mut().map(|c| c.drain().collect()).unwrap_or_default();
+    let mut entries: Vec<_> = counts
+        .as_mut()
+        .map(|c| c.drain().collect())
+        .unwrap_or_default();
     entries.sort_unstable_by_key(|(_, counts)| std::cmp::Reverse(counts[0] + counts[1]));
     entries.truncate(10);
     entries
@@ -130,9 +136,8 @@ struct MeshProfile {
 impl MeshProfile {
     fn start(index: usize) -> Self {
         static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let enabled = *ENABLED.get_or_init(|| {
-            std::env::var_os("VICTORY_MESH_PROFILE").is_some_and(|v| v == "1")
-        });
+        let enabled = *ENABLED
+            .get_or_init(|| std::env::var_os("VICTORY_MESH_PROFILE").is_some_and(|v| v == "1"));
         Self {
             started: enabled.then(std::time::Instant::now),
             index,
@@ -144,8 +149,10 @@ impl Drop for MeshProfile {
     fn drop(&mut self) {
         if let Some(started) = self.started {
             MESH_PROFILE[self.index].fetch_add(1, Ordering::Relaxed);
-            MESH_PROFILE[self.index + 1]
-                .fetch_add(started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64, Ordering::Relaxed);
+            MESH_PROFILE[self.index + 1].fetch_add(
+                started.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64,
+                Ordering::Relaxed,
+            );
         }
     }
 }
@@ -309,7 +316,10 @@ fn windows() -> bool {
 }
 
 enum MeshRun {
-    Direct { groups: Vec<u32>, total: u32 },
+    Direct {
+        groups: Vec<u32>,
+        total: u32,
+    },
     Indirect {
         shadow: std::sync::Arc<crate::shadow::Shadow>,
         addresses: Vec<u64>,
@@ -377,6 +387,8 @@ pub(crate) struct State {
     /// Tables made afresh in this list: (table, slot count, contents) → first
     /// dynamic slot.
     fresh_tables: std::collections::HashMap<(u64, u32, u64), u32>,
+    /// Dynamic table bases for the currently bound adaptive-light shader.
+    ambient_tables: Vec<(u8, u32)>,
     /// The dynamic slots the list holds: title heap, first, count; given
     /// back when the list has run, is reset or released.
     dynamic: Vec<(usize, u32, u32)>,
@@ -421,6 +433,7 @@ impl State {
             crate::descriptor::release_dynamic(heap, first, n);
         }
         self.fresh_tables.clear();
+        self.ambient_tables.clear();
         self.root_srv_slots.clear();
         self.root_uav_slots.clear();
         self.tables_gone = true;
@@ -689,11 +702,19 @@ impl State {
     }
 
     pub(crate) fn record_table(&mut self, list: &HostList, compute: bool, slot: u32, handle: u64) {
-        if self.pending_mesh.is_some() && !compute
+        if self.pending_mesh.is_some()
+            && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Table(old)) if *old == handle)
         {
-            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, second_graphics, .. }, .. }) =
-                &mut self.pending_mesh
+            if let Some(PendingMesh {
+                run:
+                    MeshRun::Indirect {
+                        first_graphics,
+                        second_graphics,
+                        ..
+                    },
+                ..
+            }) = &mut self.pending_mesh
             {
                 if first_graphics.is_none() {
                     *first_graphics = Some(self.graphics.clone());
@@ -708,12 +729,25 @@ impl State {
     }
 
     pub(crate) fn record_view(&mut self, list: &HostList, compute: bool, slot: u32, address: u64) {
-        if self.pending_mesh.is_some() && !compute
+        if self.pending_mesh.is_some()
+            && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::View(old)) if *old == address)
         {
-            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, second_graphics, .. }, .. }) = &mut self.pending_mesh {
-                if first_graphics.is_none() { *first_graphics = Some(self.graphics.clone()); }
-                else { *second_graphics = Some(self.graphics.clone()); }
+            if let Some(PendingMesh {
+                run:
+                    MeshRun::Indirect {
+                        first_graphics,
+                        second_graphics,
+                        ..
+                    },
+                ..
+            }) = &mut self.pending_mesh
+            {
+                if first_graphics.is_none() {
+                    *first_graphics = Some(self.graphics.clone());
+                } else {
+                    *second_graphics = Some(self.graphics.clone());
+                }
             } else {
                 self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsViewChange);
             }
@@ -722,15 +756,36 @@ impl State {
     }
 
     pub(crate) fn record_constants(
-        &mut self, list: &HostList, compute: bool, slot: u32, values: &[u32], offset: u32,
+        &mut self,
+        list: &HostList,
+        compute: bool,
+        slot: u32,
+        values: &[u32],
+        offset: u32,
     ) {
-        let same = |old: &[u32]| old.get(offset as usize..).is_some_and(|tail| tail.starts_with(values));
-        if self.pending_mesh.is_some() && !compute
+        let same = |old: &[u32]| {
+            old.get(offset as usize..)
+                .is_some_and(|tail| tail.starts_with(values))
+        };
+        if self.pending_mesh.is_some()
+            && !compute
             && !matches!(self.graphics.get(slot as usize), Some(Root::Constants(old)) if same(old))
         {
-            if let Some(PendingMesh { run: MeshRun::Indirect { first_graphics, second_graphics, .. }, .. }) = &mut self.pending_mesh {
-                if first_graphics.is_none() { *first_graphics = Some(self.graphics.clone()); }
-                else { *second_graphics = Some(self.graphics.clone()); }
+            if let Some(PendingMesh {
+                run:
+                    MeshRun::Indirect {
+                        first_graphics,
+                        second_graphics,
+                        ..
+                    },
+                ..
+            }) = &mut self.pending_mesh
+            {
+                if first_graphics.is_none() {
+                    *first_graphics = Some(self.graphics.clone());
+                } else {
+                    *second_graphics = Some(self.graphics.clone());
+                }
             } else {
                 self.interrupt_adjacent_mesh(list, AdjacentReason::GraphicsConstantsChange);
             }
@@ -1232,6 +1287,10 @@ impl State {
             STORES.set(t.stores);
             let made = self.tables(list, &t.used, &t.host.root_indexed_views, compute);
             STORES.set(true);
+            if compute && stage.shader.ambient.is_some() {
+                self.ambient_tables.clear();
+                self.ambient_tables.extend(made.iter().copied());
+            }
             if made.iter().any(|m| m.1 == u32::MAX) {
                 once!("a draw whose descriptor table found no free slots is dropped");
                 return false;
@@ -1912,6 +1971,17 @@ impl State {
         } else {
             (per_frame, span)
         };
+        let (per_frame, span) = if preload {
+            (per_frame, span)
+        } else {
+            let (bytes, millis) = crate::texture::admission_budget(
+                per_frame,
+                span.as_millis().min(u128::from(u64::MAX)) as u64,
+                crate::host::available_physical_ram(),
+                crate::texture::live_staging_bytes(),
+            );
+            (bytes, span.min(std::time::Duration::from_millis(millis)))
+        };
         let began = if preload {
             selection_started
         } else {
@@ -2248,7 +2318,13 @@ impl State {
             _ => unsafe { list.list.Dispatch(x, y, z) },
         }
         if x != 0 && y != 0 && z != 0 {
-            self.ambient_resolve(list, p);
+            if let Some(role) = p.stages.first().and_then(|stage| stage.shader.ambient)
+                && crate::ambient::on()
+                && self.ambient(list, p, role)
+            {
+                self.host_pipeline = 0;
+                self.host_roots[1] = 0;
+            }
             self.gi_standin(list, p);
         }
         DISPATCHED.fetch_add(1, Ordering::Relaxed);
@@ -2258,37 +2334,38 @@ impl State {
         let Some(color) = crate::ambient::gi_standin_color() else {
             return;
         };
-        let Some(stage) = p.stages.first().filter(|stage| {
-            is_gi_final_gather(&stage.shader.hash)
-        }) else {
+        let Some(stage) = p
+            .stages
+            .first()
+            .filter(|stage| is_gi_final_gather(&stage.shader.hash))
+        else {
             return;
         };
-        let outputs: Vec<_> = stage
-            .translated()
-            .used
-            .iter()
-            .filter(|used| {
-                used.kind == ResourceType::Uav
-                    && used.root == RootType::Table
-                    && used.dwords == 8
-                    && matches!(used.lower_bound, 32 | 36)
-            })
-            .filter_map(|used| {
-                let Some(Root::Table(table)) = self
-                    .roots_ref(true)
-                    .get(usize::from(used.slot))
-                else {
-                    return None;
-                };
-                let handle = table.checked_add(u64::from(used.table_offset_dwords) * 4)?;
-                let View::Unordered(resource, _, Some(desc)) = crate::descriptor::view(handle)?
-                else {
-                    return None;
-                };
-                (resource != 0 && desc[1] == D3D12_UAV_DIMENSION_TEXTURE2D.0 as u32)
-                    .then_some((resource as This, desc[0], desc))
-            })
-            .collect();
+        let outputs: Vec<_> =
+            stage
+                .translated()
+                .used
+                .iter()
+                .filter(|used| {
+                    used.kind == ResourceType::Uav
+                        && used.root == RootType::Table
+                        && used.dwords == 8
+                        && matches!(used.lower_bound, 32 | 36)
+                })
+                .filter_map(|used| {
+                    let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(used.slot))
+                    else {
+                        return None;
+                    };
+                    let handle = table.checked_add(u64::from(used.table_offset_dwords) * 4)?;
+                    let View::Unordered(resource, _, Some(desc)) = crate::descriptor::view(handle)?
+                    else {
+                        return None;
+                    };
+                    (resource != 0 && desc[1] == D3D12_UAV_DIMENSION_TEXTURE2D.0 as u32)
+                        .then_some((resource as This, desc[0], desc))
+                })
+                .collect();
         for (resource, format, desc) in outputs {
             if !crate::ambient::compatible_gi_view(&desc) {
                 continue;
@@ -2312,54 +2389,237 @@ impl State {
         }
     }
 
-    fn ambient_resolve(&mut self, list: &HostList, p: &HostPipeline) {
-        use crate::ambient::{self, OFFSET, SLOT};
-        let Some(stage) = p
-            .stages
-            .first()
-            .filter(|stage| stage.shader.ambient_resolve)
+    fn ambient(&self, list: &HostList, p: &HostPipeline, role: crate::ambient::Role) -> bool {
+        use crate::ambient::{AIR, DEPTH, LIGHT, MISS_DEPTH, MISS_LIGHT, RADIANCE, Role, Views};
+        let Some(t) = p.stages.first().map(|stage| stage.translated()) else {
+            return false;
+        };
+        let layer = match role {
+            Role::Miss => t
+                .used
+                .iter()
+                .find(|u| u.root == RootType::Constants)
+                .and_then(|u| match self.roots_ref(true).get(usize::from(u.slot)) {
+                    Some(Root::Constants(c)) => c.first().copied(),
+                    _ => None,
+                })
+                .unwrap_or(u32::MAX),
+            _ => 0,
+        };
+        let alpha_too =
+            std::env::var("VICTORY_AMBIENT_SPECULAR_ALPHA").is_ok_and(|value| value.trim() == "1");
+        if role == Role::Miss
+            && !(layer == crate::ambient::MISS_OPAQUE
+                || (alpha_too && layer == crate::ambient::MISS_ALPHA))
+        {
+            crate::ambient::note_miss(crate::ambient::MissNote::Water);
+            return false;
+        }
+        let Some(heap) = (self.heaps[0] != 0)
+            .then(|| crate::descriptor::heap(self.heaps[0] as This).host())
+            .flatten()
         else {
-            return;
+            return false;
         };
-        if !stage.translated().used.iter().any(|u| {
-            u.kind == ResourceType::Uav
-                && u.root == RootType::Table
-                && (u.slot, u.table_offset_dwords) == (SLOT, OFFSET)
-        }) {
-            return;
-        }
-        let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(SLOT)) else {
-            return;
+        let entry = |kind: ResourceType, (slot, offset): (u8, u32)| {
+            t.used.iter().find(|u| {
+                u.kind == kind
+                    && u.root == RootType::Table
+                    && (u.slot, u.table_offset_dwords) == (slot, offset)
+            })?;
+            let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(slot)) else {
+                return None;
+            };
+            let view_handle = table.checked_add(u64::from(offset) * 4)?;
+            let view = crate::descriptor::view(view_handle)?;
+            let view = crate::descriptor::host::placed_texture(&view).unwrap_or(view);
+            let resource = match view {
+                View::Shader(resource, _) | View::Unordered(resource, ..) => resource,
+                _ => return None,
+            };
+            let start = match self.ambient_tables.iter().find(|entry| entry.0 == slot) {
+                Some(entry) => entry.1,
+                None => self.user_value(true, slot, RootType::Table, 0),
+            };
+            let host_resource = crate::resource::host_resource(resource as This)?;
+            // SAFETY: the resource is held by the descriptor heap.
+            let desc = unsafe { host_resource.GetDesc() };
+            Some((desc, heap.gpu_handle((start + offset * 4) / 32)))
         };
-        let Some(View::Unordered(resource, 0, Some(words))) = table
-            .checked_add(u64::from(OFFSET) * 4)
-            .and_then(crate::descriptor::view)
-        else {
-            return;
+        let at = match role {
+            Role::Resolve => LIGHT,
+            Role::Radiance => RADIANCE,
+            Role::Air => AIR,
+            Role::Miss => MISS_LIGHT,
         };
-        if resource == 0 || !ambient::compatible_view(words) {
-            return;
-        }
-        let resource = resource as This;
-        let Some(copy) = crate::resource::host_copy(resource) else {
-            return;
-        };
-        // SAFETY: a live host texture held by `copy`.
-        if !ambient::compatible_texture(&unsafe { copy.texture.GetDesc() }) {
-            return;
-        }
-        crate::list::ensure_state(
-            list,
-            resource,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS.0 as u32,
-        );
-        match ambient::record(list, &copy.texture) {
-            Ok(()) => {
-                self.host_heaps = [usize::MAX; 2];
-                once!("screen-probe ambient fallback recorded");
+        fn stencil_view(view: Option<View>) -> bool {
+            let view = view.map(|v| crate::descriptor::host::placed_texture(&v).unwrap_or(v));
+            match view {
+                Some(View::Shader(_, Some(desc))) => {
+                    matches!(crate::resource::pc_format(desc[0]), 22 | 47)
+                        || (desc[1] == 4 && desc[6] == 1)
+                }
+                _ => false,
             }
-            Err(error) => once!(%error, "screen-probe ambient fallback could not record"),
         }
+        let stencil_at = |(slot, offset): (u8, u32)| {
+            let Some(Root::Table(table)) = self.roots_ref(true).get(usize::from(slot)) else {
+                return false;
+            };
+            stencil_view(crate::descriptor::view(table + u64::from(offset) * 4))
+        };
+        let depth_like = |desc: &D3D12_RESOURCE_DESC| {
+            use windows::Win32::Graphics::Dxgi::Common::{
+                DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT,
+                DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R24G8_TYPELESS,
+                DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+            };
+            desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                && matches!(
+                    desc.Format,
+                    DXGI_FORMAT_R32_TYPELESS
+                        | DXGI_FORMAT_D32_FLOAT
+                        | DXGI_FORMAT_R32G8X24_TYPELESS
+                        | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                        | DXGI_FORMAT_R24G8_TYPELESS
+                        | DXGI_FORMAT_D24_UNORM_S8_UINT
+                )
+        };
+        let scan = |kind: ResourceType, fits: &dyn Fn(&D3D12_RESOURCE_DESC) -> bool| {
+            t.used
+                .iter()
+                .filter(|u| u.kind == kind && u.root == RootType::Table)
+                .filter(|u| {
+                    kind != ResourceType::Srv || !stencil_at((u.slot, u.table_offset_dwords))
+                })
+                .filter_map(|u| entry(kind, (u.slot, u.table_offset_dwords)))
+                .find(|(desc, _)| fits(desc))
+        };
+        let image = match role {
+            Role::Resolve => entry(ResourceType::Uav, at).or_else(|| {
+                scan(ResourceType::Uav, &|desc| {
+                    desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Format.0 == 42
+                })
+            }),
+            Role::Radiance | Role::Miss => entry(ResourceType::Uav, at).or_else(|| {
+                scan(ResourceType::Uav, &|desc| {
+                    desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc.Format.0 == 26
+                })
+            }),
+            Role::Air => entry(ResourceType::Uav, at),
+        };
+        let usual_depth = |at: (u8, u32)| {
+            if stencil_at(at) {
+                None
+            } else {
+                entry(ResourceType::Srv, at)
+            }
+        };
+        let depth = match role {
+            Role::Resolve => usual_depth(DEPTH).or_else(|| {
+                let size = image.as_ref().map(|(desc, _)| (desc.Width, desc.Height));
+                scan(ResourceType::Srv, &|desc| {
+                    depth_like(desc) && size == Some((desc.Width, desc.Height))
+                })
+            }),
+            Role::Miss => {
+                use windows::Win32::Graphics::Dxgi::Common::{
+                    DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_FLOAT,
+                    DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+                };
+                let miss_depth_fmt = |desc: &D3D12_RESOURCE_DESC| {
+                    desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                        && matches!(
+                            desc.Format,
+                            DXGI_FORMAT_R32_TYPELESS
+                                | DXGI_FORMAT_R32_FLOAT
+                                | DXGI_FORMAT_D32_FLOAT
+                                | DXGI_FORMAT_R32G8X24_TYPELESS
+                                | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                        )
+                };
+                let half = image.as_ref().map(|(desc, _)| (desc.Width, desc.Height));
+                usual_depth(MISS_DEPTH)
+                    .filter(|(desc, _)| {
+                        miss_depth_fmt(desc)
+                            && half.is_some_and(|(w, h)| {
+                                (desc.Width.abs_diff(w * 2) <= 1
+                                    && u64::from(desc.Height).abs_diff(u64::from(h) * 2) <= 1)
+                                    || (desc.Width == w && desc.Height == h)
+                            })
+                    })
+                    .or_else(|| {
+                        scan(ResourceType::Srv, &|desc| {
+                            miss_depth_fmt(desc)
+                                && half.is_some_and(|(w, h)| {
+                                    desc.Width.abs_diff(w * 2) <= 1
+                                        && u64::from(desc.Height).abs_diff(u64::from(h) * 2) <= 1
+                                })
+                        })
+                    })
+                    .or_else(|| {
+                        scan(ResourceType::Srv, &|desc| {
+                            miss_depth_fmt(desc)
+                                && half.is_some_and(|(w, h)| desc.Width == w && desc.Height == h)
+                        })
+                    })
+            }
+            Role::Radiance | Role::Air => image,
+        };
+        let (Some((image_desc, image)), Some((depth_desc, depth))) = (image, depth) else {
+            once!(?role, "no stand-in for the indirect light: other tables");
+            if role == Role::Miss {
+                crate::ambient::note_miss(crate::ambient::MissNote::NotReady);
+            }
+            return false;
+        };
+        let format = if role == Role::Resolve { 42 } else { 26 };
+        let volume = image_desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+        let sizes = match role {
+            Role::Miss => {
+                use windows::Win32::Graphics::Dxgi::Common::{
+                    DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT, DXGI_FORMAT_R32_FLOAT,
+                    DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32G8X24_TYPELESS,
+                };
+                matches!(
+                    depth_desc.Format,
+                    DXGI_FORMAT_R32_TYPELESS
+                        | DXGI_FORMAT_R32_FLOAT
+                        | DXGI_FORMAT_D32_FLOAT
+                        | DXGI_FORMAT_R32G8X24_TYPELESS
+                        | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+                ) && depth_desc.Width >= image_desc.Width
+                    && depth_desc.Height >= image_desc.Height
+                    && depth_desc.Width <= image_desc.Width * 4
+            }
+            _ => (depth_desc.Width, depth_desc.Height) == (image_desc.Width, image_desc.Height),
+        };
+        if image_desc.Format.0 != format || !sizes || volume != (role == Role::Air) {
+            once!(
+                ?role,
+                format = image_desc.Format.0,
+                "no stand-in for the indirect light: another image"
+            );
+            if role == Role::Miss {
+                crate::ambient::note_miss(crate::ambient::MissNote::NotReady);
+            }
+            return false;
+        }
+        let ran = crate::ambient::after(
+            list,
+            role,
+            &Views {
+                image,
+                depth,
+                size: [image_desc.Width as u32, image_desc.Height],
+                slices: u32::from(image_desc.DepthOrArraySize),
+                depth_size: [depth_desc.Width as u32, depth_desc.Height],
+            },
+        );
+        if ran && role == Role::Miss {
+            crate::ambient::note_miss(crate::ambient::MissNote::Ran(layer));
+        }
+        ran
     }
 
     /// What a draw or dispatch runs, for the device-removed report
@@ -2467,7 +2727,8 @@ impl State {
 
     fn adjacent_pipeline(&self) -> Result<&'static HostPipeline, AdjacentReason> {
         use AdjacentReason::*;
-        if mesh_test() != 0 || !mesh_kept(self.pipeline)
+        if mesh_test() != 0
+            || !mesh_kept(self.pipeline)
             || crate::pipeline::is_skipped(self.pipeline as This)
         {
             return Err(TestOrSkipped);
@@ -2479,7 +2740,8 @@ impl State {
             return Err(Grid3d);
         }
         if fallback.signatures.is_none()
-            || (policy == AdjacentPolicy::Parallel && fallback.flat.is_none()
+            || (policy == AdjacentPolicy::Parallel
+                && fallback.flat.is_none()
                 && !crate::mesh_indirect::supports_merge())
         {
             return Err(SignatureUnavailable);
@@ -2503,8 +2765,11 @@ impl State {
             None
         } else {
             match self.adjacent_pipeline() {
-                Ok(p) => p.fallback.as_ref()
-                    .map(|f| crate::mesh_indirect::regions(&f.layout).capacity.min(65_535)),
+                Ok(p) => p.fallback.as_ref().map(|f| {
+                    crate::mesh_indirect::regions(&f.layout)
+                        .capacity
+                        .min(65_535)
+                }),
                 Err(reason) => {
                     adjacent_block(reason);
                     None
@@ -2515,8 +2780,10 @@ impl State {
             adjacent_block(AdjacentReason::DirectSize);
         }
         if let Some(capacity) = capacity.filter(|&capacity| x <= capacity) {
-            if let Some(PendingMesh { run: MeshRun::Direct { groups, total }, .. }) =
-                &mut self.pending_mesh
+            if let Some(PendingMesh {
+                run: MeshRun::Direct { groups, total },
+                ..
+            }) = &mut self.pending_mesh
                 && groups.len() < crate::mesh_indirect::FLAT_MAX_RECORDS as usize
                 && x <= capacity - *total
             {
@@ -2524,14 +2791,21 @@ impl State {
                 *total += x;
                 return;
             }
-            let reason = if self.pending_mesh.as_ref().is_some_and(|pending| matches!(pending.run, MeshRun::Direct { .. })) {
+            let reason = if self
+                .pending_mesh
+                .as_ref()
+                .is_some_and(|pending| matches!(pending.run, MeshRun::Direct { .. }))
+            {
                 AdjacentReason::BatchCapacity
             } else {
                 AdjacentReason::DifferentCallKind
             };
             self.interrupt_adjacent_mesh(list, reason);
             self.pending_mesh = Some(PendingMesh {
-                run: MeshRun::Direct { groups: vec![x], total: x },
+                run: MeshRun::Direct {
+                    groups: vec![x],
+                    total: x,
+                },
                 _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
             });
         } else {
@@ -2541,16 +2815,27 @@ impl State {
     }
 
     pub(crate) fn try_adjacent_indirect(
-        &mut self, list: &HostList, address: u64, stride: u32, max: u32, count: Option<u64>,
+        &mut self,
+        list: &HostList,
+        address: u64,
+        stride: u32,
+        max: u32,
+        count: Option<u64>,
     ) -> bool {
         use AdjacentReason::*;
         if !adjacent_enabled() {
             return false;
         }
         let check = || {
-            if max != 1 { return Err(IndirectRecordCount); }
-            if count.is_some() { return Err(IndirectCountBuffer); }
-            if stride < 12 || !stride.is_multiple_of(4) { return Err(IndirectStride); }
+            if max != 1 {
+                return Err(IndirectRecordCount);
+            }
+            if count.is_some() {
+                return Err(IndirectCountBuffer);
+            }
+            if stride < 12 || !stride.is_multiple_of(4) {
+                return Err(IndirectStride);
+            }
             let p = self.adjacent_pipeline()?;
             let fallback = p.fallback.as_ref().ok_or(NativeOrNonMesh)?;
             // Two unknown GPU counts must retain both standalone capacities.
@@ -2559,9 +2844,13 @@ impl State {
             {
                 return Err(IndirectSize);
             }
-            if !address.is_multiple_of(4) { return Err(ArgumentAlignment); }
+            if !address.is_multiple_of(4) {
+                return Err(ArgumentAlignment);
+            }
             let shadow = crate::shadow::find_any(address, 4).ok_or(ArgumentBuffer)?;
-            shadow.offset_in(address).and_then(|offset| u32::try_from(offset).ok())
+            shadow
+                .offset_in(address)
+                .and_then(|offset| u32::try_from(offset).ok())
                 .ok_or(ArgumentOffset)?;
             Ok(shadow)
         };
@@ -2572,64 +2861,107 @@ impl State {
                 return false;
             }
         };
-        if let Some(PendingMesh { run: MeshRun::Indirect { shadow: prior, addresses, .. }, .. }) =
-            &mut self.pending_mesh
+        if let Some(PendingMesh {
+            run:
+                MeshRun::Indirect {
+                    shadow: prior,
+                    addresses,
+                    ..
+                },
+            ..
+        }) = &mut self.pending_mesh
             && std::sync::Arc::ptr_eq(prior, &shadow)
         {
             addresses.push(address);
             self.flush_adjacent_mesh(list);
             return true;
         }
-        let reason = if self.pending_mesh.as_ref().is_some_and(|pending| matches!(pending.run, MeshRun::Indirect { .. })) {
+        let reason = if self
+            .pending_mesh
+            .as_ref()
+            .is_some_and(|pending| matches!(pending.run, MeshRun::Indirect { .. }))
+        {
             DifferentBuffer
         } else {
             DifferentCallKind
         };
         self.interrupt_adjacent_mesh(list, reason);
         self.pending_mesh = Some(PendingMesh {
-            run: MeshRun::Indirect { shadow, addresses: vec![address], first_graphics: None, second_graphics: None },
+            run: MeshRun::Indirect {
+                shadow,
+                addresses: vec![address],
+                first_graphics: None,
+                second_graphics: None,
+            },
             _pipeline: crate::pipeline::MeshPipelineRef::new(self.pipeline as This),
         });
         true
     }
 
     pub(crate) fn flush_adjacent_mesh(&mut self, list: &HostList) {
-        let Some(pending) = self.pending_mesh.take() else { return };
-        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else { return };
+        let Some(pending) = self.pending_mesh.take() else {
+            return;
+        };
+        let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) else {
+            return;
+        };
         let Some(fallback) = &p.fallback else { return };
         use crate::mesh_indirect::{regions, regions_for};
         let ordered = matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered));
         match pending.run {
             MeshRun::Direct { groups, total } => {
                 let records = groups.len() as u32;
-                if records > 1 && let Some((gpu, ptr)) = list.scratch(u64::from(records) * 4) {
+                if records > 1
+                    && let Some((gpu, ptr)) = list.scratch(u64::from(records) * 4)
+                {
                     // SAFETY: the list owns this upload slice until completion.
-                    unsafe { std::ptr::copy_nonoverlapping(groups.as_ptr(), ptr.cast(), groups.len()) };
-                    let args = MeshArguments { gpu, count: None, gather: false };
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(groups.as_ptr(), ptr.cast(), groups.len())
+                    };
+                    let args = MeshArguments {
+                        gpu,
+                        count: None,
+                        gather: false,
+                    };
                     let capacity = if ordered {
                         groups.iter().copied().max().unwrap_or_default()
                     } else {
                         total
                     };
-                    if self.emit_indirect_mesh(list, p, fallback, (records, 4),
-                        &regions_for(&fallback.layout, capacity), args, MeshBatch::Adjacent)
-                    {
+                    if self.emit_indirect_mesh(
+                        list,
+                        p,
+                        fallback,
+                        (records, 4),
+                        &regions_for(&fallback.layout, capacity),
+                        args,
+                        MeshBatch::Adjacent,
+                    ) {
                         crate::mesh_indirect::note_adjacent(records, ordered, false);
                         return;
                     }
                 }
-                if records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
+                if records > 1 {
+                    adjacent_block(AdjacentReason::ConverterOrScratch);
+                }
                 for x in groups {
                     self.dispatch_mesh(list, [x, 1, 1]);
                 }
             }
-            MeshRun::Indirect { shadow, addresses, mut first_graphics, mut second_graphics } => {
+            MeshRun::Indirect {
+                shadow,
+                addresses,
+                mut first_graphics,
+                mut second_graphics,
+            } => {
                 let table_change = first_graphics.is_some();
                 let bindings_change = table_change || second_graphics.is_some();
                 let ordered = ordered || bindings_change;
                 let records = addresses.len() as u32;
                 let mut batched = false;
-                if records == 2 && let Some((offsets, ptr)) = list.scratch(8) {
+                if records == 2
+                    && let Some((offsets, ptr)) = list.scratch(8)
+                {
                     let capacity = regions(&fallback.layout).capacity;
                     for (i, &address) in addresses.iter().enumerate() {
                         let offset = shadow.offset_in(address).unwrap() as u32;
@@ -2650,22 +2982,37 @@ impl State {
                             first_graphics.take().unwrap_or_default(),
                             second_graphics.take().unwrap_or_default(),
                         ];
-                        let result = self.emit_indirect_mesh(list, p, fallback, (records, capacity),
-                            &regions_for(&fallback.layout, budget), args,
-                            MeshBatch::WithBindingsChange(&mut snapshots));
+                        let result = self.emit_indirect_mesh(
+                            list,
+                            p,
+                            fallback,
+                            (records, capacity),
+                            &regions_for(&fallback.layout, budget),
+                            args,
+                            MeshBatch::WithBindingsChange(&mut snapshots),
+                        );
                         first_graphics = Some(snapshots[0].clone());
                         second_graphics = Some(snapshots[1].clone());
                         result
                     } else {
-                        self.emit_indirect_mesh(list, p, fallback, (records, capacity),
-                            &regions_for(&fallback.layout, budget), args, MeshBatch::Adjacent)
+                        self.emit_indirect_mesh(
+                            list,
+                            p,
+                            fallback,
+                            (records, capacity),
+                            &regions_for(&fallback.layout, budget),
+                            args,
+                            MeshBatch::Adjacent,
+                        )
                     };
                     if result {
                         crate::mesh_indirect::note_adjacent(records, ordered, table_change);
                         batched = true;
                     }
                 }
-                if !batched && records > 1 { adjacent_block(AdjacentReason::ConverterOrScratch); }
+                if !batched && records > 1 {
+                    adjacent_block(AdjacentReason::ConverterOrScratch);
+                }
                 for (record, address) in addresses.into_iter().enumerate().filter(|_| !batched) {
                     let snapshot = match record {
                         0 => first_graphics.as_mut(),
@@ -2684,9 +3031,13 @@ impl State {
     }
 
     fn with_mesh_graphics<T>(
-        &mut self, snapshot: Option<&mut Vec<Root>>, record: impl FnOnce(&mut Self) -> T,
+        &mut self,
+        snapshot: Option<&mut Vec<Root>>,
+        record: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let Some(snapshot) = snapshot else { return record(self) };
+        let Some(snapshot) = snapshot else {
+            return record(self);
+        };
         std::mem::swap(&mut self.graphics, snapshot);
         let result = record(self);
         std::mem::swap(&mut self.graphics, snapshot);
@@ -2706,27 +3057,30 @@ impl State {
         }
         #[cfg(feature = "diagnostics")]
         self.trace("mesh", x, 0);
-        let ran = mesh_test() != 1 && mesh_kept(self.pipeline)
+        let ran = mesh_test() != 1
+            && mesh_kept(self.pipeline)
             && if let Some(p) = crate::pipeline::host_pipeline(self.pipeline as This) {
                 if let Some(fallback) = &p.fallback {
                     self.dispatch_mesh_fallback(list, p, fallback, grid)
                 } else {
                     self.prepare_for(list, false, true)
                         && match list.list.cast::<ID3D12GraphicsCommandList6>() {
-                Ok(l6) => {
-                    #[cfg(feature = "diagnostics")]
-                    list.note_op(|| self.op_text(format!("mesh {x}"), false));
-                    self.mesh_scissor(list, true);
-                    // SAFETY: an open list with everything set.
-                    unsafe { l6.DispatchMesh(x, y, z) };
-                    self.mesh_scissor(list, false);
-                    DRAWN.fetch_add(1, Ordering::Relaxed);
-                    true
-                }
-                Err(_) => false,
+                            Ok(l6) => {
+                                #[cfg(feature = "diagnostics")]
+                                list.note_op(|| self.op_text(format!("mesh {x}"), false));
+                                self.mesh_scissor(list, true);
+                                // SAFETY: an open list with everything set.
+                                unsafe { l6.DispatchMesh(x, y, z) };
+                                self.mesh_scissor(list, false);
+                                DRAWN.fetch_add(1, Ordering::Relaxed);
+                                true
+                            }
+                            Err(_) => false,
                         }
                 }
-            } else { false };
+            } else {
+                false
+            };
         if !ran {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             #[cfg(feature = "diagnostics")]
@@ -2734,12 +3088,19 @@ impl State {
         }
     }
 
-    fn dispatch_mesh_fallback(&mut self, list: &HostList, p: &HostPipeline,
-        fallback: &crate::pipeline::host::MeshFallback, grid: [u32; 3]) -> bool {
+    fn dispatch_mesh_fallback(
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
+        fallback: &crate::pipeline::host::MeshFallback,
+        grid: [u32; 3],
+    ) -> bool {
         let _profile = MeshProfile::start(0);
         mesh_hotspot(&p.name, false);
         let [x, y, z] = grid;
-        let Some(groups) = crate::mesh_indirect::group_count(grid) else { return false };
+        let Some(groups) = crate::mesh_indirect::group_count(grid) else {
+            return false;
+        };
         if fallback.grid.is_none() && (y != 1 || z != 1) {
             once!(pipeline = %p.name, x, y, z, "3D mesh grid requires VICTORY_MESH_GRID_3D=1");
             return false;
@@ -2750,21 +3111,36 @@ impl State {
         let at_primitives = at_indices.saturating_add(align(indices));
         let size = at_primitives.saturating_add(primitives.max(16));
         if size > 32 << 20 {
-            once!(groups, size, "mesh fallback output exceeds its 32 MiB per-dispatch budget");
+            once!(
+                groups,
+                size,
+                "mesh fallback output exceeds its 32 MiB per-dispatch budget"
+            );
             return false;
         }
-        let Some(buffer) = list.mesh_scratch(size) else { return false };
+        let Some(buffer) = list.mesh_scratch(size) else {
+            return false;
+        };
         list.keep_mesh(&buffer);
         list.keep_mesh(&fallback.compute);
         list.buffer_state(&buffer, crate::host::BUFFER_WRITE);
-        if !self.bind_mesh_fallback_compute(list, p) { return false; }
+        if !self.bind_mesh_fallback_compute(list, p) {
+            return false;
+        }
         let base = unsafe { buffer.GetGPUVirtualAddress() };
         unsafe {
-            for (parameter, offset) in fallback.outputs.into_iter().zip([0, at_indices, at_primitives]) {
-                list.list.SetComputeRootUnorderedAccessView(parameter, base + offset);
+            for (parameter, offset) in
+                fallback
+                    .outputs
+                    .into_iter()
+                    .zip([0, at_indices, at_primitives])
+            {
+                list.list
+                    .SetComputeRootUnorderedAccessView(parameter, base + offset);
             }
             if let Some((parameter, offset)) = fallback.grid {
-                list.list.SetComputeRoot32BitConstant(parameter, x | (y << 16), offset);
+                list.list
+                    .SetComputeRoot32BitConstant(parameter, x | (y << 16), offset);
             }
             list.list.Dispatch(x, y, z);
         }
@@ -2772,21 +3148,40 @@ impl State {
         let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
             | D3D12_RESOURCE_STATE_INDEX_BUFFER.0 as u32;
         list.buffer_state(&buffer, read);
-        if !self.prepare_for(list, false, false) { return false; }
+        if !self.prepare_for(list, false, false) {
+            return false;
+        }
         self.mesh_scissor(list, true);
         unsafe {
-            for (parameter, offset) in fallback.inputs.into_iter().zip([0, at_indices, at_primitives]) {
-                list.list.SetGraphicsRootShaderResourceView(parameter, base + offset);
+            for (parameter, offset) in
+                fallback
+                    .inputs
+                    .into_iter()
+                    .zip([0, at_indices, at_primitives])
+            {
+                list.list
+                    .SetGraphicsRootShaderResourceView(parameter, base + offset);
             }
             list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(4));
             if fallback.expanded {
-                list.list.DrawInstanced(3 * fallback.layout.max_primitives * groups, 1, 0, 0);
+                list.list
+                    .DrawInstanced(3 * fallback.layout.max_primitives * groups, 1, 0, 0);
             } else {
-                let Ok(index_bytes) = u32::try_from(indices) else { return false };
+                let Ok(index_bytes) = u32::try_from(indices) else {
+                    return false;
+                };
                 list.list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
-                    BufferLocation: base + at_indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
+                    BufferLocation: base + at_indices,
+                    SizeInBytes: index_bytes,
+                    Format: DXGI_FORMAT(42),
                 }));
-                list.list.DrawIndexedInstanced(3 * fallback.layout.max_primitives * groups, 1, 0, 0, 0);
+                list.list.DrawIndexedInstanced(
+                    3 * fallback.layout.max_primitives * groups,
+                    1,
+                    0,
+                    0,
+                    0,
+                );
             }
         }
         self.mesh_scissor(list, false);
@@ -3306,15 +3701,16 @@ impl State {
             return false;
         }
         if kind == DISPATCH
-            && p
-                .stages
+            && p.stages
                 .first()
                 .is_some_and(|stage| gi_standin_skips(&stage.shader.hash))
         {
             once!("VICTORY_GI_STANDIN_SKIP=1: skipped a known indirect ray-probe pass");
             return true;
         }
-        if kind == MESH && let Some(fallback) = &p.fallback {
+        if kind == MESH
+            && let Some(fallback) = &p.fallback
+        {
             if mesh_test() == 1 || !mesh_kept(self.pipeline) {
                 why("mesh draws are switched off (VICTORY_MESH_TEST=skip)");
                 return false;
@@ -3513,6 +3909,14 @@ impl State {
         if kind == MESH {
             self.mesh_scissor(list, false);
         }
+        if kind == DISPATCH
+            && let Some(role) = p.stages.first().and_then(|stage| stage.shader.ambient)
+            && crate::ambient::on()
+            && self.ambient(list, p, role)
+        {
+            self.host_pipeline = 0;
+            self.host_roots[1] = 0;
+        }
         crate::indirect::done(list, &bounded);
         if kind == DISPATCH {
             DISPATCHED.fetch_add(1, Ordering::Relaxed);
@@ -3522,16 +3926,23 @@ impl State {
         true
     }
 
-    fn indirect_mesh_fallback(&mut self, list: &HostList, p: &HostPipeline,
+    fn indirect_mesh_fallback(
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
         fallback: &crate::pipeline::host::MeshFallback,
-        (stride, max, arguments, count): (u32, u32, u64, Option<u64>)) -> bool {
+        (stride, max, arguments, count): (u32, u32, u64, Option<u64>),
+    ) -> bool {
         let _profile = MeshProfile::start(2);
         mesh_hotspot(&p.name, true);
         if max == 0 {
             return true;
         }
         if stride < 12 || stride % 4 != 0 {
-            tracing::warn!(stride, "indirect mesh fallback has an invalid argument stride");
+            tracing::warn!(
+                stride,
+                "indirect mesh fallback has an invalid argument stride"
+            );
             return false;
         }
         let records = max;
@@ -3546,13 +3957,20 @@ impl State {
             return false;
         }
         let refresh = MeshProfile::start(4);
-        let Some(args) = crate::shadow::find_any(arguments, record_bytes) else { return false };
+        let Some(args) = crate::shadow::find_any(arguments, record_bytes) else {
+            return false;
+        };
         let count_shadow = match count {
-            Some(address) => match crate::shadow::find_any(address, 4) { Some(shadow) => Some((shadow, address)), None => return false },
+            Some(address) => match crate::shadow::find_any(address, 4) {
+                Some(shadow) => Some((shadow, address)),
+                None => return false,
+            },
             None => None,
         };
         args.refresh(list, arguments, record_bytes);
-        if let Some((shadow, at)) = &count_shadow { shadow.refresh(list, *at, 4); }
+        if let Some((shadow, at)) = &count_shadow {
+            shadow.refresh(list, *at, 4);
+        }
         drop(refresh);
         list.begin_command();
         list.buffer_state(&args.buffer, crate::host::BUFFER_READ);
@@ -3564,22 +3982,35 @@ impl State {
             count: count_shadow.as_ref().map(|(shadow, at)| shadow.gpu(*at)),
             gather: false,
         };
-        self.emit_indirect_mesh(list, p, fallback, (records, stride),
-            &crate::mesh_indirect::regions(&fallback.layout), args, MeshBatch::Standalone)
+        self.emit_indirect_mesh(
+            list,
+            p,
+            fallback,
+            (records, stride),
+            &crate::mesh_indirect::regions(&fallback.layout),
+            args,
+            MeshBatch::Standalone,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
     fn emit_indirect_mesh(
-        &mut self, list: &HostList, p: &HostPipeline,
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
         fallback: &crate::pipeline::host::MeshFallback,
-        (records, stride): (u32, u32), regions: &crate::mesh_indirect::Regions,
-        args: MeshArguments, mut batch: MeshBatch<'_>,
+        (records, stride): (u32, u32),
+        regions: &crate::mesh_indirect::Regions,
+        args: MeshArguments,
+        mut batch: MeshBatch<'_>,
     ) -> bool {
         use crate::mesh_indirect::{
             BatchMode, COMPUTE_STRIDE, FLAT_MAX_RECORDS, FLAT_TABLE_BYTES, FLAT_TABLE_OFFSET,
             batch_mode, draw_stride,
         };
-        let (Some(signatures), Some(convert)) = (&fallback.signatures, crate::mesh_indirect::convert()) else {
+        let (Some(signatures), Some(convert)) =
+            (&fallback.signatures, crate::mesh_indirect::convert())
+        else {
             once!(pipeline = %p.name, "indirect mesh fallback unavailable");
             return false;
         };
@@ -3587,18 +4018,26 @@ impl State {
         let adjacent = !matches!(batch, MeshBatch::Standalone);
         let ordered = matches!(batch, MeshBatch::WithBindingsChange(_))
             || (adjacent && matches!(fallback.adjacent, Ok(AdjacentPolicy::Ordered)));
-        let flat = fallback.flat.as_ref().filter(|_| {
-            !ordered && want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
-        }).and_then(|(pso, parameter)| {
-            let dispatch = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 12)?;
-            let draw = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 20)?;
-            let converter = crate::mesh_indirect::convert_flat()?;
-            Some((pso, *parameter, dispatch, draw, converter))
-        });
-        let merged_draw = (!ordered && !fallback.expanded && flat.is_none() && want != BatchMode::Original
-            && records >= 2 && crate::mesh_indirect::supports_merge())
-            .then(|| host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 32))
-            .flatten();
+        let flat = fallback
+            .flat
+            .as_ref()
+            .filter(|_| {
+                !ordered && want == BatchMode::Flat && (2..=FLAT_MAX_RECORDS).contains(&records)
+            })
+            .and_then(|(pso, parameter)| {
+                let dispatch = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH.0 as u32, 12)?;
+                let draw = host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 20)?;
+                let converter = crate::mesh_indirect::convert_flat()?;
+                Some((pso, *parameter, dispatch, draw, converter))
+            });
+        let merged_draw = (!ordered
+            && !fallback.expanded
+            && flat.is_none()
+            && want != BatchMode::Original
+            && records >= 2
+            && crate::mesh_indirect::supports_merge())
+        .then(|| host_signature(D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED.0 as u32, 32))
+        .flatten();
         let compute_bytes = if flat.is_some() {
             256
         } else {
@@ -3610,14 +4049,28 @@ impl State {
             compute_bytes + u64::from(records) * u64::from(draw_stride(fallback.expanded))
         };
         if command_bytes > 32 << 20 {
-            tracing::warn!(records, command_bytes, "indirect mesh fallback exceeds its 32 MiB command budget");
+            tracing::warn!(
+                records,
+                command_bytes,
+                "indirect mesh fallback exceeds its 32 MiB command budget"
+            );
             return false;
         }
-        let (Ok(compute_offset), Ok(index_bytes)) = (u32::try_from(compute_bytes), u32::try_from(regions.index_bytes)) else { return false };
+        let (Ok(compute_offset), Ok(index_bytes)) = (
+            u32::try_from(compute_bytes),
+            u32::try_from(regions.index_bytes),
+        ) else {
+            return false;
+        };
         if adjacent && !ordered && flat.is_none() && merged_draw.is_none() {
             return false;
         }
-        let (Some(data), Some(commands)) = (list.mesh_scratch(regions.bytes), list.indirect_scratch(command_bytes)) else { return false };
+        let (Some(data), Some(commands)) = (
+            list.mesh_scratch(regions.bytes),
+            list.indirect_scratch(command_bytes),
+        ) else {
+            return false;
+        };
         // The mesh converter overwrites the same scratch used by the
         // ordinary argument clamp, invalidating any cached records.
         self.window = None;
@@ -3632,7 +4085,11 @@ impl State {
         list.buffer_state(&commands, crate::host::BUFFER_WRITE);
         let mut constants = crate::mesh_indirect::plan(
             (records, stride, args.count.is_some() && !args.gather),
-            &fallback.layout, regions, fallback.expanded, data_gpu, compute_offset,
+            &fallback.layout,
+            regions,
+            fallback.expanded,
+            data_gpu,
+            compute_offset,
             fallback.grid.is_some(),
         );
         if args.gather {
@@ -3644,8 +4101,14 @@ impl State {
         if merged_draw.is_some() {
             constants[15] |= 2 | (fallback.layout.max_vertices << 8);
         }
-        crate::mesh_indirect::record(&list.list, flat.as_ref().map_or(convert, |flat| flat.4),
-            &constants, args.gpu, args.count, command_gpu);
+        crate::mesh_indirect::record(
+            &list.list,
+            flat.as_ref().map_or(convert, |flat| flat.4),
+            &constants,
+            args.gpu,
+            args.count,
+            command_gpu,
+        );
         // Cross the command boundary so BufferStates emits a UAV to
         // indirect argument transition instead of retaining write state.
         list.begin_command();
@@ -3669,7 +4132,9 @@ impl State {
                 _ => None,
             };
             let drew = self.with_mesh_graphics(snapshot, |state| {
-                if !state.bind_mesh_fallback_compute(list, p) { return false; }
+                if !state.bind_mesh_fallback_compute(list, p) {
+                    return false;
+                }
                 list.buffer_state(&data, crate::host::BUFFER_WRITE);
                 unsafe {
                     if let Some((pso, parameter, dispatch, _, _)) = &flat {
@@ -3677,43 +4142,79 @@ impl State {
                         list.keep_mesh(dispatch);
                         list.list.SetPipelineState(*pso);
                         state.host_pipeline = pso.as_raw() as usize;
-                        list.list.SetComputeRootShaderResourceView(*parameter,
-                            command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET));
-                        for (parameter, offset) in fallback.outputs.into_iter()
-                            .zip([0, regions.indices, regions.prims])
+                        list.list.SetComputeRootShaderResourceView(
+                            *parameter,
+                            command_gpu + compute_bytes + u64::from(FLAT_TABLE_OFFSET),
+                        );
+                        for (parameter, offset) in
+                            fallback
+                                .outputs
+                                .into_iter()
+                                .zip([0, regions.indices, regions.prims])
                         {
-                            list.list.SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
+                            list.list
+                                .SetComputeRootUnorderedAccessView(parameter, data_gpu + offset);
                         }
-                        list.list.ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
+                        list.list
+                            .ExecuteIndirect(dispatch, 1, &commands, 0, None, 0);
                     } else {
                         let offset = u64::from(record) * u64::from(COMPUTE_STRIDE);
-                        list.list.ExecuteIndirect(&signatures.compute, calls, &commands, offset, None, 0);
+                        list.list.ExecuteIndirect(
+                            &signatures.compute,
+                            calls,
+                            &commands,
+                            offset,
+                            None,
+                            0,
+                        );
                     }
                 }
                 list.begin_command();
                 let read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE.0 as u32
                     | D3D12_RESOURCE_STATE_INDEX_BUFFER.0 as u32;
                 list.buffer_state(&data, read);
-                if !state.prepare_for(list, false, false) { return false; }
+                if !state.prepare_for(list, false, false) {
+                    return false;
+                }
                 state.mesh_scissor(list, true);
                 unsafe {
-                    list.list.SetGraphicsRootShaderResourceView(fallback.inputs[1], data_gpu + regions.indices);
-                    list.list.SetGraphicsRootShaderResourceView(fallback.inputs[2], data_gpu + regions.prims);
+                    list.list.SetGraphicsRootShaderResourceView(
+                        fallback.inputs[1],
+                        data_gpu + regions.indices,
+                    );
+                    list.list.SetGraphicsRootShaderResourceView(
+                        fallback.inputs[2],
+                        data_gpu + regions.prims,
+                    );
                     list.list.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY(4));
                     if !fallback.expanded {
                         list.list.IASetIndexBuffer(Some(&D3D12_INDEX_BUFFER_VIEW {
-                            BufferLocation: data_gpu + regions.indices, SizeInBytes: index_bytes, Format: DXGI_FORMAT(42),
+                            BufferLocation: data_gpu + regions.indices,
+                            SizeInBytes: index_bytes,
+                            Format: DXGI_FORMAT(42),
                         }));
                     }
-                    if let Some((draw, draws)) = flat.as_ref().map(|(_, _, _, draw, _)| (draw, 1))
+                    if let Some((draw, draws)) = flat
+                        .as_ref()
+                        .map(|(_, _, _, draw, _)| (draw, 1))
                         .or_else(|| merged_draw.as_ref().map(|draw| (draw, records)))
                     {
                         list.keep_mesh(draw);
-                        list.list.SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
-                        list.list.ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
+                        list.list
+                            .SetGraphicsRootShaderResourceView(fallback.inputs[0], data_gpu);
+                        list.list
+                            .ExecuteIndirect(draw, draws, &commands, compute_bytes, None, 0);
                     } else {
-                        let offset = compute_bytes + u64::from(record) * u64::from(draw_stride(fallback.expanded));
-                        list.list.ExecuteIndirect(&signatures.draw, calls, &commands, offset, None, 0);
+                        let offset = compute_bytes
+                            + u64::from(record) * u64::from(draw_stride(fallback.expanded));
+                        list.list.ExecuteIndirect(
+                            &signatures.draw,
+                            calls,
+                            &commands,
+                            offset,
+                            None,
+                            0,
+                        );
                     }
                 }
                 state.mesh_scissor(list, false);
@@ -3721,7 +4222,9 @@ impl State {
                 true
             });
             if !drew {
-                if record == 0 { return false; }
+                if record == 0 {
+                    return false;
+                }
                 DROPPED.fetch_add(u64::from(records - record), Ordering::Relaxed);
                 break;
             }

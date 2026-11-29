@@ -151,9 +151,22 @@ misses without removing the surrounding draws. Lighting, shadows, and
 reflections can look different. Unset the variable to restore normal
 shader translation.
 
-With the ray-tracing structure builder off, `VICTORY_AMBIENT=1` tests a
-constant indirect light after the screen-probe resolve. It is meant for
-dark scenes and can flatten lighting.
+With the ray-tracing structure builder off, `VICTORY_AMBIENT=1` enables an
+adaptive ambient stand-in. It samples the frame's screen-space radiance,
+gathers a depth-aware estimate, and applies it after the probe resolve.
+`VICTORY_AMBIENT=constant:0.3` selects a fixed level instead. The feature is
+off by default. Optional crease shading uses
+`VICTORY_AMBIENT_SHADE=<strength>,<radius>`, and `VICTORY_AMBIENT_AIR` and
+`VICTORY_AMBIENT_SPECULAR` enable separate air and reflection stand-ins.
+These are approximations for missing ray-traced lighting, so compare them
+against the unmodified output in each scene.
+
+Indexed texture prefetch reduces its per-frame upload and recording budgets
+when available host RAM falls below 6 GiB, and applies a smaller reduction
+below 8 GiB when staging already holds at least 1 GiB. Deferred slots remain
+queued for later frames; textures needed immediately by a draw use the normal
+on-demand path. The normal upload budget remains configurable with
+`VICTORY_TEXTURE_STAGE_MB` and `VICTORY_TEXTURE_STAGE_MS`.
 
 `VICTORY_GUARD_FAST=1` tests a shorter write-watch path and skips advance
 kernel queries for mapped buffers already protected by the runtime.

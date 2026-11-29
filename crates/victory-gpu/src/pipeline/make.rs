@@ -77,6 +77,8 @@ impl Pending {
 
     fn make(&self) {
         let _ = self.begun.set(Instant::now());
+        #[cfg(feature = "diagnostics")]
+        tracing::info!(thread = ?std::thread::current().name(), key = %self.key, shaders = ?self.shaders, "building host pipeline");
         self.made
             .get_or_init(|| HostPipeline::new(&self.shaders, self.graphics.as_deref()));
         let (lock, done) = &DONE;

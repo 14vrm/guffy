@@ -383,7 +383,19 @@ impl TextureQueue {
         }
         // By the number of the write, counted over the run.
         let newest_first = |a: &(u64, u32, u64), b: &(u64, u32, u64)| b.2.cmp(&a.2);
+        // Only the newest `max` retries can be returned. Avoid sorting the
+        // entire retry backlog when it already fills this selection.
+        if max == 0 {
+            return Vec::new();
+        }
+        if again.len() > max {
+            again.select_nth_unstable_by(max, newest_first);
+            again.truncate(max);
+        }
         again.sort_unstable_by(newest_first);
+        if again.len() == max {
+            return again.into_iter().map(|(_, index, write)| (index, write)).collect();
+        }
         fresh.sort_unstable_by(newest_first);
         let mut order: Vec<(u32, u64)> = again.iter().map(|&(_, index, write)| (index, write)).collect();
         let (mut new, mut old) = (0, fresh.len());
@@ -2855,11 +2867,24 @@ mod tests {
         assert!(buffer_view_ok(DXGI_FORMAT_UNKNOWN, 1, 10, 12, false, 4096));
     }
 
-    /// The queue of textures picked by index serves the slots looked at
-    /// before first, then the newest write and the oldest in turns; a
-    /// slot whose memory is not there is looked at again after
-    /// 1, 2, 4 frames up to the limit; and what the pass reports about a
-    /// slot written again meanwhile is dropped.
+    #[test]
+    fn texture_queue_limits_retries_without_changing_priority() {
+        let mut q = TextureQueue::default();
+        for index in 0..100u32 {
+            q.written(index, 0, 0, false);
+        }
+        let all = q.due(0, 100);
+        for &(index, write) in &all[..70] {
+            q.later(index, write, 0, 1);
+        }
+        let full = q.due(1, 100);
+        for max in [0, 1, 7, 69, 70, 71, 100, 120] {
+            assert_eq!(q.due(1, max), full[..max.min(full.len())]);
+        }
+    }
+
+    /// Retry slots come first, fresh slots alternate by age, and stale
+    /// reports cannot remove a newer write.
     #[test]
     fn the_texture_queue_serves_the_newest_writes_first() {
         let mut q = TextureQueue::default();

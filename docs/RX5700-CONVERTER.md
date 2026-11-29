@@ -1,0 +1,11 @@
+# RX 5700 converter investigation
+
+On 29 November 2026, an RX 5700 run using GE-Proton 11-12 reached a Vulkan compute pipeline creation exception before the 3D scene. An isolated run placed the VKD3D-Proton DLL pair from the Scarlight 11.14.11 release beside the runtime executable. Wine loader logs confirmed that both local DLLs loaded. That release identifies its converter as VKD3D-Proton ec20719 with dxil-spirv b540c8a2. Scarlight's `docs/DXIL-SPIRV-VERSION.md` describes converter stack overflow fixes motivating this experiment.
+
+The isolated run showed one 3D frame by 120 seconds and ended at the planned 150-second timeout without the earlier pipeline exception. The user observed only one rendered frame. The scene was very dark. Late reported frame times were about 2 to 3 seconds. Sampled VRAM peaked at 4,117 MiB and the 2 GiB swap limit was reached. Continuous animation and stable gameplay remain unverified.
+
+The test used Series S, the title upscaler selection `VICTORY_UPSCALER=7e93f0,6`, disabled the ray-tracing structure builder, and skipped shader hashes `9991e29feaa26e3e` and `02384a60fda6f2d0`. These skips may affect rendering. The host memory scope used MemoryHigh 6 GiB, MemoryMax 8 GiB and MemorySwapMax 2 GiB. The runtime texture budget was 2,048 MiB, with a separate 7,168 MiB host VRAM budget setting.
+
+The downloaded DLLs are external runtime dependencies and are not distributed here. The release archive's checksum was verified before use. Its license and corresponding source information accompany the Scarlight release. Reproduce with a separately obtained, licensed DLL pair and preserve the original Proton installation. Further checks should verify consecutive frames, the impact of the two skipped shaders, the reason for dark materials, and memory pressure before making this a default.
+
+Later warm-cache runs showed several distinct cutscene frames. They remained very dark and late frame rates were roughly 0.2 to 0.5 fps. The process reached the 2 GiB swap cap. One baseline sample recorded 16.5 GB of requested refresh ranges and 13.4 GB checked by write watch per frame. Tests of a 1 MiB GPU buffer comparison threshold and split refresh spans did not establish an FPS gain. These measurements came from different moments in the cutscene and are not a controlled performance comparison.

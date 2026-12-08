@@ -29,6 +29,7 @@ repository.
 |---|---|---|
 | `8ac2e69` | pablogonz12/Scarlight PR #80 | AMD family table; refuse mesh pipelines below RDNA2 and on Vega; record native wave width |
 | `3945747` | pablogonz12/Scarlight PR #78 | Cap the early-pipeline key list, keep the first keys, count dropped entries |
+| Loop-limit group waits | [pablogonz12/ScarLight PR #408](https://github.com/pablogonz12/ScarLight/pull/408), `582018683e2f5daa4f544f995363e675c89c85f4` | Reject loop-limit returns that can leave other lanes waiting at a group barrier |
 | `9cec5e1` | Marvisak/VIctory PR #2579 | Treat an exported-but-empty `XDG_CACHE_HOME`/`HOME` as unset |
 | `02d62b2` | Marvisak/VIctory PR #2578 | Ignore empty log-filter variables and fall through |
 | `1fe8e03` | PastiiJay/klbf-lab PRs #7, #8 | Separate shader warm-up from pipeline pre-build; stop the input scan at its budget |

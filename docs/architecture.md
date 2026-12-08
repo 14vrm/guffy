@@ -29,6 +29,8 @@ reports descriptor residency without changing upload scheduling.
 Shaders are translated when the title creates a pipeline, from the bytes it
 passes, wherever it loaded them from (executable, archive, memory).
 Converting them ahead of time from files is only a warm-up.
+The translator refuses an artificial loop exit if continuing the loop
+could reach a thread-group wait. Memory-only fences can still be emitted.
 
 Title-memory window reuse is opt-in through `VICTORY_WINDOW_REUSE=1`.
 The window cache owns each GPU copy once and keeps requested-range aliases

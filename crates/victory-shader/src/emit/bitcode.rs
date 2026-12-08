@@ -500,6 +500,36 @@ impl Module {
         self.blocks[block].term = Some(t);
     }
 
+    pub(super) fn loop_abort_skips_group_wait(&self, abort: usize) -> bool {
+        let Some(&barrier) = self.func_ids.get("dx.op.barrier") else {
+            return false;
+        };
+        let mut pending: Vec<_> = self
+            .blocks
+            .iter()
+            .filter_map(|block| match block.term {
+                Some(Term::CondBr(_, next, stop)) if stop == abort => Some(next),
+                _ => None,
+            })
+            .collect();
+        let mut seen = vec![false; self.blocks.len()];
+        while let Some(index) = pending.pop() {
+            if std::mem::replace(&mut seen[index], true) {
+                continue;
+            }
+            let block = &self.blocks[index];
+            if block.body.iter().any(|&inst| {
+                matches!(&self.insts[inst as usize].op, Op::Call(function, args)
+                    if *function == barrier
+                        && args.get(1).and_then(|&mode| self.int_value(mode)).is_none_or(|mode| mode & 1 != 0))
+            }) {
+                return true;
+            }
+            pending.extend_from_slice(&successors(block.term));
+        }
+        false
+    }
+
     pub fn md_str(&mut self, s: &str) -> Md {
         self.mds.push(MdDef::Str(s.into()));
         Md(self.mds.len() as u32 - 1)
@@ -1300,6 +1330,27 @@ mod tests {
         assert!(successors(Some(Term::Ret)).is_empty());
         assert_eq!(&*successors(Some(Term::Br(7))), &[7]);
         assert_eq!(&*successors(Some(Term::CondBr(V::Const(0), 3, 5))), &[3, 5]);
+    }
+
+    #[test]
+    fn loop_abort_checks_group_waits_on_the_continuing_path() {
+        for (placement, mode, expected) in [(0, 9, false), (2, 8, false), (2, 9, true)] {
+            let mut module = Module::default();
+            let [entry, latch, exit, abort] = [(); 4].map(|()| module.new_block());
+            let void = module.void();
+            let i32_ty = module.int(32);
+            let barrier_ty = module.func_ty(void, vec![i32_ty, i32_ty]);
+            let barrier = module.function("dx.op.barrier", barrier_ty, None, false);
+            let opcode = module.i32(80);
+            let flags = module.i32(mode);
+            module.call(placement, barrier, vec![opcode, flags]);
+            let condition = module.bool(true);
+            module.terminate(entry, Term::Br(latch));
+            module.terminate(latch, Term::CondBr(condition, exit, abort));
+            module.terminate(exit, Term::Ret);
+            module.terminate(abort, Term::Ret);
+            assert_eq!(module.loop_abort_skips_group_wait(abort), expected);
+        }
     }
 
     /// A loop header with two back edges gets one, through a new block that

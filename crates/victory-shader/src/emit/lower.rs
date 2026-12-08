@@ -2563,6 +2563,14 @@ impl<'a> Lower<'a> {
             self.exit(b)?;
         }
         self.fill_phis()?;
+        if let Some(abort) = self.abort
+            && self.s.m.loop_abort_skips_group_wait(abort)
+        {
+            return Err(unsupported(
+                0,
+                "a group barrier reachable after a loop-limit branch",
+            ));
+        }
         let user_data = self.user_reads.values().copied().collect();
         self.s.samplers = self.samplers.len() as u32;
         let root_cbvs = self.s.root_cbvs.iter().map(|r| r.0).collect();
@@ -12543,6 +12551,40 @@ mod tests {
     const S_ENDPGM: u32 = 0xBF81_0000;
 
     #[test]
+    fn a_capped_loop_cannot_skip_a_group_wait() {
+        const NOP: u32 = 0xBF80_0000;
+        const BARRIER: u32 = 0xBF8A_0000;
+        let words = [
+            0xBE80_0380,
+            BARRIER,
+            0xBF06_8300,
+            0xBF85_0003,
+            NOP,
+            0x8000_8100,
+            0xBF82_FFFB,
+            NOP,
+            S_ENDPGM,
+        ];
+        lowers_with_threads(&words, 0, [64, 1, 1]).expect("the barrier before the loop is safe");
+        for index in [4, 7] {
+            let mut words = words;
+            words[index] = BARRIER;
+            let result = lowers_with_threads(&words, 0, [64, 1, 1]);
+            if crate::emit::group_sync() == 2 {
+                assert!(matches!(
+                    result,
+                    Err(crate::ShaderError::Unsupported {
+                        what: "a group barrier reachable after a loop-limit branch",
+                        ..
+                    })
+                ));
+            } else {
+                result.expect("the emitted fence does not wait for the group");
+            }
+        }
+    }
+
+    #[test]
     fn packed_pixel_inputs_find_their_second_row() {
         use super::super::container::SigElement;
         use super::half_input_partners;
@@ -12666,6 +12708,14 @@ mod tests {
 
     /// Whether a synthetic compute program translates with these input registers.
     fn lowers(words: &[u32], rsrc2: u32) -> Result<(), crate::ShaderError> {
+        lowers_with_threads(words, rsrc2, [1, 1, 1])
+    }
+
+    fn lowers_with_threads(
+        words: &[u32],
+        rsrc2: u32,
+        threads: [u32; 3],
+    ) -> Result<(), crate::ShaderError> {
         let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
         let native = NativeProgram {
             stage: HwStage::Cs,
@@ -12675,7 +12725,7 @@ mod tests {
             used: vec![],
             io: StageIo::Cs(ComputeIo {
                 rsrc2,
-                threads: [1, 1, 1],
+                threads,
             }),
             code,
         };

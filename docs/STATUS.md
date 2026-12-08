@@ -4,7 +4,17 @@ This page records the current, locally verified state of the Linux/Proton
 effort. External project status is not tracked in this repository; agents
 should research current upstream sources when a task depends on them.
 
-## Latest validation: 2026-11-28
+## Latest validation: 2026-12-08
+
+GE-Proton 11-17 and VKD3D-Proton 3.2 passed 30 focused host tests on
+the RX 7600 with a new prefix. An older Bittersweet executable reached
+world rendering in a 155-second cold-cache trial on the stock GE build.
+Three world samples had a median of 0.1 fps with pipelines still pending.
+There was no logged GPU fault or memory-monitor stop. This establishes a
+startup baseline for the new Proton version. It does not measure the
+effect of the shader loop-guard port or a warmed game session.
+
+## Validation: 2026-11-28
 
 With `VICTORY_AMBIENT=1` and the ray-tracing structure builder off, the
 warmed RX 7600 build applied the fallback and reached the planned

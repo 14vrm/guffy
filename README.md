@@ -26,7 +26,7 @@ profiling from 2026-11-27; they are not controlled benchmarks.
 Earlier RX 7600 reports showed roughly 40% GPU use and 3 GB VRAM occupied.
 Profiling found substantial CPU copying and shared-memory costs, so those
 numbers do not mean the GPU can simply be turned up to reach 20 to 30 fps.
-The next target is a sustained 10 fps in the interactive 3D world.
+The current target is a sustained 30 fps in the interactive 3D world.
 Some measurements used a private Wine mapping optimization, so stock Proton
 may perform differently.
 
@@ -131,6 +131,9 @@ kernel queries for mapped buffers already protected by the runtime.
 
 `VICTORY_SPLIT_REFRESH=1` tests keeping distant buffer reads separate
 when the runtime refreshes GPU buffer copies.
+
+`VICTORY_BOUNDED_ROOT_CBV=1` tests smaller windows for root constant-buffer
+reads outside registered buffers. Use a fine grid such as `VICTORY_WINDOW_KB=64`.
 
 The renderer shares completed state-transition command lists. Set
 `VICTORY_PRELUDE_POOL=0` to compare against per-list allocation.

@@ -2746,7 +2746,23 @@ pub(crate) fn spans() -> Vec<(u64, u64, bool)> {
 /// len)`, made on first use. A `len` of 0 or 1 is an ask without a length
 /// (a root view: the caller reads on to the copy's end).
 pub(crate) fn find(address: u64, len: u64) -> Option<Arc<Shadow>> {
-    lookup(address, len, false)
+    lookup(address, len, false, None)
+}
+
+pub(crate) const ROOT_CBV_BYTES: u64 = 64 << 10;
+
+fn root_cbv_window_bytes(address: u64) -> u64 {
+    ROOT_CBV_BYTES.min(WINDOW - address % WINDOW)
+}
+
+/// A root CBV keeps the registered buffer at its base address, or gets
+/// only the bounded portion it can read from a loose window.
+pub(crate) fn find_root_cbv(address: u64) -> Option<Arc<Shadow>> {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let bounded =
+        *ON.get_or_init(|| std::env::var_os("VICTORY_BOUNDED_ROOT_CBV").is_some_and(|v| v == "1"));
+    let loose_size = bounded.then(|| root_cbv_window_bytes(address));
+    lookup(address, 1, false, loose_size)
 }
 
 /// As [`find`], for an ask that is done with the copy when its list has
@@ -2771,10 +2787,10 @@ pub(crate) fn find_any(address: u64, len: u64) -> Option<Arc<Shadow>> {
     if !fine() {
         return find(address, len);
     }
-    lookup(address, len, true)
+    lookup(address, len, true, None)
 }
 
-fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
+fn lookup(address: u64, len: u64, any: bool, loose_size: Option<u64>) -> Option<Arc<Shadow>> {
     let end = address.checked_add(len.max(1))?;
     let mut map = buffers();
     let key = map
@@ -2785,6 +2801,9 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
         .map(|(k, _)| *k);
     let Some(key) = key else {
         drop(map);
+        if let Some(size) = loose_size {
+            return loose(address, address.checked_add(size)?, false, any);
+        }
         return loose(address, end, len <= 1, any);
     };
     let entry = map.get_mut(&key)?;
@@ -3136,6 +3155,40 @@ fn loose(address: u64, end: u64, unsized_ask: bool, any: bool) -> Option<Arc<Sha
 #[cfg(test)]
 mod window_tests {
     use super::{WINDOW, cover, grid, holder, longest_tail, tail_of, window_of};
+
+    #[test]
+    fn loose_root_cbv_bounds_preserve_the_original_cell_end() {
+        use super::{ROOT_CBV_BYTES, root_cbv_window_bytes};
+
+        let start = 4 * WINDOW;
+        let address = start + 16;
+        let len = root_cbv_window_bytes(address);
+        assert_eq!(len, ROOT_CBV_BYTES);
+        assert_eq!(
+            window_of(address, address + len, 64 << 10),
+            (start, 128 << 10)
+        );
+        assert_eq!(root_cbv_window_bytes(start + WINDOW - 16), 16);
+        assert_eq!(root_cbv_window_bytes(start + WINDOW - 1), 1);
+    }
+
+    #[test]
+    fn root_cbvs_keep_registered_small_buffer_shadows() {
+        use std::sync::Arc;
+
+        if super::host().is_none() {
+            eprintln!("no D3D12 device; skipped");
+            return;
+        }
+        let address = 0x7c_6200_0000;
+        let len = 16 << 10;
+        super::register(3, address, len);
+        let registered = super::find(address, 1).unwrap();
+        let constant = super::find_root_cbv(address).unwrap();
+        super::unregister(3, address);
+        assert!(Arc::ptr_eq(&registered, &constant));
+        assert_eq!(constant.left(address), len);
+    }
 
     #[test]
     fn named_windows_reuse_covering_copies_and_keep_their_identity() {

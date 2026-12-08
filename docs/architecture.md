@@ -37,6 +37,8 @@ The window cache owns each GPU copy once and keeps requested-range aliases
 in a separate index. Retirement and in-place invalidation remove stale
 aliases under the same cache lock; descriptors retain the buffer identity
 selected for their range.
+The experimental root constant-buffer lookup keeps registered buffer
+identity and bounds loose-window requests to the bytes the binding reads.
 
 Each host descriptor heap owns the buffer references from its descriptor
 sweep. Resident slots retain their bound buffers, so an overlapping title

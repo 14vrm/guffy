@@ -507,8 +507,16 @@ fn root_view(list: &HostList, address: u64, srv: bool) -> Option<u64> {
             .and_then(|v| v.parse::<u64>().ok())
             .map_or(u64::MAX, |mb| mb << 20)
     });
-    let shadow = crate::shadow::find(address, 1)?;
-    let len = shadow.left(address).min(if srv { limit } else { 1 << 16 });
+    let shadow = if srv {
+        crate::shadow::find(address, 1)?
+    } else {
+        crate::shadow::find_root_cbv(address)?
+    };
+    let len = shadow.left(address).min(if srv {
+        limit
+    } else {
+        crate::shadow::ROOT_CBV_BYTES
+    });
     let gpu = shadow.gpu(address);
     if srv || gpu % 256 == 0 {
         shadow.refresh(list, address, len);

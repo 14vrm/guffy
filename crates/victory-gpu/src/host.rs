@@ -21738,6 +21738,7 @@ impl Meter {
             }
             #[cfg(feature = "diagnostics")]
             {
+                crate::mesh_emu::report(frames);
                 crate::copystat::log(std::mem::take(&mut self.copy_stats_frames) as f64);
                 let reports = ON_REPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 for report in reports {

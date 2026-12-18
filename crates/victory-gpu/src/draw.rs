@@ -10472,7 +10472,7 @@ impl State {
             let p = self.quad_pipeline(p);
             if p.mesh_emu.is_some() {
                 if self.is_shadow_mesh_pass() {
-                    crate::mesh_emu::STAT_SHADOW_SKIP.fetch_add(1, Ordering::Relaxed);
+                    crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_SHADOW_SKIP, 1);
                     return;
                 }
                 list.note_gpu_work();
@@ -10981,25 +10981,25 @@ impl State {
                 }
             }
             if batching {
-                crate::mesh_emu::STAT_DIRECT_BATCH.fetch_add(1, Ordering::Relaxed);
+                crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_BATCH, 1);
             } else {
-                crate::mesh_emu::STAT_DIRECT_IMM.fetch_add(1, Ordering::Relaxed);
+                crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_IMM, 1);
             }
-            crate::mesh_emu::STAT_DIRECT_GROUPS.fetch_add(u64::from(total), Ordering::Relaxed);
-            crate::mesh_emu::STAT_DIRECT_VERTS.fetch_add(
+            crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_GROUPS, u64::from(total));
+            crate::mesh_emu::record_stat(
+                &crate::mesh_emu::STAT_DIRECT_VERTS,
                 u64::from(total) * u64::from(emu.info.max_primitives) * 3,
-                Ordering::Relaxed,
             );
             inc_drawn();
             return true;
         }
 
         // Immediate fallback (e.g. UAV-writing mesh/pixel shaders or batching disabled).
-        crate::mesh_emu::STAT_DIRECT_IMM.fetch_add(1, Ordering::Relaxed);
-        crate::mesh_emu::STAT_DIRECT_GROUPS.fetch_add(u64::from(total), Ordering::Relaxed);
-        crate::mesh_emu::STAT_DIRECT_VERTS.fetch_add(
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_IMM, 1);
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_GROUPS, u64::from(total));
+        crate::mesh_emu::record_stat(
+            &crate::mesh_emu::STAT_DIRECT_VERTS,
             u64::from(total) * u64::from(emu.info.max_primitives) * 3,
-            Ordering::Relaxed,
         );
         list.flush_mesh_emu();
         self.sync_mesh_emu_flush(list);
@@ -11198,13 +11198,13 @@ impl State {
             self.topology_set = false;
             self.set_topology(list, t);
         }
-        crate::mesh_emu::STAT_DIRECT_IMM.fetch_add(1, Ordering::Relaxed);
-        crate::mesh_emu::STAT_FAST_DIRECT.fetch_add(1, Ordering::Relaxed);
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_IMM, 1);
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_FAST_DIRECT, 1);
         crate::benchmark::fast_draw();
-        crate::mesh_emu::STAT_DIRECT_GROUPS.fetch_add(u64::from(total), Ordering::Relaxed);
-        crate::mesh_emu::STAT_DIRECT_VERTS.fetch_add(
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_DIRECT_GROUPS, u64::from(total));
+        crate::mesh_emu::record_stat(
+            &crate::mesh_emu::STAT_DIRECT_VERTS,
             u64::from(total) * u64::from(emu.info.max_primitives) * 3,
-            Ordering::Relaxed,
         );
         if !fast.used.swap(true, Ordering::Relaxed) {
             tracing::info!(pipeline = %p.name, indexed = fast.indexed, "mesh fast direct executed");
@@ -11443,8 +11443,8 @@ impl State {
             self.topology_set = false;
             self.set_topology(list, t);
         }
-        crate::mesh_emu::STAT_INDIRECT_IMM.fetch_add(1, Ordering::Relaxed);
-        crate::mesh_emu::STAT_FAST_INDIRECT.fetch_add(1, Ordering::Relaxed);
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_INDIRECT_IMM, 1);
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_FAST_INDIRECT, 1);
         crate::benchmark::fast_draw();
         if !fast.used.swap(true, Ordering::Relaxed) {
             tracing::info!(pipeline = %p.name, indexed = fast.indexed, "mesh fast indirect executed");
@@ -11597,16 +11597,16 @@ impl State {
                     .then(|| p.name.to_string()),
             });
             if batching {
-                crate::mesh_emu::STAT_INDIRECT_BATCH.fetch_add(1, Ordering::Relaxed);
+                crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_INDIRECT_BATCH, 1);
             } else {
-                crate::mesh_emu::STAT_INDIRECT_IMM.fetch_add(1, Ordering::Relaxed);
+                crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_INDIRECT_IMM, 1);
             }
             inc_drawn();
             return true;
         }
 
         // Immediate fallback for multi-command / counted / UAV-writing indirect draws.
-        crate::mesh_emu::STAT_INDIRECT_IMM.fetch_add(1, Ordering::Relaxed);
+        crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_INDIRECT_IMM, 1);
         list.flush_mesh_emu();
         self.sync_mesh_emu_flush(list);
 
@@ -16263,7 +16263,7 @@ impl State {
             let p = self.quad_pipeline(p);
             if p.mesh_emu.is_some() {
                 if self.is_shadow_mesh_pass() {
-                    crate::mesh_emu::STAT_SHADOW_SKIP.fetch_add(1, Ordering::Relaxed);
+                    crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_SHADOW_SKIP, 1);
                     return true;
                 }
                 list.note_gpu_work();

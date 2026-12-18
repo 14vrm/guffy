@@ -34,7 +34,17 @@ static STAT_GLOBAL_BARRIERS: AtomicU64 = AtomicU64::new(0);
 static STAT_PREP_ROOT_ELIDED: AtomicU64 = AtomicU64::new(0);
 static STAT_EXTRA_ROOT_ELIDED: AtomicU64 = AtomicU64::new(0);
 
+// Recording threads can contend on the same counters. Only diagnostic
+// builds consume these interval totals.
+#[inline]
+pub(crate) fn record_stat(counter: &AtomicU64, value: u64) {
+    if cfg!(feature = "diagnostics") {
+        counter.fetch_add(value, Ordering::Relaxed);
+    }
+}
+
 /// Logs per-frame mesh emulation breakdown alongside `host.rs`'s 5s FPS summary.
+#[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
     if frames <= 0.0 {
         return;
@@ -558,13 +568,13 @@ fn batch_args_barrier(list: &ID3D12GraphicsCommandList, items: &[PendingMeshDraw
         }
         if known {
             scoped_uav_barriers(list, resources[..count].iter().flatten().copied());
-            STAT_SCOPED_BARRIERS.fetch_add(1, Ordering::Relaxed);
+            record_stat(&STAT_SCOPED_BARRIERS, 1);
             crate::benchmark::mesh_scoped_barrier();
             return;
         }
     }
     uav_barrier_all(list);
-    STAT_GLOBAL_BARRIERS.fetch_add(1, Ordering::Relaxed);
+    record_stat(&STAT_GLOBAL_BARRIERS, 1);
 }
 
 fn root_delta_enabled() -> bool {
@@ -801,8 +811,8 @@ pub(crate) fn flush_batch(
         apply_om(list, tail_om);
         return;
     }
-    STAT_FLUSHES.fetch_add(1, Ordering::Relaxed);
-    STAT_FLUSH_ITEMS.fetch_add(items.len() as u64, Ordering::Relaxed);
+    record_stat(&STAT_FLUSHES, 1);
+    record_stat(&STAT_FLUSH_ITEMS, items.len() as u64);
     let Some(bufs) = buffers() else {
         return;
     };
@@ -845,7 +855,7 @@ pub(crate) fn flush_batch(
     let [out_before_mask, ind_before_mask, compact_before_mask] =
         list.mesh_batch_states(output, indirect, compact);
     if use_compact {
-        STAT_PREP_SKIPPED.fetch_add((output & !indirect).count_ones() as u64, Ordering::Relaxed);
+        record_stat(&STAT_PREP_SKIPPED, (output & !indirect).count_ones() as u64);
     }
 
     // Phase 0 + 1: Transition `indirect` (and `compact` when enabled) to UAV so Phase 1
@@ -1188,11 +1198,11 @@ pub(crate) fn flush_batch(
                     .filter(|item| needs_compact_prep(item))
                     .map(|item| &bufs.slot(item.slot_index).compact),
             );
-            STAT_SCOPED_BARRIERS.fetch_add(1, Ordering::Relaxed);
+            record_stat(&STAT_SCOPED_BARRIERS, 1);
             crate::benchmark::mesh_scoped_barrier();
         } else if has_compact_prep {
             uav_barrier_all(l);
-            STAT_GLOBAL_BARRIERS.fetch_add(1, Ordering::Relaxed);
+            record_stat(&STAT_GLOBAL_BARRIERS, 1);
         }
         let max_compact_indices = ((bufs.compact_bytes - COMPACT_IB_OFFSET) / 4) as u32;
         unsafe {
@@ -1360,7 +1370,7 @@ pub(crate) fn flush_batch(
             }
             if indexed_draw(item) {
                 if ordered(item) {
-                    STAT_INDEXED_UNPACK.fetch_add(1, Ordering::Relaxed);
+                    record_stat(&STAT_INDEXED_UNPACK, 1);
                     crate::benchmark::mesh_indexed_draw();
                 }
                 note_dred(list, || {
@@ -1430,10 +1440,10 @@ pub(crate) fn flush_batch(
         apply_om(list, tail_om);
     }
     if prep_root_elided != 0 {
-        STAT_PREP_ROOT_ELIDED.fetch_add(prep_root_elided, Ordering::Relaxed);
+        record_stat(&STAT_PREP_ROOT_ELIDED, prep_root_elided);
     }
     if extra_root_elided != 0 {
-        STAT_EXTRA_ROOT_ELIDED.fetch_add(extra_root_elided, Ordering::Relaxed);
+        record_stat(&STAT_EXTRA_ROOT_ELIDED, extra_root_elided);
     }
 }
 

@@ -35,11 +35,10 @@ use std::collections::{HashMap, HashSet};
 use super::wave::{self, Shape};
 use crate::gfx10::{Fields, Operand};
 use crate::ir::{EXEC, Inst, Program, Reg, VCC, Value};
-use crate::structure::{Atom, Bool, LaneExit, Structured};
+use crate::structure::{Atom, Bool, LaneExit, Map, Set, Structured};
 
 /// A natural loop: its blocks, and its blocks that end in a branch with a way out.
 struct Loop {
-    header: usize,
     blocks: Vec<bool>,
     exits: Vec<usize>,
 }
@@ -47,9 +46,9 @@ struct Loop {
 pub(super) struct Alike {
     /// Values (scalars, SCC, VGPR dwords) alike in every lane of the console wave where they
     /// are written.
-    same: HashSet<Value>,
+    same: Set<Value>,
     /// Block writing each value (none: a program input).
-    def: HashMap<Value, usize>,
+    def: Map<Value, usize>,
     loops: Vec<Loop>,
     /// Per block: the loops it lies in.
     inside: Vec<Vec<usize>>,
@@ -290,6 +289,8 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
     let reached = |b: usize| index[b] != usize::MAX;
     // ---- loops ----
     let mut loops: Vec<Loop> = Vec::new();
+    // The incoming edges stay fixed across all uniformity iterations.
+    let mut headers = vec![None; n];
     for &h in &order {
         let mut work: Vec<usize> = p.blocks[h]
             .preds
@@ -300,6 +301,8 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
         if work.is_empty() {
             continue;
         }
+        let entries = p.blocks[h].preds.iter().filter(|&&q| reached(q)).count() - work.len();
+        headers[h] = Some((loops.len(), work.len(), entries));
         let mut blocks = vec![false; n];
         blocks[h] = true;
         while let Some(b) = work.pop() {
@@ -315,11 +318,7 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
                     && succ(b).iter().any(|&t| !blocks[t])
             })
             .collect();
-        loops.push(Loop {
-            header: h,
-            blocks,
-            exits,
-        });
+        loops.push(Loop { blocks, exits });
     }
     let inside: Vec<Vec<usize>> = (0..n)
         .map(|b| (0..loops.len()).filter(|&l| loops[l].blocks[b]).collect())
@@ -360,8 +359,8 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
         .collect();
     // ---- everything alike until a rule says otherwise ----
     let is_mask = |v: Value| st.masks.contains_key(&v) || st.highs.contains_key(&v);
-    let mut def: HashMap<Value, usize> = HashMap::new();
-    let mut same: HashSet<Value> = HashSet::new();
+    let mut def: Map<Value, usize> = Map::default();
+    let mut same: Set<Value> = Set::default();
     for &(reg, v) in &p.inputs {
         // (the wave's scalars on entry; not the lanes' thread ids)
         if matches!(reg, Reg::S(c) if c != EXEC && c != EXEC + 1) {
@@ -442,16 +441,9 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
             let block = &p.blocks[b];
             // joins: every lane arrives by the same edge, with a value alike on it
             if !block.phis.is_empty() {
-                let lp = a.loops.iter().position(|l| l.header == b);
-                let latches = block
-                    .preds
-                    .iter()
-                    .filter(|&&q| reached(q) && dominates(b, q))
-                    .count();
-                let arrive = match lp {
-                    Some(l) => {
+                let arrive = match headers[b] {
+                    Some((l, latches, entries)) => {
                         let lo = &a.loops[l];
-                        let entries = block.preds.iter().filter(|&&q| reached(q)).count() - latches;
                         let inner = latches <= 1 || (0..n).all(|x| !lo.blocks[x] || a.together[x]);
                         let outer = entries <= 1
                             || joins[&b].iter().all(|&x| lo.blocks[x] || a.together[x]);

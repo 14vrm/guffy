@@ -368,7 +368,7 @@ fn ambient_passes() {
     let mut code = String::from(
         "fn ambient_dxil(part: &str, entry: &[u8]) -> Option<&'static [u8]> { match (part, entry) {\n",
     );
-    for (index, (part, entry)) in [
+    let mut passes = [
         ("KEEP", "keep"),
         ("KEEP", "mean"),
         ("PLACE", "place"),
@@ -381,9 +381,31 @@ fn ambient_passes() {
         ("BOUND", "bound_light"),
         ("BOUND\n#define BOUND_SKY", "bound_light"),
     ]
-    .iter()
-    .enumerate()
-    {
+    .map(|(part, entry)| (part.to_owned(), entry))
+    .to_vec();
+    // Match Legacy's non-hybrid PerfPass pairs. Wine cannot reliably
+    // compile these on demand. Grid and tap count vary independently.
+    for cached in [false, true] {
+        let depth = if cached {
+            "\n#define PROBE_Z_CACHE"
+        } else {
+            ""
+        };
+        let resolve = if cached { "\n#define FAST_RESOLVE" } else { "" };
+        for width in [48, 64, 80] {
+            passes.push((
+                format!("GATHER\n#define PERF_PROBES {width}{depth}"),
+                "gather",
+            ));
+        }
+        for taps in [6, 8, 12] {
+            passes.push((
+                format!("RAISE\n#define AO_TAPS {taps}{depth}{resolve}"),
+                "raise",
+            ));
+        }
+    }
+    for (index, (part, entry)) in passes.iter().enumerate() {
         let file = format!("ambient-{index}.dxil");
         let mut cmd = Command::new(&compiler);
         cmd.args([
@@ -399,7 +421,7 @@ fn ambient_passes() {
             "FLOOR=0.15",
         ]);
         for define in part.split("\n#define ") {
-            cmd.args(["-D", define]);
+            cmd.arg("-D").arg(define.replacen(' ', "=", 1));
         }
         let result = cmd
             .arg("-Fo")

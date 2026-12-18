@@ -1647,6 +1647,10 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
 }
 
 #[cfg(test)]
+#[path = "ambient_variants_test.rs"]
+mod variant_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -120,9 +120,12 @@ mkdir -p "$RUNTIME"
 # ------------------------------------------------------------- GPU / env ---
 say "== 2/5  GPU and kernel"
 PLANNER="$SELF_DIR/target/release/bittersweet"
-if [ ! -x "$PLANNER" ] && have cargo && [ -f "$SELF_DIR/Cargo.toml" ]; then
+if have cargo && [ -f "$SELF_DIR/Cargo.toml" ] && {
+    [ ! -x "$PLANNER" ] || [ "$SELF_DIR/Cargo.lock" -nt "$PLANNER" ] ||
+    [ -n "$(find "$SELF_DIR/crates/bittersweet-host" "$SELF_DIR/apps/bittersweet" -type f -newer "$PLANNER" -print -quit)" ]
+}; then
   info "building the host planner (release)"
-  ( cd "$SELF_DIR" && cargo build -q --release -p bittersweet ) || warn "planner build failed; falling back to shell detection"
+  ( cd "$SELF_DIR" && cargo build -q --locked --release -p bittersweet ) || warn "planner build failed; falling back to shell detection"
 fi
 
 if [ -x "$PLANNER" ]; then
@@ -172,26 +175,30 @@ latest_ge_json() {
 }
 
 install_ge() {
-  local json tag url sha_url tmp archive sum_file expected actual
+  local json tag url sha_url tmp archive sum_file expected actual stem
   json="$(latest_ge_json)" || die "cannot query $GE_REPO releases"
   tag="$(printf '%s' "$json" | jq -r '.tag_name // empty')"
-  url="$(printf '%s' "$json" | jq -r '.assets[] | select(.name|endswith(".tar.gz")) | .browser_download_url' | head -n1)"
-  sha_url="$(printf '%s' "$json" | jq -r '.assets[] | select(.name|test("sha512")) | .browser_download_url' | head -n1)"
-  [ -n "$tag" ] || die "could not read the latest GE tag"
-  [ -n "$url" ] || die "no .tar.gz asset in $tag"
+  [[ "$tag" =~ ^[[:alnum:]_.-]+$ && "$tag" != .* ]] || die "invalid GE release tag"
+  # New GE releases list ARM first. Pair the exact archive with its digest.
+  stem="$(jq -r --arg tag "$tag" '
+    [.assets[].name] as $names |
+    if $names | index($tag + "-x86_64.tar.gz") then $tag + "-x86_64" else $tag end
+  ' <<<"$json")"
+  url="$(jq -r --arg file "$stem.tar.gz" '.assets[] | select(.name == $file) | .browser_download_url' <<<"$json")"
+  sha_url="$(jq -r --arg file "$stem.sha512sum" '.assets[] | select(.name == $file) | .browser_download_url' <<<"$json")"
+  [ -n "$url" ] || die "no x86_64 Proton archive in $tag"
 
   local dest="$RUNTIME/proton-ge"
   local marker="$dest/.installed-tag"
   if [ -f "$marker" ] && [ "$(cat "$marker")" = "$tag" ] && [ "$FORCE" -eq 0 ]; then
     info "already installed: $tag"
-    PROTONPATH="$dest/$tag"
-    [ -x "$PROTONPATH/proton" ] || PROTONPATH="$(find "$dest" -maxdepth 2 -name proton -type f -printf '%h\n' | head -n1)"
-    return 0
+    PROTONPATH="$dest/$stem"
+    if [ -x "$PROTONPATH/proton" ]; then return 0; fi
   fi
 
   mkdir -p "$dest"
   tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' RETURN
+  trap 'rm -rf "$tmp"; trap - RETURN' RETURN
   archive="$tmp/ge.tar.gz"
   info "downloading $tag"
   curl -fL --retry 3 --progress-bar -o "$archive" "$url" || die "download failed"
@@ -213,13 +220,9 @@ install_ge() {
   fi
 
   tar -xzf "$archive" -C "$dest" || die "extraction failed"
-  rm -f "$marker"
+  PROTONPATH="$dest/$stem"
+  [ -x "$PROTONPATH/proton" ] || die "expected $stem/proton in verified archive"
   printf '%s\n' "$tag" > "$marker"
-  PROTONPATH="$dest/$tag"
-  if [ ! -x "$PROTONPATH/proton" ]; then
-    PROTONPATH="$(find "$dest" -maxdepth 2 -name proton -type f -printf '%h\n' | head -n1)"
-  fi
-  [ -n "${PROTONPATH:-}" ] && [ -x "$PROTONPATH/proton" ] || die "extracted tree has no proton script"
   info "installed $tag"
 }
 

@@ -1,10 +1,10 @@
 """Prepare pinned build inputs under target without installing a launcher."""
 import fcntl
 import hashlib
+import gzip
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 import urllib.request
 
@@ -26,29 +26,55 @@ def fetch(url, path, digest):
     path.write_bytes(data)
 
 
-def checkout(repo, rev, path):
+def checkout(repo, rev, path, paths):
     def git(*args):
-        subprocess.run(["git", "-C", str(path), *args], check=True)
+        subprocess.run(["git", "-C", str(path), "-c", "core.autocrlf=false", *args], check=True)
     path.mkdir()
     git("init", "-q")
-    git("fetch", "--depth=1", "--no-tags", f"https://github.com/{repo}.git", rev)
+    git("remote", "add", "origin", f"https://github.com/{repo}.git")
+    git("config", "remote.origin.promisor", "true")
+    git("config", "remote.origin.partialclonefilter", "blob:none")
+    git("fetch", "--filter=blob:none", "--depth=1", "--no-tags", "origin", rev)
+    git("sparse-checkout", "set", "--no-cone", *("/" + path for path in paths))
     git("checkout", "--detach", rev)
+
+
+def verify(inputs):
+    digest = hashlib.sha256()
+    for path in sorted(inputs.rglob("*")):
+        if path.is_file() and path.name != LEGACY:
+            name = path.relative_to(inputs).as_posix().encode()
+            digest.update(name + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    if digest.hexdigest() != "6ac76a90bfd9008bdca066a876eb6b3ea86e32881f315efdc585f8d054edbf16":
+        raise ValueError(f"Unexpected Vodka build inputs in {inputs}")
 
 
 def prepare(tmp):
     if not (DEST / LEGACY).exists():
-        vodka, legacy, src = tmp / "vodka", tmp / "legacy", tmp / "src"
-        checkout("skuza-oss/vodka", VODKA, vodka)
-        checkout("cgz12345/vodka-legacy", LEGACY, legacy)
-        subprocess.run([sys.executable, str(legacy / "tools/prepare-vodka077.py"),
-                        "--vodka", str(vodka), "--out", str(src),
-                        "--ledger", str(tmp / "ledger.json")], check=True)
+        vodka, legacy = tmp / "vodka", tmp / "legacy"
+        checkout("skuza-oss/vodka", VODKA, vodka, ["LICENSE", "third-party", "shaders"])
+        checkout("cgz12345/vodka-legacy", LEGACY, legacy,
+                 ["tools/vodka077_candidate", "tools/prepare_vodka_shaders.py",
+                  "larp/shaders/replace/no_ray_query.hlsli"])
+        overlay = legacy / "tools/vodka077_candidate"
+        packed = b"".join(part.read_bytes() for part in sorted(overlay.glob("legacy-overlay.patch.gz.*")))
+        if hashlib.sha256(packed).hexdigest() != "5ca2995df4d86c5d30332df7175e4598ca49e9287be515c89d30009954146b6e":
+            raise ValueError("Unexpected Legacy overlay")
+        subprocess.run(["git", "-C", str(vodka), "apply", "--include=shaders/*",
+                        "--include=patches/*", "--whitespace=nowarn", "-"],
+                       input=gzip.decompress(packed), check=True)
+        from runpy import run_path
+        variants = run_path(str(legacy / "tools/prepare_vodka_shaders.py"))
+        variants["prepare"](vodka, legacy / "larp/shaders/replace")
         inputs = tmp / "inputs"
         inputs.mkdir()
         for name in ("shaders", "third-party", "patches", "LICENSE"):
-            (src / name).rename(inputs / name)
+            (vodka / name).rename(inputs / name)
+        verify(inputs)
         (inputs / LEGACY).touch()
         inputs.rename(DEST)
+    else:
+        verify(DEST)
 
     build = (ROOT / "crates/victory-gpu/build.rs").read_text()
     sdk = re.search(r'const SDK: &str = "([0-9a-f]{40})";', build)[1]

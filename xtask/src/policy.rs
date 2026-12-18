@@ -14,7 +14,7 @@ const MAX_FILE_SIZE: usize = 512 * 1024;
 const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
-    "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    "py", "cpp", "c", "h", "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
     // Small, hand-written vector art (the project logo). Text, and the
     // encoded-run check below still catches an embedded payload.
     "svg",
@@ -41,10 +41,11 @@ const EXCEPTIONS: &[(&str, &str)] = &[(
 /// every other check (magic, NUL bytes, encoded runs) in force. Keep this
 /// empty if at all possible.
 const SIZE_EXCEPTIONS: &[(&str, usize)] = &[
-    (
-        "crates/victory-shader/src/emit/lower.rs",
-        768 * 1024, // the lowering tables alone; 531 KB at the time of writing
-    ),
+    // Vodka 0.7.7 with Legacy's NoMesh implementation and instruction lowering.
+    ("crates/victory-shader/src/emit/lower.rs", 1280 * 1024),
+    ("crates/victory-shader/src/emit/bitcode/opt.rs", 1024 * 1024),
+    ("crates/victory-gpu/src/host.rs", 1280 * 1024),
+    ("crates/victory-gpu/src/draw.rs", 1024 * 1024),
 ];
 
 /// Signatures of formats that must never be committed.

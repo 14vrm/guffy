@@ -352,7 +352,7 @@ pub(crate) struct Module {
     wave_uniform: Option<(bool, bool)>,
     /// Legacy products made in their exact form (`0 x anything = 0`) only
     /// because the program holds a float class check somewhere: the select
-    /// of each ([`Self::note_class_product`], `opt`'s
+    /// of each (`opt`'s
     /// `relax_class_products`).
     class_products: Vec<u32>,
     /// The values the program's float class checks test
@@ -575,16 +575,6 @@ impl Module {
     /// strictly IEEE-exact (no LLVM `fast` flags and no `FMad` contraction).
     pub fn set_strict_outputs(&mut self, ids: Vec<u32>) {
         self.strict_outputs = ids;
-    }
-
-    /// `select` is the select of an exact legacy product whose factors pass
-    /// the host-multiply test, made exact only for a float class check
-    /// elsewhere in the program: [`Module::optimise`] takes the plain product
-    /// for it where no class check (or strict output) reads it.
-    pub fn note_class_product(&mut self, select: V) {
-        if let V::Inst(i) = select {
-            self.class_products.push(i);
-        }
     }
 
     /// `v` is tested by a float class check of the program.

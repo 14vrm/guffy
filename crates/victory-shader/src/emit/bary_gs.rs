@@ -669,6 +669,7 @@ mod tests {
         assert!(out.iter().any(|e| e.name == "TEXCOORD" && e.cols == 4));
         let depth = vertex_outputs(vec![element("SV_Position", 3, 4, 0, 4)]);
         let gs = super::mesh_position_guard_gs(&depth, None).unwrap();
+        assert!(!gs.is_empty());
         #[cfg(windows)]
         validate_generated(&gs);
         let unsupported = vertex_outputs(vec![

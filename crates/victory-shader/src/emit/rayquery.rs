@@ -73,6 +73,7 @@ pub(super) struct OpenQuery {
 
 /// Validate, trace and sample the same interval in both traversal paths.
 /// Ordered <= maps -0 to +0 and leaves NaNs for ray_valid to reject.
+#[cfg(test)]
 pub(super) fn clamp_tmin(s: &mut super::Shader, c: usize, bits: V) -> V {
     let t = s.m.cast(c, Cast::Bitcast, bits, s.t.f32);
     let zero = s.m.f32(0);
@@ -373,23 +374,6 @@ impl<'a> Lower<'a> {
             origin,
             direction,
         )
-    }
-
-    /// `v`'s bits as an i32 that orders as the float does (in `self.cur`): -0 becomes +0, a
-    /// negative value's magnitude bits are flipped so it sorts below every positive one.
-    fn order_key(&mut self, v: V) -> V {
-        let c = self.cur;
-        let i32t = self.s.t.i32;
-        let bits = self.s.m.cast(c, Cast::Bitcast, v, i32t);
-        let neg_zero = self.s.m.i32((-0.0_f32).to_bits());
-        let zero = self.s.m.i32(0);
-        let is_neg_zero = self.s.m.cmp(c, pred::EQ, bits, neg_zero);
-        let bits = self.s.m.select(c, is_neg_zero, zero, bits);
-        let k31 = self.s.m.i32(31);
-        let sign = self.s.m.bin(c, Bin::AShr, bits, k31);
-        let low = self.s.m.i32(0x7fff_ffff);
-        let flip = self.s.m.bin(c, Bin::And, sign, low);
-        self.s.m.bin(c, Bin::Xor, bits, flip)
     }
 
     /// The root parameter slot and table dword of the structure view the scalar load at
@@ -1139,7 +1123,7 @@ mod tests {
     fn trace_ray_inline_receives_clamped_tmin_only_when_clamped() {
         for clamp_tmin in [true, false] {
             RECORDED_TRACE_TMIN.with(|slot| *slot.borrow_mut() = None);
-            let ((tmin, clamped_tmin, mut container), ops) = recording(|| {
+            let ((tmin, clamped_tmin, container), ops) = recording(|| {
                 let mut s = Shader::new(false);
                 s.threads = Some([1, 1, 1]);
                 s.user_data = 8;
@@ -1225,6 +1209,7 @@ mod tests {
                 if explicit.is_some() || std::env::var_os("VICTORY_DXIL").is_some() {
                     let mut val = validator::Validator::load(explicit.as_deref())
                         .expect("Windows SDK / VICTORY_DXIL dxil.dll validator should load");
+                    let mut container = container;
                     val.validate(&mut container)
                         .expect("dxil.dll should validate TraceRayInline shader");
                 }

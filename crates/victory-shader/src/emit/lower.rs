@@ -1380,9 +1380,6 @@ struct VsState {
     culled: Option<V>,
     /// Per vertex record dword: the outputs (plan index, column) that take it.
     slots: HashMap<u32, Vec<(usize, u8)>>,
-    /// The mesh group input (`v5`) and the joins that carry only it: the same in every lane of
-    /// the group (`io.rs` refuses a program that reads it other than by first lane).
-    group: HashSet<Value>,
 }
 
 struct MeshEmuState {
@@ -4768,34 +4765,10 @@ impl<'a> Lower<'a> {
                     }];
                     s.vertex_lanes = true;
                     s.wave32_on_64 = false;
-                    let mut group: HashSet<Value> =
-                        x.io.inputs
-                            .iter()
-                            .filter(|i| i.1 == Input::MeshGroup)
-                            .map(|i| i.0)
-                            .collect();
-                    loop {
-                        let more: Vec<Value> = p
-                            .blocks
-                            .iter()
-                            .flat_map(|b| &b.phis)
-                            .filter(|f| {
-                                !group.contains(&f.value)
-                                    && f.args.iter().any(|a| group.contains(a))
-                                    && f.args.iter().all(|a| group.contains(a) || *a == f.value)
-                            })
-                            .map(|f| f.value)
-                            .collect();
-                        if more.is_empty() {
-                            break;
-                        }
-                        group.extend(more);
-                    }
                     vs = Some(VsState {
                         plan,
                         culled: None,
                         slots: HashMap::new(),
-                        group,
                     });
                 }
             } else {
@@ -5812,7 +5785,7 @@ impl<'a> Lower<'a> {
             && self.halves.is_none()
         {
             let gone: Vec<bool> = self.inner.iter().map(Option::is_some).collect();
-            self.unseen_old = super::unseen_old::unseen_old(p, self.x.st, &self.x.res, &gone);
+            self.unseen_old = super::unseen_old::unseen_old(p, self.x.st, self.x.res, &gone);
         }
         self.cur = self.s.entry;
         self.find_sections();
@@ -9833,14 +9806,15 @@ impl<'a> Lower<'a> {
             let mut words = [self.s.m.i32(0); 4];
             for (j, word) in words.iter_mut().enumerate() {
                 let channel = i + j as u32;
-                if let Some(pos) = position {
-                    if channel >= pos && channel < pos + 4 {
-                        *word = self.s.m.i32(if channel == pos + 3 {
-                            1.0f32.to_bits()
-                        } else {
-                            (-2.0f32).to_bits()
-                        });
-                    }
+                if let Some(pos) = position
+                    && channel >= pos
+                    && channel < pos + 4
+                {
+                    *word = self.s.m.i32(if channel == pos + 3 {
+                        1.0f32.to_bits()
+                    } else {
+                        (-2.0f32).to_bits()
+                    });
                 }
             }
             let mask = self.s.m.i8((1u8 << (dwords - i).min(4)) - 1);
@@ -11181,14 +11155,6 @@ impl<'a> Lower<'a> {
             }
         }
         Ok(())
-    }
-
-    /// A device memory (UAV) fence, without a wait.
-    fn memory_fence(&mut self) {
-        let mode = self.s.m.i32(2);
-        let void = self.s.t.void;
-        self.s
-            .op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
     }
 
     /// The two host waves of a console wave meet (a group barrier with a shared-memory
@@ -13484,7 +13450,7 @@ impl<'a> Lower<'a> {
                 }
             }
         };
-        for (&load_site, _) in &self.scalar {
+        for &load_site in self.scalar.keys() {
             let load_inst = &self.x.p.blocks[load_site.0].insts[load_site.1];
             if self.read_as_numbers(load_site, load_inst) {
                 for first in (0u8..16).step_by(4) {
@@ -13936,11 +13902,11 @@ impl<'a> Lower<'a> {
         }
 
         let mut out = BTreeMap::new();
-        let mut next_reg = 0u8;
-        for (place, shape, props1) in picked_raw.into_iter().chain(picked_tex) {
+        for (next_reg, (place, shape, props1)) in
+            (0u8..).zip(picked_raw.into_iter().chain(picked_tex))
+        {
             let encoded_shape = shape | if props1 == 0x405 { 0x80 } else { 0 };
             out.insert(place, (next_reg, encoded_shape, props1));
-            next_reg += 1;
         }
         out
     }
@@ -14120,7 +14086,7 @@ impl<'a> Lower<'a> {
             }
         };
         // Ban any descriptor load whose dwords are read as numbers (`getDimensions`/size).
-        for (&load_site, _) in &self.scalar {
+        for &load_site in self.scalar.keys() {
             let load_inst = &self.x.p.blocks[load_site.0].insts[load_site.1];
             if self.read_as_numbers(load_site, load_inst) {
                 for first in (0u8..16).step_by(4) {
@@ -14440,7 +14406,7 @@ impl<'a> Lower<'a> {
         };
 
         // Ban any descriptor load whose dwords are read as numbers (`getDimensions`).
-        for (&load_site, _) in &self.scalar {
+        for &load_site in self.scalar.keys() {
             let load_inst = &self.x.p.blocks[load_site.0].insts[load_site.1];
             if self.read_as_numbers(load_site, load_inst) {
                 for first in (0u8..16).step_by(4) {
@@ -14468,7 +14434,7 @@ impl<'a> Lower<'a> {
                         offset, soffset, ..
                     } if matches!(soffset, Operand::Scalar { code: NULL, .. })
                         && *offset >= 0
-                        && (*offset as u32) % 4 == 0
+                        && (*offset as u32).is_multiple_of(4)
                         && self
                             .used_kind(src)
                             .is_some_and(|u| u.kind == ResourceType::Srv) =>
@@ -22458,7 +22424,7 @@ pub(super) mod int_image_load_tests {
                                 wine: join_edges,
                                 ..Default::default()
                             };
-                            let mut dxil = with_facts(facts, || emit(limit, true));
+                            let dxil = with_facts(facts, || emit(limit, true));
                             let d = decode(&dxil);
                             assert_eq!(d.returns, 1);
                             let (&guard, on_true, cond, compare) = d
@@ -22561,6 +22527,7 @@ pub(super) mod int_image_load_tests {
                             assert_eq!(work, limit);
                             #[cfg(windows)]
                             if let Some(path) = crate::emit::validator::Validator::default_path() {
+                                let mut dxil = dxil;
                                 crate::emit::validator::Validator::load(Some(&path))
                                     .unwrap()
                                     .validate(&mut dxil)

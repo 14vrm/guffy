@@ -116,7 +116,7 @@ pub use lower::host_fixed_wave_supported;
 pub use lower::{barycentrics_emulated, set_emulate_barycentrics};
 mod counted;
 mod f16native;
-#[cfg(feature = "host")]
+#[cfg(all(windows, feature = "host"))]
 pub mod host;
 mod interphigh;
 pub mod key;
@@ -945,10 +945,9 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
         && lower::host_runs_wave64()
         && !host_uses_wave32()
         && !host_wave64_only()
+        && let Ok(shader) = lower::with_forced_wave32(|| translate_for_host(container))
     {
-        if let Ok(shader) = lower::with_forced_wave32(|| translate_for_host(container)) {
-            return Ok(shader);
-        }
+        return Ok(shader);
     }
     first
 }
@@ -1384,10 +1383,6 @@ fn translate_built(
         r => r,
     }
 }
-
-/// Whether killed pixels leave at the kill rather than go on with their quad: on AMD hosts,
-/// where the other form lost the device seconds into the world (larp #353, #430; why AMD's
-/// driver faults on it is not known). `VICTORY_NO_LIVE_QUADS`: `1` on, `0` off.
 
 /// [from larp #3535] `VICTORY_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
 /// translated with every lane going on past the kill, the killed ones until the export
@@ -2002,12 +1997,10 @@ fn choose_form(
             form(ir::without_early_outs(p)),
             form(ir::without_skips(p, false)),
         ];
-        for f in &forms {
-            if let Some((p, st, io, res)) = f {
-                let again = emit_program(c, native, p, st, io, res);
-                if done(&again) {
-                    return again.map(|(shader, _)| shader);
-                }
+        for (p, st, io, res) in forms.iter().flatten() {
+            let again = emit_program(c, native, p, st, io, res);
+            if done(&again) {
+                return again.map(|(shader, _)| shader);
             }
         }
         // exact first: each host wave on its own where that is exact (the idiom, every
@@ -2066,13 +2059,10 @@ fn choose_form(
         }
         if !exact_only {
             // Last: every mask and lane read per host wave.
-            for f in &forms {
-                if let Some((p, st, io, res)) = f {
-                    let local =
-                        lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
-                    if done(&local) {
-                        return local.map(|(shader, _)| shader);
-                    }
+            for (p, st, io, res) in forms.iter().flatten() {
+                let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+                if done(&local) {
+                    return local.map(|(shader, _)| shader);
                 }
             }
             let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
@@ -2774,7 +2764,7 @@ mod tests {
     fn mesh_output_dword_offsets_pack_contiguously() {
         // 顶点/图元输出的 dword_offset 必须无间隙连续——CS shader 用
         // 一个 4 dword 一组的 packed rawBufferStore 批量写回 slot。
-        let outputs = vec![
+        let outputs = [
             MeshOutput {
                 name: "SV_Position".into(),
                 index: 0,

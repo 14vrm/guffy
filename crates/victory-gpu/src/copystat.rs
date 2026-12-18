@@ -430,28 +430,9 @@ pub(crate) fn range(src: usize, len: usize, us: u64, kind: u32) {
 /// runtime and of the driver alike (3.5 GB in one run's gameplay, growing by
 /// some 2 MB a frame, and nothing said whose): this says which part is
 /// ours. Bigger blocks are allocations of their own in the map.
-static OWN: [AtomicU64; 8] = [const { AtomicU64::new(0) }; 8];
+static OWN: allocations::Counters = allocations::Counters::new();
 
-/// The class of [`OWN`] a block of `size` bytes counts in.
-fn block_class(size: usize) -> usize {
-    match size {
-        0..0x1000 => 0,
-        0x1000..0x1_0000 => 1,
-        0x1_0000..0x10_0000 => 2,
-        _ => 3,
-    }
-}
-
-fn own(size: usize, made: bool) {
-    let class = block_class(size);
-    if made {
-        OWN[class].fetch_add(size as u64, Relaxed);
-        OWN[4 + class].fetch_add(1, Relaxed);
-    } else {
-        OWN[class].fetch_sub(size as u64, Relaxed);
-        OWN[4 + class].fetch_sub(1, Relaxed);
-    }
-}
+mod allocations;
 
 /// Our own blocks of [`BIG`] bytes and more alive now: where each is (0:
 /// none) and its bytes. The memory map lists the process's big allocations
@@ -517,7 +498,7 @@ unsafe impl<A: std::alloc::GlobalAlloc> std::alloc::GlobalAlloc for Counting<A> 
         // SAFETY: the caller's contract, passed on.
         let at = unsafe { self.0.alloc(layout) };
         if !at.is_null() {
-            own(layout.size(), true);
+            OWN.change(at, layout.size(), true);
             big(at, layout.size(), true);
         }
         at
@@ -527,14 +508,14 @@ unsafe impl<A: std::alloc::GlobalAlloc> std::alloc::GlobalAlloc for Counting<A> 
         // SAFETY: the caller's contract, passed on.
         let at = unsafe { self.0.alloc_zeroed(layout) };
         if !at.is_null() {
-            own(layout.size(), true);
+            OWN.change(at, layout.size(), true);
             big(at, layout.size(), true);
         }
         at
     }
 
     unsafe fn dealloc(&self, at: *mut u8, layout: std::alloc::Layout) {
-        own(layout.size(), false);
+        OWN.change(at, layout.size(), false);
         big(at, layout.size(), false);
         // SAFETY: the caller's contract, passed on.
         unsafe { self.0.dealloc(at, layout) };
@@ -544,8 +525,8 @@ unsafe impl<A: std::alloc::GlobalAlloc> std::alloc::GlobalAlloc for Counting<A> 
         // SAFETY: the caller's contract, passed on.
         let moved = unsafe { self.0.realloc(at, layout, size) };
         if !moved.is_null() {
-            own(layout.size(), false);
-            own(size, true);
+            OWN.change(at, layout.size(), false);
+            OWN.change(moved, size, true);
             big(at, layout.size(), false);
             big(moved, size, true);
         }
@@ -889,7 +870,7 @@ fn log_memory() {
     let alive: Vec<u64> = crate::host::ALIVE.iter().map(|a| a.load(Relaxed)).collect();
     let window = crate::shadow::window_use();
     let views = crate::descriptor::views_kept();
-    let own: Vec<u64> = OWN.iter().map(|o| o.load(Relaxed)).collect();
+    let own = OWN.snapshot();
     tracing::debug!(
         "memory, what holds it: {} host lists alive; their scratch memory: {} chunks {:.0} MB, of them {} chunks {:.0} MB spare ({} taken from the spare ones so far); their other upload buffers: {} alive {:.0} MB; windows outside buffers: {:.0} MB of their pages ever copied, {} shown by descriptor slots {:.0} MB, {} held by lists or the pass over the heap {:.0} MB, {} asked for without a length {:.0} MB; buffer views of the heap whose slot showed another copy than the one brought up to date: {}; distinct views kept: {} ({} free) {:.0} MB; our own allocations: {:.0} MB in {} blocks (under 4 KiB {:.0} MB in {}, to 64 KiB {:.0} MB in {}, to 1 MiB {:.0} MB in {}, larger {:.0} MB in {})",
         alive[0],

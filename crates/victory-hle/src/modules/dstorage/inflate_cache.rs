@@ -44,7 +44,13 @@ impl Shard {
 
     // Second chance for frequently zoomed assets. A scan of unrelated world
     // data should evict cold entries first. One order entry per live key.
-    fn insert(&mut self, key: Key, value: Arc<Vec<u8>>, budget: usize, retired: &mut Vec<Arc<Vec<u8>>>) {
+    fn insert(
+        &mut self,
+        key: Key,
+        value: Arc<Vec<u8>>,
+        budget: usize,
+        retired: &mut Vec<Arc<Vec<u8>>>,
+    ) {
         let cost = value.capacity();
         if cost > budget || self.data.contains_key(&key) {
             return;
@@ -89,7 +95,10 @@ fn insert_and_collect(
 ) {
     debug_assert!(retired.is_empty());
     let _ = retired.try_reserve_exact(MAX_ENTRIES);
-    bucket.lock().unwrap_or_else(|e| e.into_inner()).insert(key, decoded.clone(), limit, retired);
+    bucket
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(key, decoded.clone(), limit, retired);
 }
 
 fn allocate_output(
@@ -101,9 +110,8 @@ fn allocate_output(
     let mut data = Vec::new();
     if reserve(&mut data, size).is_err() {
         release();
-        reserve(&mut data, size).map_err(|_| {
-            super::fail(request, super::E_OUTOFMEMORY, "allocating zlib output")
-        })?;
+        reserve(&mut data, size)
+            .map_err(|_| super::fail(request, super::E_OUTOFMEMORY, "allocating zlib output"))?;
     }
     Ok(data)
 }
@@ -232,7 +240,12 @@ impl Entry<'_> {
                 // of a successful request. Recovery copies only verified bytes.
                 return recover(request, source, out).or_else(|why| {
                     super::inflate(source, out).map_err(|hr| {
-                        super::fail_with_read(request, hr, &format!("zlib ({why})"), Some(source.len()))
+                        super::fail_with_read(
+                            request,
+                            hr,
+                            &format!("zlib ({why})"),
+                            Some(source.len()),
+                        )
                     })
                 });
             }
@@ -311,7 +324,11 @@ impl Miss {
 
     // No lock held during I/O, decoding or copying to the title. Cache only
     // successful results, and never remember uninitialised destination tails.
-    pub(super) fn serve<'a>(self, request: &Request, compressed: SourceBytes<'a>) -> Result<Entry<'a>, HRESULT> {
+    pub(super) fn serve<'a>(
+        self,
+        request: &Request,
+        compressed: SourceBytes<'a>,
+    ) -> Result<Entry<'a>, HRESULT> {
         let size = request.destination_size as usize;
         let Some((key, limit)) = self.0 else {
             // Keep retryable decodes private even with the cache disabled. A
@@ -349,7 +366,11 @@ impl Miss {
 /// Failed plain file reads only. Use the original handle for the retry,
 /// independently of the decoded cache. Never extend a borrowed memory span.
 #[cold]
-pub(super) fn recover(request: &Request, source: &[u8], out: &mut [u8]) -> Result<usize, &'static str> {
+pub(super) fn recover(
+    request: &Request,
+    source: &[u8],
+    out: &mut [u8],
+) -> Result<usize, &'static str> {
     if request.options != ZLIB {
         return Err("no archive retry for a memory source");
     }
@@ -361,7 +382,9 @@ pub(super) fn recover(request: &Request, source: &[u8], out: &mut [u8]) -> Resul
         out,
         entry.id.as_ref().and_then(super::store::FileId::basename),
         request.offset,
-        entry.length.or_else(|| entry.file.metadata().ok().map(|m| m.len())),
+        entry
+            .length
+            .or_else(|| entry.file.metadata().ok().map(|m| m.len())),
         |buf, at| super::read_exact_at(&entry.file, buf, at),
     )
 }
@@ -391,14 +414,20 @@ impl RetryError {
 fn finish_record(source: &mut Vec<u8>, out: &mut [u8], tail: &[u8]) -> Result<usize, RetryError> {
     let tail = &tail[..tail.len().min(4)];
     if source.len() > MAX_RECORD_BYTES - tail.len() {
-        return Err(RetryError::Other("record size outside archive retry limits"));
+        return Err(RetryError::Other(
+            "record size outside archive retry limits",
+        ));
     }
     // A normal Vec growth here can double the buffer for just four bytes.
-    source.try_reserve_exact(tail.len()).map_err(|_| "no memory for retry")?;
+    source
+        .try_reserve_exact(tail.len())
+        .map_err(|_| "no memory for retry")?;
     source.extend_from_slice(tail);
     let n = super::inflate_zlib(source, out).map_err(RetryError::Decode)?;
     if n != out.len() {
-        return Err(RetryError::Other("completed record did not fill destination"));
+        return Err(RetryError::Other(
+            "completed record did not fill destination",
+        ));
     }
     Ok(n)
 }
@@ -426,7 +455,12 @@ fn retry_archive(
     let mut read_part = |buf: &mut [u8], at, part| {
         read(buf, at).map_err(|(done, hr)| {
             tracing::warn!(
-                archive, offset, part, at, requested = buf.len(), read = done,
+                archive,
+                offset,
+                part,
+                at,
+                requested = buf.len(),
+                read = done,
                 retry_hr = format_args!("{:#010x}", hr as u32),
                 "dstorage: archive retry read failed"
             );
@@ -439,7 +473,9 @@ fn retry_archive(
     let changed = source != fresh;
     // Leave the first decoder's partial writes intact if either retry fails.
     let mut decoded = Vec::new();
-    decoded.try_reserve_exact(output.len()).map_err(|_| "no memory for retry")?;
+    decoded
+        .try_reserve_exact(output.len())
+        .map_err(|_| "no memory for retry")?;
     decoded.resize(output.len(), 0);
     let mut trailer_read = 0;
     let result = super::inflate_zlib(&fresh, &mut decoded).or_else(|why| {
@@ -448,7 +484,9 @@ fn retry_archive(
         if output.len() != 65536 || !archive.is_some_and(|name| name.ends_with(".rpf")) {
             return Err(RetryError::Decode(why));
         }
-        let at = offset.checked_add(source.len() as u64).ok_or("record offset overflow")?;
+        let at = offset
+            .checked_add(source.len() as u64)
+            .ok_or("record offset overflow")?;
         let available = length.ok_or("archive length unknown")?.saturating_sub(at);
         let tail = available.min(4) as usize;
         if tail == 0 {
@@ -570,7 +608,8 @@ pub(super) mod tests {
     ) -> Vec<u8> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let id = NEXT.fetch_add(1, Relaxed);
-        let path = std::env::temp_dir().join(format!("victory-zlib-{}-{id}.rpf", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("victory-zlib-{}-{id}.rpf", std::process::id()));
         std::fs::write(&path, source).unwrap();
         let handle = std::fs::File::open(&path).unwrap();
         let id = store::FileId::of(path.to_str().unwrap(), &handle);
@@ -706,7 +745,10 @@ pub(super) mod tests {
 
     #[test]
     fn stored_result_respects_ram_admission_and_keeps_only_the_verified_prefix() {
-        let key = Key { size: 16384, ..key(u64::MAX) };
+        let key = Key {
+            size: 16384,
+            ..key(u64::MAX)
+        };
         let cached = || shard(&key).lock().unwrap().get(&key);
         let payload = vec![0x31; key.size as usize - 7];
         Miss(None).remember_stored(&payload);
@@ -737,12 +779,16 @@ pub(super) mod tests {
         for fail_again in [false, true] {
             let mut attempts = 0;
             let releases = std::cell::Cell::new(0);
-            let result = allocate_output(&request, |data, size| {
-                assert_eq!(releases.get(), attempts);
-                attempts += 1;
-                let fail = attempts == 1 || fail_again;
-                data.try_reserve_exact(if fail { usize::MAX } else { size })
-            }, || releases.set(releases.get() + 1));
+            let result = allocate_output(
+                &request,
+                |data, size| {
+                    assert_eq!(releases.get(), attempts);
+                    attempts += 1;
+                    let fail = attempts == 1 || fail_again;
+                    data.try_reserve_exact(if fail { usize::MAX } else { size })
+                },
+                || releases.set(releases.get() + 1),
+            );
             assert_eq!((attempts, releases.get()), (2, 1));
             if fail_again {
                 assert_eq!(result.unwrap_err(), super::super::E_OUTOFMEMORY);
@@ -751,7 +797,10 @@ pub(super) mod tests {
                 assert!(data.is_empty() && data.capacity() >= 4096);
             }
         }
-        let data = allocate_output(&request, Vec::try_reserve_exact, || panic!("unneeded release")).unwrap();
+        let data = allocate_output(&request, Vec::try_reserve_exact, || {
+            panic!("unneeded release")
+        })
+        .unwrap();
         assert!(data.is_empty() && data.capacity() >= 4096);
     }
 
@@ -776,8 +825,13 @@ pub(super) mod tests {
         assert_eq!(Arc::strong_count(&retired[0]), 1);
         assert!(weak.iter().all(|w| w.upgrade().is_some()));
         {
-            let shard = bucket.try_lock().expect("shard unlocked before releasing evictions");
-            assert_eq!((shard.used, shard.order.len(), shard.data.len()), (budget, 1, 1));
+            let shard = bucket
+                .try_lock()
+                .expect("shard unlocked before releasing evictions");
+            assert_eq!(
+                (shard.used, shard.order.len(), shard.data.len()),
+                (budget, 1, 1)
+            );
         }
         retired.clear();
         assert!(weak[0].upgrade().is_none());
@@ -786,9 +840,18 @@ pub(super) mod tests {
         drop(active);
         assert!(weak.iter().all(|w| w.upgrade().is_none()));
         // A duplicate cannot evict the winner, even with a full budget.
-        insert_and_collect(&bucket, key(9000), &Arc::new(vec![9; 8]), budget, &mut retired);
+        insert_and_collect(
+            &bucket,
+            key(9000),
+            &Arc::new(vec![9; 8]),
+            budget,
+            &mut retired,
+        );
         assert!(retired.is_empty());
-        assert!(Arc::ptr_eq(&bucket.lock().unwrap().get(&key(9000)).unwrap(), &decoded));
+        assert!(Arc::ptr_eq(
+            &bucket.lock().unwrap().get(&key(9000)).unwrap(),
+            &decoded
+        ));
     }
 
     #[test]
@@ -816,7 +879,11 @@ pub(super) mod tests {
         const CHILD: &str = "VICTORY_TEST_DSTORAGE_PRESSURE";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
@@ -904,11 +971,15 @@ pub(super) mod tests {
         let mut oversized = vec![0xa5; MAX_RECORD_BYTES + 1];
         let mut small = [0x33; 16];
         assert_eq!(
-            retry_archive(&small, &mut oversized, None, 0, None, |_, _| panic!("unexpected reread")),
+            retry_archive(&small, &mut oversized, None, 0, None, |_, _| panic!(
+                "unexpected reread"
+            )),
             Err("record size outside archive retry limits")
         );
         assert_eq!(
-            retry_archive(&oversized, &mut small, None, 0, None, |_, _| panic!("unexpected reread")),
+            retry_archive(&oversized, &mut small, None, 0, None, |_, _| panic!(
+                "unexpected reread"
+            )),
             Err("record size outside archive retry limits")
         );
         assert!(oversized.iter().all(|&b| b == 0xa5));
@@ -917,7 +988,9 @@ pub(super) mod tests {
         oversized.truncate(MAX_RECORD_BYTES);
         assert_eq!(
             finish_record(&mut oversized, &mut small, &[0; 4]),
-            Err(RetryError::Other("record size outside archive retry limits"))
+            Err(RetryError::Other(
+                "record size outside archive retry limits"
+            ))
         );
         assert_eq!(oversized.len(), MAX_RECORD_BYTES);
     }
@@ -969,11 +1042,16 @@ pub(super) mod tests {
             assert_eq!(out, [0xa5; 4096]);
         }
         assert_eq!(
-            retry_archive(&[], &mut out, None, 0, None, |_, _| panic!("unexpected reread")),
+            retry_archive(&[], &mut out, None, 0, None, |_, _| panic!(
+                "unexpected reread"
+            )),
             Err("record size outside archive retry limits")
         );
         assert_eq!(
-            retry_archive(&zeros, &mut out, None, 0, None, |_, _| Err((8, INVALID_DATA))),
+            retry_archive(&zeros, &mut out, None, 0, None, |_, _| Err((
+                8,
+                INVALID_DATA
+            ))),
             Err("archive retry read failed")
         );
         // Exercise the dispatcher with caching disabled and enabled.
@@ -1012,12 +1090,19 @@ pub(super) mod tests {
         let mut record = compressed(65536);
         let mut out = vec![0xa5; 65536];
         let mut calls = 0;
-        let result = retry_archive(&record, &mut out, Some("test.rpf"), 123, Some(4096), |buf, at| {
-            calls += 1;
-            assert_eq!(at, 123);
-            buf[..8].copy_from_slice(&record[..8]);
-            Err((8, INVALID_DATA))
-        });
+        let result = retry_archive(
+            &record,
+            &mut out,
+            Some("test.rpf"),
+            123,
+            Some(4096),
+            |buf, at| {
+                calls += 1;
+                assert_eq!(at, 123);
+                buf[..8].copy_from_slice(&record[..8]);
+                Err((8, INVALID_DATA))
+            },
+        );
         assert_eq!(result, Err("archive retry read failed"));
         assert_eq!(calls, 1);
         assert!(out.iter().all(|&b| b == 0xa5));
@@ -1050,8 +1135,10 @@ pub(super) mod tests {
         fn serve_with_limit(request: &Request, limit: usize) -> Option<Result<Entry<'_>, HRESULT>> {
             match lookup_with_limit(request, limit) {
                 Lookup::Hit(bytes) => Some(Ok(Entry::Decoded(bytes))),
-                Lookup::Miss(miss) => Some(super::super::unpacked_source(request, 0)
-                    .and_then(|source| miss.serve(request, source))),
+                Lookup::Miss(miss) => Some(
+                    super::super::unpacked_source(request, 0)
+                        .and_then(|source| miss.serve(request, source)),
+                ),
                 Lookup::Direct => None,
             }
         }
@@ -1074,7 +1161,10 @@ pub(super) mod tests {
             tag: 0,
             name: std::ptr::null(),
         };
-        assert!(matches!(serve_with_limit(&req, 0), Some(Ok(Entry::Uncached(_)))));
+        assert!(matches!(
+            serve_with_limit(&req, 0),
+            Some(Ok(Entry::Uncached(_)))
+        ));
         let decoded = |r: &Request| match serve_with_limit(r, MIB).unwrap().unwrap() {
             Entry::Decoded(bytes) => bytes,
             Entry::Uncached(_) => panic!("cacheable stream unexpectedly bypassed the cache"),

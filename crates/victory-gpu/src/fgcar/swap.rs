@@ -37,10 +37,13 @@ const INTERPOLATION: [u128; 4] = [
     0x28d8b64d8cde6d69353fda45537b1c44,
 ];
 
-static DISOCCLUSION_STANDARD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/disocclusion.dxil"));
-static DISOCCLUSION_INVERTED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/disocclusion-inverted.dxil"));
+static DISOCCLUSION_STANDARD: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/disocclusion.dxil"));
+static DISOCCLUSION_INVERTED: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/disocclusion-inverted.dxil"));
 static INTERPOLATION_EDGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/interpolation.dxil"));
-static INTERPOLATION_PLAIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/interpolation-no-edge.dxil"));
+static INTERPOLATION_PLAIN: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/interpolation-no-edge.dxil"));
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Wanted {
@@ -95,18 +98,33 @@ fn install(device: &ID3D12Device) -> bool {
         std::ptr::copy_nonoverlapping(table as *const usize, copy.as_mut_ptr(), words);
         ORIGINAL.store(copy.as_ptr() as usize, Relaxed);
         let mut old = 0;
-        if VirtualProtect(table as *const c_void, size_of::<ID3D12Device_Vtbl>(), PAGE_READWRITE, &mut old) == 0 {
-            tracing::warn!("FSR frame generation fixes: the host device's method table cannot be written; off");
+        if VirtualProtect(
+            table as *const c_void,
+            size_of::<ID3D12Device_Vtbl>(),
+            PAGE_READWRITE,
+            &mut old,
+        ) == 0
+        {
+            tracing::warn!(
+                "FSR frame generation fixes: the host device's method table cannot be written; off"
+            );
             TABLE.store(usize::MAX, Relaxed);
             return false;
         }
         let vtbl = &mut *(table as *mut ID3D12Device_Vtbl);
         // One aligned pointer store: other threads see the old entry or the new.
         std::ptr::write_volatile(&mut vtbl.CreateComputePipelineState, create_compute);
-        VirtualProtect(table as *const c_void, size_of::<ID3D12Device_Vtbl>(), old, &mut old);
+        VirtualProtect(
+            table as *const c_void,
+            size_of::<ID3D12Device_Vtbl>(),
+            old,
+            &mut old,
+        );
     }
     TABLE.store(table, Relaxed);
-    tracing::debug!("FSR frame generation fixes: the host device's compute pipeline creation is watched (method table {table:#x})");
+    tracing::debug!(
+        "FSR frame generation fixes: the host device's compute pipeline creation is watched (method table {table:#x})"
+    );
     true
 }
 
@@ -117,7 +135,12 @@ fn original() -> &'static ID3D12Device_Vtbl {
 
 /// Runs `f`, which makes a context on `device`, with the passes in `wanted`
 /// swapped for ours; returns which were.
-pub(crate) fn creating<T>(device: &ID3D12Device, inverted: bool, wanted: Wanted, f: impl FnOnce() -> T) -> (T, Passes) {
+pub(crate) fn creating<T>(
+    device: &ID3D12Device,
+    inverted: bool,
+    wanted: Wanted,
+    f: impl FnOnce() -> T,
+) -> (T, Passes) {
     if !wanted.any() || !install(device) {
         return (f(), Passes::default());
     }
@@ -127,7 +150,10 @@ pub(crate) fn creating<T>(device: &ID3D12Device, inverted: bool, wanted: Wanted,
 fn with_making<T>(inverted: bool, wanted: Wanted, f: impl FnOnce() -> T) -> (T, Passes) {
     MAKING.with(|making| {
         let previous = making.replace(Some((inverted, wanted, Passes::default())));
-        struct Restore<'a>(&'a Cell<Option<(bool, Wanted, Passes)>>, Option<(bool, Wanted, Passes)>);
+        struct Restore<'a>(
+            &'a Cell<Option<(bool, Wanted, Passes)>>,
+            Option<(bool, Wanted, Passes)>,
+        );
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
                 self.0.set(self.1);
@@ -135,18 +161,40 @@ fn with_making<T>(inverted: bool, wanted: Wanted, f: impl FnOnce() -> T) -> (T, 
         }
         let _restore = Restore(making, previous);
         let made = f();
-        let swapped = making.get().map_or_else(Passes::default, |(_, _, swapped)| swapped);
+        let swapped = making
+            .get()
+            .map_or_else(Passes::default, |(_, _, swapped)| swapped);
         (made, swapped)
     })
 }
 
 fn ours_for(hash: u128, inverted: bool, wanted: Wanted) -> Option<(&'static [u8], Passes)> {
     if wanted.car && DISOCCLUSION.contains(&hash) {
-        let ours = if inverted { DISOCCLUSION_INVERTED } else { DISOCCLUSION_STANDARD };
-        Some((ours, Passes { disocclusion: true, interpolation: false }))
+        let ours = if inverted {
+            DISOCCLUSION_INVERTED
+        } else {
+            DISOCCLUSION_STANDARD
+        };
+        Some((
+            ours,
+            Passes {
+                disocclusion: true,
+                interpolation: false,
+            },
+        ))
     } else if wanted.any() && INTERPOLATION.contains(&hash) {
-        let ours = if wanted.edge { INTERPOLATION_EDGE } else { INTERPOLATION_PLAIN };
-        Some((ours, Passes { disocclusion: false, interpolation: true }))
+        let ours = if wanted.edge {
+            INTERPOLATION_EDGE
+        } else {
+            INTERPOLATION_PLAIN
+        };
+        Some((
+            ours,
+            Passes {
+                disocclusion: false,
+                interpolation: true,
+            },
+        ))
     } else {
         None
     }
@@ -176,7 +224,10 @@ unsafe extern "system" fn create_compute(
         };
         // AMD's root signature, borrowed; only the bytecode changes.
         let mut patched = ManuallyDrop::new(desc.read());
-        patched.CS = D3D12_SHADER_BYTECODE { pShaderBytecode: ours.as_ptr().cast(), BytecodeLength: ours.len() };
+        patched.CS = D3D12_SHADER_BYTECODE {
+            pShaderBytecode: ours.as_ptr().cast(),
+            BytecodeLength: ours.len(),
+        };
         let result = create(this, &*patched, iid, out);
         if result.is_ok() {
             swapped.disocclusion |= pass.disocclusion;
@@ -202,7 +253,12 @@ mod tests {
     /// Drivers refuse unsigned DXIL (a checksum of zeroes).
     #[test]
     fn ours_are_signed_dxbc_containers() {
-        for ours in [DISOCCLUSION_STANDARD, DISOCCLUSION_INVERTED, INTERPOLATION_EDGE, INTERPOLATION_PLAIN] {
+        for ours in [
+            DISOCCLUSION_STANDARD,
+            DISOCCLUSION_INVERTED,
+            INTERPOLATION_EDGE,
+            INTERPOLATION_PLAIN,
+        ] {
             let length = u32::from_le_bytes(ours[24..28].try_into().unwrap()) as usize;
             assert_eq!(length, ours.len());
             assert!(checksum(ours).is_some_and(|hash| hash != 0));
@@ -211,8 +267,14 @@ mod tests {
 
     #[test]
     fn nested_context_and_unwind_restore_the_outer_state() {
-        let outer = Wanted { car: true, edge: false };
-        let inner = Wanted { car: false, edge: true };
+        let outer = Wanted {
+            car: true,
+            edge: false,
+        };
+        let inner = Wanted {
+            car: false,
+            edge: true,
+        };
         with_making(false, outer, || {
             with_making(true, inner, || {
                 assert_eq!(MAKING.with(Cell::get).unwrap().1, inner);
@@ -226,24 +288,56 @@ mod tests {
 
     #[test]
     fn each_pass_is_swapped_only_when_asked() {
-        let car = Wanted { car: true, edge: false };
-        let edge = Wanted { car: false, edge: true };
-        let both = Wanted { car: true, edge: true };
+        let car = Wanted {
+            car: true,
+            edge: false,
+        };
+        let edge = Wanted {
+            car: false,
+            edge: true,
+        };
+        let both = Wanted {
+            car: true,
+            edge: true,
+        };
         let (d, i) = (
-            Passes { disocclusion: true, interpolation: false },
-            Passes { disocclusion: false, interpolation: true },
+            Passes {
+                disocclusion: true,
+                interpolation: false,
+            },
+            Passes {
+                disocclusion: false,
+                interpolation: true,
+            },
         );
         let disocclusion = DISOCCLUSION[3];
         let interpolation = INTERPOLATION[2];
-        let ours = |hash, inverted, wanted| ours_for(hash, inverted, wanted).map(|(o, p): (&[u8], _)| (o.as_ptr(), p));
-        assert_eq!(ours(disocclusion, true, car), Some((DISOCCLUSION_INVERTED.as_ptr(), d)));
-        assert_eq!(ours(disocclusion, false, both), Some((DISOCCLUSION_STANDARD.as_ptr(), d)));
+        let ours = |hash, inverted, wanted| {
+            ours_for(hash, inverted, wanted).map(|(o, p): (&[u8], _)| (o.as_ptr(), p))
+        };
+        assert_eq!(
+            ours(disocclusion, true, car),
+            Some((DISOCCLUSION_INVERTED.as_ptr(), d))
+        );
+        assert_eq!(
+            ours(disocclusion, false, both),
+            Some((DISOCCLUSION_STANDARD.as_ptr(), d))
+        );
         assert!(ours(disocclusion, false, edge).is_none());
         // The car fix takes the interpolation pass for its shadow, with the
         // edge fade only if that is asked for too.
-        assert_eq!(ours(interpolation, false, car), Some((INTERPOLATION_PLAIN.as_ptr(), i)));
-        assert_eq!(ours(interpolation, true, edge), Some((INTERPOLATION_EDGE.as_ptr(), i)));
-        assert_eq!(ours(interpolation, true, both), Some((INTERPOLATION_EDGE.as_ptr(), i)));
+        assert_eq!(
+            ours(interpolation, false, car),
+            Some((INTERPOLATION_PLAIN.as_ptr(), i))
+        );
+        assert_eq!(
+            ours(interpolation, true, edge),
+            Some((INTERPOLATION_EDGE.as_ptr(), i))
+        );
+        assert_eq!(
+            ours(interpolation, true, both),
+            Some((INTERPOLATION_EDGE.as_ptr(), i))
+        );
         assert!(ours(0x1234, false, both).is_none());
     }
 }

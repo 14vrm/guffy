@@ -2,9 +2,9 @@
 
 use std::cell::Cell;
 
-use crate::staging::{Made, Want};
 #[cfg(windows)]
 use super::*;
+use crate::staging::{Made, Want};
 #[cfg(windows)]
 use crate::{descriptor::stage, regions};
 
@@ -60,10 +60,24 @@ pub(crate) fn with_object(test: impl FnOnce(&mut [u8])) {
         }
     }
 
-    assert!(!bufobj::direct_wanted(), "run without VICTORY_OBJECT_DIRECT");
-    assert!(super::buffers().is_empty() && !super::owned_sends_waiting(), "run in isolation");
+    assert!(
+        !bufobj::direct_wanted(),
+        "run without VICTORY_OBJECT_DIRECT"
+    );
+    assert!(
+        super::buffers().is_empty() && !super::owned_sends_waiting(),
+        "run in isolation"
+    );
     let mut bytes = vec![0x35u8; 5 << 20];
-    let object = Object::new(bytes.as_mut_ptr() as usize, bytes.len(), 0, 0, Heap::Coherent, false, false);
+    let object = Object::new(
+        bytes.as_mut_ptr() as usize,
+        bytes.len(),
+        0,
+        0,
+        Heap::Coherent,
+        false,
+        false,
+    );
     assert!(bufobj::created(&object).is_empty());
     let _guard = RegisteredObject(object.clone());
     super::register_object(object);
@@ -119,7 +133,10 @@ fn check_bytes(send: &OwnedSend, expected: &[u8]) {
         send.upload.Unmap(0, Some(&D3D12_RANGE::default()));
         equal
     };
-    assert!(matches, "queued upload did not contain the expected snapshot");
+    assert!(
+        matches,
+        "queued upload did not contain the expected snapshot"
+    );
 }
 
 #[cfg(windows)]

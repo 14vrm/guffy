@@ -123,14 +123,26 @@ const RUNTIME_ONLY: &[&str] = &[
     "VICTORY_RR_FRESH_FRAMES",
     "VICTORY_PRELOAD",
     "VICTORY_KEEP_GRAPHICS_PIPELINES",
-    "VICTORY_DRIVER_CACHE_TRIM", "VICTORY_KEEP_MIN_FREE_MB",
-    "VICTORY_TILES_AFTER_COPIES", "VICTORY_COMPILER_GUARD",
+    "VICTORY_DRIVER_CACHE_TRIM",
+    "VICTORY_KEEP_MIN_FREE_MB",
+    "VICTORY_TILES_AFTER_COPIES",
+    "VICTORY_COMPILER_GUARD",
     "VICTORY_GUARD_RT_DISPATCH",
     // Resource placement and which thread records the same command lists.
-    "VICTORY_PLACE_MOVE", "VICTORY_COPY_ADMIT_RESERVE_MB", "VICTORY_COPY_SLAB_BUDGET", "VICTORY_COPY_SLAB_BINS", "VICTORY_COPY_SLAB_REUSE",
-    "VICTORY_BIND_SPARE_TRIM", "VICTORY_IDLE_INDIRECT_CAP_MB",
-    "VICTORY_ASYNC_CLOSE", "VICTORY_CBV_SCRATCH_REUSE", "VICTORY_SECONDARY_MIP_BIAS",
-    "VICTORY_SHADOW_SLABS", "VICTORY_COPY_SLAB", "VICTORY_DEFER_LISTS", "VICTORY_ALLOCATOR_RESETS",
+    "VICTORY_PLACE_MOVE",
+    "VICTORY_COPY_ADMIT_RESERVE_MB",
+    "VICTORY_COPY_SLAB_BUDGET",
+    "VICTORY_COPY_SLAB_BINS",
+    "VICTORY_COPY_SLAB_REUSE",
+    "VICTORY_BIND_SPARE_TRIM",
+    "VICTORY_IDLE_INDIRECT_CAP_MB",
+    "VICTORY_ASYNC_CLOSE",
+    "VICTORY_CBV_SCRATCH_REUSE",
+    "VICTORY_SECONDARY_MIP_BIAS",
+    "VICTORY_SHADOW_SLABS",
+    "VICTORY_COPY_SLAB",
+    "VICTORY_DEFER_LISTS",
+    "VICTORY_ALLOCATOR_RESETS",
     "VICTORY_KEEP_DRAWN_PIPELINES",
     "VICTORY_KEEP_WORLD_LOAD",
     "VICTORY_KEPT_MIPS_MB",
@@ -176,7 +188,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "VICTORY_XESS_FG",
     // Input and prompts. Keep these exact so an unrelated new switch
     // still participates in the identity by default.
-
     "VICTORY_NO_TEARING",
     "VICTORY_PERF_OVERLAY",
     "VICTORY_PANEL_SCALE",
@@ -228,7 +239,6 @@ const RUNTIME_ONLY: &[&str] = &[
     "VICTORY_MMCSS_RELAY",
     "VICTORY_ALIAS_TILED",
     "VICTORY_LATEWARP_PATH",
-
     "VICTORY_INPUT_SCRIPT",
     "VICTORY_CONTROLS",
     "VICTORY_PROMPTS",
@@ -324,7 +334,9 @@ pub(crate) enum Mode {
 }
 
 /// The words `VICTORY_WARM_MANIFEST` takes.
-const WORDS: [&str; 9] = ["0", "off", "false", "no", "1", "on", "true", "yes", "verify"];
+const WORDS: [&str; 9] = [
+    "0", "off", "false", "no", "1", "on", "true", "yes", "verify",
+];
 
 /// `VICTORY_WARM_MANIFEST`'s mode: on unless an off word or `verify`; a value
 /// that is none of [`WORDS`] warns and is on.
@@ -424,7 +436,9 @@ pub(crate) fn load() {
         return;
     }
     let generation = victory_shader::emit::settings_generation();
-    let Some(identity) = identity_now(dir) else { return };
+    let Some(identity) = identity_now(dir) else {
+        return;
+    };
     let (loaded, found) = load_from(dir, identity, mode);
     if generation != loaded.generation || !crate::shader_cache::check_warm_index() {
         return;
@@ -443,7 +457,12 @@ pub(crate) fn load() {
             "pipeline warm manifest: loaded, pipelines with a blob on disk are passed over undescribed"
         );
     } else {
-        tracing::info!(file = found, ?mode, ms, "pipeline warm manifest: no entries");
+        tracing::info!(
+            file = found,
+            ?mode,
+            ms,
+            "pipeline warm manifest: no entries"
+        );
     }
 }
 
@@ -478,7 +497,10 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
         }
         Err(reason) => (Entries::new(), reason),
     };
-    let state = Mutex::new(State { entries, dirty: false });
+    let state = Mutex::new(State {
+        entries,
+        dirty: false,
+    });
     let loaded = Loaded {
         generation: victory_shader::emit::settings_generation(),
         mode,
@@ -492,7 +514,8 @@ fn load_from(dir: &Path, identity: [u8; IDENTITY], mode: Mode) -> (Loaded, &'sta
 
 fn active() -> Option<&'static Loaded> {
     MANIFEST.get().filter(|loaded| {
-        loaded.generation == victory_shader::emit::settings_generation() && crate::shader_cache::warm_index_allowed()
+        loaded.generation == victory_shader::emit::settings_generation()
+            && crate::shader_cache::warm_index_allowed()
     })
 }
 
@@ -533,13 +556,17 @@ fn described_into(entries: &mut Entries, key: &str, name: Option<&str>, run_own:
 
 /// Puts `key`'s `name` in `entries`; whether that changed them.
 fn note_into(entries: &mut Entries, key: &str, name: &str) -> bool {
-    let (Some(key), Some(name)) = (hex16(key), hex16(name)) else { return false };
+    let (Some(key), Some(name)) = (hex16(key), hex16(name)) else {
+        return false;
+    };
     entries.insert(key, name) != Some(name)
 }
 
 /// Drops the entry of the title pipeline with `key`.
 pub(crate) fn forget(key: &str) {
-    let (Some(loaded), Some(key)) = (active(), hex16(key)) else { return };
+    let (Some(loaded), Some(key)) = (active(), hex16(key)) else {
+        return;
+    };
     let mut state = state(loaded);
     if state.entries.remove(&key).is_some() {
         state.dirty = true;
@@ -617,7 +644,10 @@ fn decode(bytes: &[u8], identity: &[u8; IDENTITY]) -> Option<Entries> {
     let (body, digest) = bytes.split_last_chunk::<{ blake3::OUT_LEN }>()?;
     let (header, payload) = body.split_first_chunk::<HEADER>()?;
     let (records, tail) = payload.as_chunks::<RECORD>();
-    if !matches_header(header, identity) || !tail.is_empty() || blake3::hash(body).as_bytes() != digest {
+    if !matches_header(header, identity)
+        || !tail.is_empty()
+        || blake3::hash(body).as_bytes() != digest
+    {
         return None;
     }
     let mut entries = Entries::with_capacity(records.len());
@@ -685,17 +715,28 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// older formats, temporary files, links or a file whose header doesn't match.
 fn trim_manifests(current: &Path) {
     let Some(dir) = current.parent() else { return };
-    let Ok(files) = std::fs::read_dir(dir) else { return };
-    let mut others: Vec<_> = files.flatten().filter_map(|file| {
-        let name = file.file_name();
-        let hex = name.to_str()?.strip_prefix(FILE_PREFIX)?.strip_suffix(".bin")?;
-        let identity = *blake3::Hash::from_hex(hex).ok()?.as_bytes();
-        let path = file.path();
-        if path == current || path != manifest_path(dir, &identity) || !file.file_type().ok()?.is_file() {
-            return None;
-        }
-        Some((file.metadata().ok()?.modified().ok()?, path, identity))
-    }).collect();
+    let Ok(files) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut others: Vec<_> = files
+        .flatten()
+        .filter_map(|file| {
+            let name = file.file_name();
+            let hex = name
+                .to_str()?
+                .strip_prefix(FILE_PREFIX)?
+                .strip_suffix(".bin")?;
+            let identity = *blake3::Hash::from_hex(hex).ok()?.as_bytes();
+            let path = file.path();
+            if path == current
+                || path != manifest_path(dir, &identity)
+                || !file.file_type().ok()?.is_file()
+            {
+                return None;
+            }
+            Some((file.metadata().ok()?.modified().ok()?, path, identity))
+        })
+        .collect();
     if others.len() < KEEP_MANIFESTS {
         return;
     }
@@ -703,7 +744,9 @@ fn trim_manifests(current: &Path) {
     let mut kept = 1;
     for (modified, path, identity) in others.into_iter().rev() {
         let mut header = [0; HEADER];
-        if File::open(&path).and_then(|mut f| f.read_exact(&mut header)).is_err()
+        if File::open(&path)
+            .and_then(|mut f| f.read_exact(&mut header))
+            .is_err()
             || !matches_header(&header, &identity)
         {
             continue;
@@ -713,7 +756,9 @@ fn trim_manifests(current: &Path) {
             continue;
         }
         // Another process may have replaced this manifest during the scan.
-        if std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.modified().ok() == Some(modified)) {
+        if std::fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_file() && m.modified().ok() == Some(modified))
+        {
             let _ = std::fs::remove_file(path);
         }
     }
@@ -784,7 +829,15 @@ impl Parts {
         part(&self.exe);
         part(&self.translation);
         let postfx = self.postfx;
-        part(&[postfx.vignette, postfx.gradient, postfx.dof, postfx.heat_haze].map(u8::from));
+        part(
+            &[
+                postfx.vignette,
+                postfx.gradient,
+                postfx.dof,
+                postfx.heat_haze,
+            ]
+            .map(u8::from),
+        );
         part(&[u8::from(self.diagnostics)]);
         part(&self.replacements);
         part(self.samplers);
@@ -866,7 +919,10 @@ fn module(name: &str) -> Vec<u8> {
     let mut path = vec![0u16; ROOM];
     // SAFETY: a module's handle and a buffer of the length given.
     let length = unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), ROOM as u32) } as usize;
-    let Some(path) = path.get(..length).filter(|p| !p.is_empty() && p.len() < ROOM) else {
+    let Some(path) = path
+        .get(..length)
+        .filter(|p| !p.is_empty() && p.len() < ROOM)
+    else {
         out.extend_from_slice(b": no path");
         return out;
     };
@@ -909,7 +965,12 @@ fn affects_blobs(key: &OsStr) -> bool {
 fn blob_env(vars: impl Iterator<Item = (OsString, OsString)>) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut env: Vec<_> = vars
         .filter(|(key, _)| affects_blobs(key))
-        .map(|(key, value)| (key.as_encoded_bytes().to_vec(), value.as_encoded_bytes().to_vec()))
+        .map(|(key, value)| {
+            (
+                key.as_encoded_bytes().to_vec(),
+                value.as_encoded_bytes().to_vec(),
+            )
+        })
         .collect();
     env.sort();
     env
@@ -950,7 +1011,10 @@ mod tests {
             diagnostics: false,
             replacements: [3; 32],
             samplers: b"title places",
-            modules: [b"d3d12.dll: C:/w/d3d12.dll".to_vec(), b"D3D12Core.dll: not loaded".to_vec()],
+            modules: [
+                b"d3d12.dll: C:/w/d3d12.dll".to_vec(),
+                b"D3D12Core.dll: not loaded".to_vec(),
+            ],
             env: vec![(b"VICTORY_X".to_vec(), b"1".to_vec())],
         }
     }
@@ -968,7 +1032,10 @@ mod tests {
         assert_eq!(with_bits(0b101), with_bits(0b101));
         let mut wave = settings.clone();
         wave.max_wave ^= 32;
-        assert_ne!(translation_settings_for(&settings), translation_settings_for(&wave));
+        assert_ne!(
+            translation_settings_for(&settings),
+            translation_settings_for(&wave)
+        );
     }
 
     #[test]
@@ -987,10 +1054,16 @@ mod tests {
             ("samplers refused", |p| p.samplers = b"this run's places"),
             ("samplers unordered", |p| p.samplers = b"unordered"),
             ("d3d12", |p| p.modules[0].push(b'!')),
-            ("d3d12core", |p| p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()),
+            ("d3d12core", |p| {
+                p.modules[1] = b"D3D12Core.dll: C:/w/D3D12Core.dll".to_vec()
+            }),
             ("env value", |p| p.env[0].1 = b"2".to_vec()),
-            ("env added", |p| p.env.push((b"VKD3D_CONFIG".to_vec(), b"fault".to_vec()))),
-            ("env split", |p| p.env[0] = (b"VICTORY_X1".to_vec(), Vec::new())),
+            ("env added", |p| {
+                p.env.push((b"VKD3D_CONFIG".to_vec(), b"fault".to_vec()))
+            }),
+            ("env split", |p| {
+                p.env[0] = (b"VICTORY_X1".to_vec(), Vec::new())
+            }),
         ];
         let base = parts().identity();
         assert_eq!(base, parts().identity(), "deterministic");
@@ -998,27 +1071,76 @@ mod tests {
         for (name, flip) in flips {
             let mut p = parts();
             flip(&mut p);
-            assert!(seen.insert(p.identity()), "{name} did not change the identity");
+            assert!(
+                seen.insert(p.identity()),
+                "{name} did not change the identity"
+            );
         }
     }
 
     #[test]
     fn the_environment_leaves_out_runtime_knobs() {
         let vars = [
-            "VICTORY_LOADED_DETILE", "VICTORY_SDL", "VICTORY_HDR_PAPER_WHITE", "VICTORY_HDR_MAX_NITS",
-            "VICTORY_UPLOAD_ARENA_SHARED", "VICTORY_UPLOAD_ARENA_AHEAD", "VICTORY_HEAP_GROW_ONE", "VICTORY_UPLOAD_HEAP_RETAIN",
-            "VICTORY_ASYNC_RESIDENT", "VICTORY_MIPS_READ_POOL", "VICTORY_TEXTURE_ALLOC_INFO_CACHE", "VICTORY_TEXHEAP_FAST_SEARCH",
-            "VICTORY_CARD_HEAP_MB", "VICTORY_TEX_BLOCK_MB", "VICTORY_COMPACT_TIMING", "VICTORY_COMPACT_TEXTURES",
-            "VICTORY_PRELOAD", "VICTORY_PRELOAD_FLUSH_S", "VICTORY_KEEP_GRAPHICS_PIPELINES", "VICTORY_KEEP_DRAWN_PIPELINES",
-            "VICTORY_KEEP_WORLD_LOAD", "VICTORY_QUAD_PREWARM", "VICTORY_QUAD_VARIANT_WAIT", "VICTORY_PIPELINE_BLOBS_MEMORY_MB",
-            "VICTORY_PIPELINE_WAIT_MS", "VICTORY_PIPELINE_HOLD_PRIORITY", "VICTORY_WORKER_STACK_MB", "VICTORY_LOG",
-            "VICTORY_LOG_FILE", "VICTORY_CARD_TIMES", "VICTORY_WARM_MANIFEST", "VICTORY_HIDE_PIPELINE_BANNER",
-            "VICTORY_GAME_LANGUAGE", "VICTORY_WEATHER_FIX", "VICTORY_RAIN_FIX", "VICTORY_VSYNC", "VICTORY_NO_TEARING", "victory_log", "PATH", "LARPX",
-            "VICTORY_SHADER_REPLACE", "VKD3D_CONFIG", "VICTORY_PRELOADX", "Larp_Pipeline_Blobs",
+            "VICTORY_LOADED_DETILE",
+            "VICTORY_SDL",
+            "VICTORY_HDR_PAPER_WHITE",
+            "VICTORY_HDR_MAX_NITS",
+            "VICTORY_UPLOAD_ARENA_SHARED",
+            "VICTORY_UPLOAD_ARENA_AHEAD",
+            "VICTORY_HEAP_GROW_ONE",
+            "VICTORY_UPLOAD_HEAP_RETAIN",
+            "VICTORY_ASYNC_RESIDENT",
+            "VICTORY_MIPS_READ_POOL",
+            "VICTORY_TEXTURE_ALLOC_INFO_CACHE",
+            "VICTORY_TEXHEAP_FAST_SEARCH",
+            "VICTORY_CARD_HEAP_MB",
+            "VICTORY_TEX_BLOCK_MB",
+            "VICTORY_COMPACT_TIMING",
+            "VICTORY_COMPACT_TEXTURES",
+            "VICTORY_PRELOAD",
+            "VICTORY_PRELOAD_FLUSH_S",
+            "VICTORY_KEEP_GRAPHICS_PIPELINES",
+            "VICTORY_KEEP_DRAWN_PIPELINES",
+            "VICTORY_KEEP_WORLD_LOAD",
+            "VICTORY_QUAD_PREWARM",
+            "VICTORY_QUAD_VARIANT_WAIT",
+            "VICTORY_PIPELINE_BLOBS_MEMORY_MB",
+            "VICTORY_PIPELINE_WAIT_MS",
+            "VICTORY_PIPELINE_HOLD_PRIORITY",
+            "VICTORY_WORKER_STACK_MB",
+            "VICTORY_LOG",
+            "VICTORY_LOG_FILE",
+            "VICTORY_CARD_TIMES",
+            "VICTORY_WARM_MANIFEST",
+            "VICTORY_HIDE_PIPELINE_BANNER",
+            "VICTORY_GAME_LANGUAGE",
+            "VICTORY_WEATHER_FIX",
+            "VICTORY_RAIN_FIX",
+            "VICTORY_VSYNC",
+            "VICTORY_NO_TEARING",
+            "victory_log",
+            "PATH",
+            "LARPX",
+            "VICTORY_SHADER_REPLACE",
+            "VKD3D_CONFIG",
+            "VICTORY_PRELOADX",
+            "Larp_Pipeline_Blobs",
         ];
-        let env = blob_env(vars.iter().rev().map(|k| (OsString::from(k), OsString::from("v"))));
+        let env = blob_env(
+            vars.iter()
+                .rev()
+                .map(|k| (OsString::from(k), OsString::from("v"))),
+        );
         let names: Vec<&[u8]> = env.iter().map(|(k, _)| k.as_slice()).collect();
-        assert_eq!(names, [&b"VICTORY_PRELOADX"[..], b"VICTORY_SHADER_REPLACE", b"Larp_Pipeline_Blobs", b"VKD3D_CONFIG"]);
+        assert_eq!(
+            names,
+            [
+                &b"VICTORY_PRELOADX"[..],
+                b"VICTORY_SHADER_REPLACE",
+                b"Larp_Pipeline_Blobs",
+                b"VKD3D_CONFIG"
+            ]
+        );
     }
 
     #[test]
@@ -1026,7 +1148,9 @@ mod tests {
         let base = parts();
         let with = |key: &str, value: &str| {
             let mut changed = base.clone();
-            changed.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+            changed.env.extend(blob_env(
+                [(OsString::from(key), OsString::from(value))].into_iter(),
+            ));
             changed.identity()
         };
         let absent = base.identity();
@@ -1042,66 +1166,175 @@ mod tests {
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         let with = |key: &str| {
             let mut changed = base.clone();
-            changed.env.extend(blob_env([(OsString::from(key), OsString::from("1"))].into_iter()));
+            changed.env.extend(blob_env(
+                [(OsString::from(key), OsString::from("1"))].into_iter(),
+            ));
             decode(&bytes, &changed.identity())
         };
         for key in [
-            "VICTORY_LOADED_DETILE", "VICTORY_SDL", "VICTORY_HDR_PAPER_WHITE", "VICTORY_HDR_MAX_NITS", "VICTORY_HDR_REFRESH",
-            "VICTORY_DESC_STATS", "VICTORY_NO_TEARING", "VICTORY_PERF_OVERLAY", "VICTORY_PANEL_SCALE", "VICTORY_OVERLAY_THEME", "VICTORY_DLSS_PRESET",
-            "VICTORY_XESS_FG", "Larp_Input_Script", "VICTORY_PROMPTS", "VICTORY_MNK_BINDINGS", "VICTORY_DS_TRIGGERS",
-            "VICTORY_DS_TRIGGER_STRENGTH", "VICTORY_DS_TRIGGER_RUMBLE", "VICTORY_DS_HAPTICS", "VICTORY_DS_LIGHTBAR",
-            "VICTORY_DS_TOUCHPAD", "VICTORY_DS_SDL", "VICTORY_OWNED", "VICTORY_DSTORAGE_CACHE_GB", "VICTORY_DSTORAGE_PRIORITY",
-            "VICTORY_SUBRENDER_WORKERS", "VICTORY_ADAPTIVE_MIP_LIMITS",
-            "VICTORY_ASYNC_COMPUTE", "VICTORY_HOST_RAM_FLOOR_MB", "VICTORY_RECORD_PRIORITY", "VICTORY_TEXTURE_AT_CACHE",
-            "VICTORY_TITLE_PRIORITY_MAX", "VICTORY_CORES", "VICTORY_AUDIO_CORES", "VICTORY_AUDIO_LOGICAL_CAP",
-            "VICTORY_AUDIO_MMCSS", "VICTORY_AUDIO_TIMING",
-            "VICTORY_MIXER_CADENCE", "VICTORY_PIPELINE_RECOVERY", "VICTORY_RAIN_FIX",
-            "VICTORY_PIPELINE_WORKERS", "VICTORY_IN_WORLD_PIPELINE_WORKERS", "VICTORY_PRELOAD_THREADS", "VICTORY_PRELOAD_CPU",
-            "VICTORY_CONTROLS", "VICTORY_NV_COMPILER_PRIO", "VICTORY_LAZY_PIPELINES", "VICTORY_LAZY_DRAWN_REPLAY",
-            "VICTORY_CUT_PSO_PRELOAD", "VICTORY_WARM_SIBLINGS",
-            "VICTORY_DATA_DIR", "VICTORY_TILES_AFTER_COPIES", "VICTORY_COMPILER_GUARD", "VICTORY_AMD_FAST_FP",
-            "VICTORY_SHADOW_SLABS", "VICTORY_COPY_SLAB", "VICTORY_DEFER_LISTS", "VICTORY_ALLOCATOR_RESETS",
-            "VICTORY_DLSS_BIAS_MASK", "VICTORY_ALIAS_SHARE", "VICTORY_ALIAS_OWN", "VICTORY_ALIAS_WHOLE", "VICTORY_ALIAS_SHARE_MIN",
+            "VICTORY_LOADED_DETILE",
+            "VICTORY_SDL",
+            "VICTORY_HDR_PAPER_WHITE",
+            "VICTORY_HDR_MAX_NITS",
+            "VICTORY_HDR_REFRESH",
+            "VICTORY_DESC_STATS",
+            "VICTORY_NO_TEARING",
+            "VICTORY_PERF_OVERLAY",
+            "VICTORY_PANEL_SCALE",
+            "VICTORY_OVERLAY_THEME",
+            "VICTORY_DLSS_PRESET",
+            "VICTORY_XESS_FG",
+            "Larp_Input_Script",
+            "VICTORY_PROMPTS",
+            "VICTORY_MNK_BINDINGS",
+            "VICTORY_DS_TRIGGERS",
+            "VICTORY_DS_TRIGGER_STRENGTH",
+            "VICTORY_DS_TRIGGER_RUMBLE",
+            "VICTORY_DS_HAPTICS",
+            "VICTORY_DS_LIGHTBAR",
+            "VICTORY_DS_TOUCHPAD",
+            "VICTORY_DS_SDL",
+            "VICTORY_OWNED",
+            "VICTORY_DSTORAGE_CACHE_GB",
+            "VICTORY_DSTORAGE_PRIORITY",
+            "VICTORY_SUBRENDER_WORKERS",
+            "VICTORY_ADAPTIVE_MIP_LIMITS",
+            "VICTORY_ASYNC_COMPUTE",
+            "VICTORY_HOST_RAM_FLOOR_MB",
+            "VICTORY_RECORD_PRIORITY",
+            "VICTORY_TEXTURE_AT_CACHE",
+            "VICTORY_TITLE_PRIORITY_MAX",
+            "VICTORY_CORES",
+            "VICTORY_AUDIO_CORES",
+            "VICTORY_AUDIO_LOGICAL_CAP",
+            "VICTORY_AUDIO_MMCSS",
+            "VICTORY_AUDIO_TIMING",
+            "VICTORY_MIXER_CADENCE",
+            "VICTORY_PIPELINE_RECOVERY",
+            "VICTORY_RAIN_FIX",
+            "VICTORY_PIPELINE_WORKERS",
+            "VICTORY_IN_WORLD_PIPELINE_WORKERS",
+            "VICTORY_PRELOAD_THREADS",
+            "VICTORY_PRELOAD_CPU",
+            "VICTORY_CONTROLS",
+            "VICTORY_NV_COMPILER_PRIO",
+            "VICTORY_LAZY_PIPELINES",
+            "VICTORY_LAZY_DRAWN_REPLAY",
+            "VICTORY_CUT_PSO_PRELOAD",
+            "VICTORY_WARM_SIBLINGS",
+            "VICTORY_DATA_DIR",
+            "VICTORY_TILES_AFTER_COPIES",
+            "VICTORY_COMPILER_GUARD",
+            "VICTORY_AMD_FAST_FP",
+            "VICTORY_SHADOW_SLABS",
+            "VICTORY_COPY_SLAB",
+            "VICTORY_DEFER_LISTS",
+            "VICTORY_ALLOCATOR_RESETS",
+            "VICTORY_DLSS_BIAS_MASK",
+            "VICTORY_ALIAS_SHARE",
+            "VICTORY_ALIAS_OWN",
+            "VICTORY_ALIAS_WHOLE",
+            "VICTORY_ALIAS_SHARE_MIN",
             "VICTORY_GUARD_RT_DISPATCH",
-            "VICTORY_THIN_STREAM_YIELD", "VICTORY_THIN_THREADS", "VICTORY_THIN_EARLY_PRIORITY", "VICTORY_THIN_LARGEST_FIRST", "VICTORY_THIN_TRACE_MS",
-            "VICTORY_DRIVER_CACHE_TRIM", "VICTORY_KEEP_MIN_FREE_MB", "VICTORY_INFLATE_CACHE_MB", "VICTORY_INFLATE_STATS", "VICTORY_ARENA_KEEP",
-            "VICTORY_CAPTURE", "VICTORY_CAPTURE_FULLRES", "VICTORY_CAPTURE_WORLD", "VICTORY_CAPTURE_WORLD_EVERY",
+            "VICTORY_THIN_STREAM_YIELD",
+            "VICTORY_THIN_THREADS",
+            "VICTORY_THIN_EARLY_PRIORITY",
+            "VICTORY_THIN_LARGEST_FIRST",
+            "VICTORY_THIN_TRACE_MS",
+            "VICTORY_DRIVER_CACHE_TRIM",
+            "VICTORY_KEEP_MIN_FREE_MB",
+            "VICTORY_INFLATE_CACHE_MB",
+            "VICTORY_INFLATE_STATS",
+            "VICTORY_ARENA_KEEP",
+            "VICTORY_CAPTURE",
+            "VICTORY_CAPTURE_FULLRES",
+            "VICTORY_CAPTURE_WORLD",
+            "VICTORY_CAPTURE_WORLD_EVERY",
             "VICTORY_CAPTURE_FRAMES",
-            "VICTORY_REPLAY_CAPTURE", "VICTORY_REPLAY_AFTER", "VICTORY_REPLAY_LIVE", "VICTORY_REPLAY_UNPACED",
-            "VICTORY_TABLE_REPLAY_CAPTURE", "VICTORY_TABLE_REPLAY_AFTER",
-            "VICTORY_RR_FRESH_FRAMES", "VICTORY_PSO_BIND_TRACE_US", "VICTORY_PSO_PREBIND",
-            "VICTORY_FRAME_RATE", "VICTORY_MEM_LOG", "VICTORY_LOG_FILE",
-            "VICTORY_TRANSITION_RUNS", "VICTORY_COALESCE_LIST_BARRIERS",
-            "VICTORY_DLSS_PATH", "VICTORY_FSR_PATH", "VICTORY_XESS_PATH",
-            "VICTORY_STRIPED_SWEEP", "VICTORY_UPLOAD_TAILS",
-            "VICTORY_DISABLE_ECOQOS", "VICTORY_PROMOTED_STAGE_CACHE",
-            "VICTORY_HEAP_PASS_DEFER_WAIT", "VICTORY_ENTRY_BUSY_DIRECT", "VICTORY_HEAP_SCATTER", "VICTORY_HEAP_GAP",
-            "VICTORY_ASYNC_PRELUDE_SPLIT", "VICTORY_CARD_CLOCK",
-            "VICTORY_DSTORAGE_STORE_ZLIB", "VICTORY_DSTORAGE_ZLIB_CAP_MB", "VICTORY_INFLATE", "VICTORY_DSTORAGE_CACHE_CHECK",
-            "VICTORY_STAGED_MEMO", "VICTORY_TRANSIENT_TABLE_CACHE", "VICTORY_BUNDLE_RECORD_CACHE", "VICTORY_DSP_SIMD", "VICTORY_COALESCE_MIXED_BARRIERS",
-            "VICTORY_TEXEVENT_THREADS", "VICTORY_XMA_SIMD",
-            "VICTORY_SUBRENDER_LPT", "VICTORY_SUBRENDER_FAST_POP", "VICTORY_SUBRENDER_A2_FIRST",
+            "VICTORY_REPLAY_CAPTURE",
+            "VICTORY_REPLAY_AFTER",
+            "VICTORY_REPLAY_LIVE",
+            "VICTORY_REPLAY_UNPACED",
+            "VICTORY_TABLE_REPLAY_CAPTURE",
+            "VICTORY_TABLE_REPLAY_AFTER",
+            "VICTORY_RR_FRESH_FRAMES",
+            "VICTORY_PSO_BIND_TRACE_US",
+            "VICTORY_PSO_PREBIND",
+            "VICTORY_FRAME_RATE",
+            "VICTORY_MEM_LOG",
+            "VICTORY_LOG_FILE",
+            "VICTORY_TRANSITION_RUNS",
+            "VICTORY_COALESCE_LIST_BARRIERS",
+            "VICTORY_DLSS_PATH",
+            "VICTORY_FSR_PATH",
+            "VICTORY_XESS_PATH",
+            "VICTORY_STRIPED_SWEEP",
+            "VICTORY_UPLOAD_TAILS",
+            "VICTORY_DISABLE_ECOQOS",
+            "VICTORY_PROMOTED_STAGE_CACHE",
+            "VICTORY_HEAP_PASS_DEFER_WAIT",
+            "VICTORY_ENTRY_BUSY_DIRECT",
+            "VICTORY_HEAP_SCATTER",
+            "VICTORY_HEAP_GAP",
+            "VICTORY_ASYNC_PRELUDE_SPLIT",
+            "VICTORY_CARD_CLOCK",
+            "VICTORY_DSTORAGE_STORE_ZLIB",
+            "VICTORY_DSTORAGE_ZLIB_CAP_MB",
+            "VICTORY_INFLATE",
+            "VICTORY_DSTORAGE_CACHE_CHECK",
+            "VICTORY_STAGED_MEMO",
+            "VICTORY_TRANSIENT_TABLE_CACHE",
+            "VICTORY_BUNDLE_RECORD_CACHE",
+            "VICTORY_DSP_SIMD",
+            "VICTORY_COALESCE_MIXED_BARRIERS",
+            "VICTORY_TEXEVENT_THREADS",
+            "VICTORY_XMA_SIMD",
+            "VICTORY_SUBRENDER_LPT",
+            "VICTORY_SUBRENDER_FAST_POP",
+            "VICTORY_SUBRENDER_A2_FIRST",
             "VICTORY_SUBRENDER_BOOST_PRIORITY",
-            "VICTORY_LPT_HOIST_DEP", "VICTORY_LPT_DYNAMIC_POP",
-            "VICTORY_LIGHTING_SPLIT", "VICTORY_LIGHTING_SPLIT_3WAY", "VICTORY_LIGHTING_SPLIT_4WAY",
-            "VICTORY_LIGHTING_3WAY_SYNC", "VICTORY_LIGHTING_BOOST", "VICTORY_LIGHTING_PROF",
-            "VICTORY_P11_SPLIT", "VICTORY_RT_PHASE_BOOST",
-            "VICTORY_SEND_AS_PREPARED", "VICTORY_SEND_AS_PREPARED_PARTS", "VICTORY_SEND_AS_PREPARED_MIN_WEIGHT",
+            "VICTORY_LPT_HOIST_DEP",
+            "VICTORY_LPT_DYNAMIC_POP",
+            "VICTORY_LIGHTING_SPLIT",
+            "VICTORY_LIGHTING_SPLIT_3WAY",
+            "VICTORY_LIGHTING_SPLIT_4WAY",
+            "VICTORY_LIGHTING_3WAY_SYNC",
+            "VICTORY_LIGHTING_BOOST",
+            "VICTORY_LIGHTING_PROF",
+            "VICTORY_P11_SPLIT",
+            "VICTORY_RT_PHASE_BOOST",
+            "VICTORY_SEND_AS_PREPARED",
+            "VICTORY_SEND_AS_PREPARED_PARTS",
+            "VICTORY_SEND_AS_PREPARED_MIN_WEIGHT",
             "VICTORY_SEND_AS_PREPARED_MAX_INFLIGHT",
         ] {
             let entries = with(key).unwrap_or_else(|| panic!("{key} invalidated the manifest"));
             assert_eq!(entries.get(&name(1)), Some(&name(2)));
         }
         for key in [
-            "VICTORY_INPUT_SCRIPT_2", "VICTORY_DS_UNKNOWN", "VICTORY_MIP_BIAS", "VICTORY_SHADER_REPLACE", "VICTORY_DLSS_INT8",
-            "VICTORY_MODS_DIR", "VICTORY_NO_MODS", "VICTORY_MNK",
-            "VICTORY_CAPTURE_UNKNOWN", "VICTORY_CAPTURE_WORLD_UNKNOWN", "VICTORY_CAPTUREX",
-            "VICTORY_REPLAY_UNKNOWN", "VICTORY_TABLE_REPLAY_UNKNOWN",
+            "VICTORY_INPUT_SCRIPT_2",
+            "VICTORY_DS_UNKNOWN",
+            "VICTORY_MIP_BIAS",
+            "VICTORY_SHADER_REPLACE",
+            "VICTORY_DLSS_INT8",
+            "VICTORY_MODS_DIR",
+            "VICTORY_NO_MODS",
+            "VICTORY_MNK",
+            "VICTORY_CAPTURE_UNKNOWN",
+            "VICTORY_CAPTURE_WORLD_UNKNOWN",
+            "VICTORY_CAPTUREX",
+            "VICTORY_REPLAY_UNKNOWN",
+            "VICTORY_TABLE_REPLAY_UNKNOWN",
             "VICTORY_FSR_PATH_EXTRA",
-            "VICTORY_MIXER_CADENCE_UNKNOWN", "VICTORY_PIPELINE_RECOVERY_UNKNOWN",
-            "VICTORY_FRAME_RATE_UNKNOWN", "VICTORY_MEM_LOG_UNKNOWN",
+            "VICTORY_MIXER_CADENCE_UNKNOWN",
+            "VICTORY_PIPELINE_RECOVERY_UNKNOWN",
+            "VICTORY_FRAME_RATE_UNKNOWN",
+            "VICTORY_MEM_LOG_UNKNOWN",
             "VICTORY_SEND_AS_PREPARED_UNKNOWN",
-            "VICTORY_MFG_UNLOCKER", "VICTORY_RT", "VICTORY_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
+            "VICTORY_MFG_UNLOCKER",
+            "VICTORY_RT",
+            "VICTORY_AMD_GLASS_PREPASS",
+            "VKD3D_CONFIG",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");
         }
@@ -1112,17 +1345,24 @@ mod tests {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         for key in [
-            "VICTORY_INSTANCE_LIST_GUARD", "VICTORY_NR_DIRECT_LEGACY",
-            "VICTORY_LIGHTING_SPLIT", "VICTORY_P11_SPLIT",
+            "VICTORY_INSTANCE_LIST_GUARD",
+            "VICTORY_NR_DIRECT_LEGACY",
+            "VICTORY_LIGHTING_SPLIT",
+            "VICTORY_P11_SPLIT",
         ] {
             for spelling in [key.to_owned(), key.replace("VICTORY_", "Larp_")] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
                 assert!(affects_blobs(OsStr::new(&format!("{spelling}_EXTRA"))));
                 for value in ["0", "1"] {
                     let mut changed = base.clone();
-                    changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
+                    changed.env.extend(blob_env(
+                        [(OsString::from(&spelling), OsString::from(value))].into_iter(),
+                    ));
                     assert_eq!(base.identity(), changed.identity());
-                    assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                    assert_eq!(
+                        decode(&bytes, &changed.identity()).unwrap().get(&name(1)),
+                        Some(&name(2))
+                    );
                 }
             }
         }
@@ -1134,18 +1374,30 @@ mod tests {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
         for key in [
-            "VICTORY_PLACE_MOVE", "VICTORY_COPY_ADMIT_RESERVE_MB", "VICTORY_COPY_SLAB_BUDGET", "VICTORY_COPY_SLAB_BINS", "VICTORY_COPY_SLAB_REUSE",
-            "VICTORY_BIND_SPARE_TRIM", "VICTORY_IDLE_INDIRECT_CAP_MB",
-            "VICTORY_ASYNC_CLOSE", "VICTORY_CBV_SCRATCH_REUSE", "VICTORY_SECONDARY_MIP_BIAS",
+            "VICTORY_PLACE_MOVE",
+            "VICTORY_COPY_ADMIT_RESERVE_MB",
+            "VICTORY_COPY_SLAB_BUDGET",
+            "VICTORY_COPY_SLAB_BINS",
+            "VICTORY_COPY_SLAB_REUSE",
+            "VICTORY_BIND_SPARE_TRIM",
+            "VICTORY_IDLE_INDIRECT_CAP_MB",
+            "VICTORY_ASYNC_CLOSE",
+            "VICTORY_CBV_SCRATCH_REUSE",
+            "VICTORY_SECONDARY_MIP_BIAS",
         ] {
             assert!(affects_blobs(OsStr::new(&format!("{key}_EXTRA"))));
             for spelling in [key.to_owned(), key.to_ascii_lowercase()] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
                 for value in ["0", "1", "auto", "dry", "16", "768"] {
                     let mut changed = base.clone();
-                    changed.env.extend(blob_env([(OsString::from(&spelling), OsString::from(value))].into_iter()));
+                    changed.env.extend(blob_env(
+                        [(OsString::from(&spelling), OsString::from(value))].into_iter(),
+                    ));
                     assert_eq!(base.identity(), changed.identity());
-                    assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                    assert_eq!(
+                        decode(&bytes, &changed.identity()).unwrap().get(&name(1)),
+                        Some(&name(2))
+                    );
                 }
             }
         }
@@ -1155,23 +1407,41 @@ mod tests {
     fn rt_memory_settings_preserve_blob_and_manifest_identity() {
         let base = parts();
         let bytes = encode(&base.identity(), vec![(name(1), name(2))]);
-        for key in ["VICTORY_RT_COMPACT_PREBUILT", "VICTORY_RT_COMPACT_MOST", "VICTORY_RT_SLAB_HEAPS"] {
+        for key in [
+            "VICTORY_RT_COMPACT_PREBUILT",
+            "VICTORY_RT_COMPACT_MOST",
+            "VICTORY_RT_SLAB_HEAPS",
+        ] {
             assert!(!affects_blobs(OsStr::new(key)));
             for value in ["0", "1", "256"] {
                 let mut changed = base.clone();
-                changed.env.extend(blob_env([(OsString::from(key), OsString::from(value))].into_iter()));
+                changed.env.extend(blob_env(
+                    [(OsString::from(key), OsString::from(value))].into_iter(),
+                ));
                 assert_eq!(base.identity(), changed.identity());
-                assert_eq!(decode(&bytes, &changed.identity()).unwrap().get(&name(1)), Some(&name(2)));
+                assert_eq!(
+                    decode(&bytes, &changed.identity()).unwrap().get(&name(1)),
+                    Some(&name(2))
+                );
             }
         }
     }
 
     #[test]
     fn runtime_knobs_never_name_a_description_input() {
-        let inputs = victory_shader::SWITCHES.iter().copied().chain(["VICTORY_SHADER_REPLACE", "VICTORY_PIPELINE_BLOBS"]);
+        let inputs = victory_shader::SWITCHES
+            .iter()
+            .copied()
+            .chain(["VICTORY_SHADER_REPLACE", "VICTORY_PIPELINE_BLOBS"]);
         for input in inputs {
-            assert!(affects_blobs(OsStr::new(input)), "{input} is left out of the identity");
-            assert!(!RUNTIME_ONLY.contains(&input), "{input} is listed as runtime-only");
+            assert!(
+                affects_blobs(OsStr::new(input)),
+                "{input} is left out of the identity"
+            );
+            assert!(
+                !RUNTIME_ONLY.contains(&input),
+                "{input} is listed as runtime-only"
+            );
         }
         for knob in RUNTIME_ONLY {
             assert!(!affects_blobs(OsStr::new(knob)), "{knob}");
@@ -1184,7 +1454,10 @@ mod tests {
 
     fn fixture(label: &str) -> io::Result<PathBuf> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("victory-manifest-{label}-{}-{nonce}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "victory-manifest-{label}-{}-{nonce}",
+            std::process::id()
+        ));
         std::fs::create_dir(&dir)?;
         Ok(dir)
     }
@@ -1194,7 +1467,8 @@ mod tests {
         let dir = fixture("shared")?;
         let identity = |mods: &str| {
             let mut p = parts();
-            p.env = blob_env([(OsString::from("VICTORY_MODS_DIR"), OsString::from(mods))].into_iter());
+            p.env =
+                blob_env([(OsString::from("VICTORY_MODS_DIR"), OsString::from(mods))].into_iter());
             p.identity()
         };
         let a = identity("mods/a");
@@ -1204,15 +1478,24 @@ mod tests {
             let (loaded, _) = load_from(&dir, id, Mode::On);
             assert!(state(&loaded).entries.is_empty());
             assert!(flush_loaded(&loaded).is_none());
-            *state(&loaded) = State { entries: Entries::from([(name(1), blob)]), dirty: true };
+            *state(&loaded) = State {
+                entries: Entries::from([(name(1), blob)]),
+                dirty: true,
+            };
             assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
         }
         for (id, blob) in [(a, name(2)), (b, name(3))] {
             let (loaded, _) = load_from(&dir, id, Mode::On);
             let listed = state(&loaded).entries.get(&name(1)).copied();
             assert_eq!(listed, Some(blob));
-            assert_eq!(warm_decision(loaded.mode, true, listed.is_some(), false), Warm::Normal);
-            assert_eq!(warm_decision(loaded.mode, true, listed.is_some(), true), Warm::Skip);
+            assert_eq!(
+                warm_decision(loaded.mode, true, listed.is_some(), false),
+                Warm::Normal
+            );
+            assert_eq!(
+                warm_decision(loaded.mode, true, listed.is_some(), true),
+                Warm::Skip
+            );
             assert!(flush_loaded(&loaded).is_none());
         }
         assert_eq!(std::fs::read_dir(&dir)?.count(), 2);
@@ -1224,7 +1507,10 @@ mod tests {
         let dir = fixture("rollback")?;
         let identity = parts().identity();
         let hex = blake3::Hash::from_bytes(identity).to_hex();
-        let v1_paths = [dir.join("warm-manifest-v1.bin"), dir.join(format!("warm-manifest-v1-{hex}.bin"))];
+        let v1_paths = [
+            dir.join("warm-manifest-v1.bin"),
+            dir.join(format!("warm-manifest-v1-{hex}.bin")),
+        ];
         let mut v1 = b"VICMAN01".to_vec();
         v1.extend_from_slice(&identity);
         v1.extend_from_slice(&name(1));
@@ -1238,7 +1524,10 @@ mod tests {
         assert_eq!(loaded.path, dir.join(format!("warm-manifest-v2-{hex}.bin")));
         assert!(state(&loaded).entries.is_empty());
         assert!(flush_loaded(&loaded).is_none());
-        *state(&loaded) = State { entries: Entries::from([(name(1), name(3))]), dirty: true };
+        *state(&loaded) = State {
+            entries: Entries::from([(name(1), name(3))]),
+            dirty: true,
+        };
         // Block the final rename after the temporary file was written.
         std::fs::create_dir(&loaded.path)?;
         assert!(flush_loaded(&loaded).unwrap().is_err());
@@ -1274,7 +1563,12 @@ mod tests {
         let mut truncated = damaged.clone();
         truncated.drain(HEADER + RECORD..HEADER + 2 * RECORD);
         damaged[HEADER + RECORD + 16] ^= 1;
-        for bytes in [damaged, truncated, vec![0; HEADER - 1], encode(&[8; IDENTITY], vec![(name(1), name(3))])] {
+        for bytes in [
+            damaged,
+            truncated,
+            vec![0; HEADER - 1],
+            encode(&[8; IDENTITY], vec![(name(1), name(3))]),
+        ] {
             std::fs::write(&path, bytes)?;
             let (loaded, found) = load_from(&dir, id, Mode::On);
             assert_eq!(found, "invalid manifest");
@@ -1282,10 +1576,16 @@ mod tests {
             let listed = state(&loaded).entries.contains_key(&name(1));
             assert_eq!(warm_decision(loaded.mode, true, listed, true), Warm::Normal);
             assert!(flush_loaded(&loaded).is_none());
-            *state(&loaded) = State { entries: Entries::from([(name(1), name(4))]), dirty: true };
+            *state(&loaded) = State {
+                entries: Entries::from([(name(1), name(4))]),
+                dirty: true,
+            };
             assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
             let (recovered, _) = load_from(&dir, id, Mode::On);
-            assert_eq!(state(&recovered).entries, Entries::from([(name(1), name(4))]));
+            assert_eq!(
+                state(&recovered).entries,
+                Entries::from([(name(1), name(4))])
+            );
             assert!(flush_loaded(&recovered).is_none());
         }
         std::fs::remove_dir_all(dir)
@@ -1299,7 +1599,10 @@ mod tests {
         for i in 1..=KEEP_MANIFESTS + 1 {
             std::fs::write(old(i), encode(&[i as u8; IDENTITY], vec![]))?;
             let time = UNIX_EPOCH + Duration::from_secs(1_700_000_000 + i as u64 * 60);
-            File::options().write(true).open(old(i))?.set_modified(time)?;
+            File::options()
+                .write(true)
+                .open(old(i))?
+                .set_modified(time)?;
         }
         let hex = blake3::Hash::from_bytes([92; IDENTITY]).to_hex();
         let untouched = [
@@ -1310,7 +1613,10 @@ mod tests {
         ];
         for path in &untouched {
             std::fs::write(path, encode(&[92; IDENTITY], vec![]))?;
-            File::options().write(true).open(path)?.set_modified(UNIX_EPOCH + Duration::from_secs(1_600_000_000))?;
+            File::options()
+                .write(true)
+                .open(path)?
+                .set_modified(UNIX_EPOCH + Duration::from_secs(1_600_000_000))?;
         }
         std::fs::create_dir(old(93))?;
         // The oldest file is still in use, without any new entries to save.
@@ -1332,17 +1638,24 @@ mod tests {
     #[test]
     fn manifest_only_checkpoint_retries_after_a_write_error() -> io::Result<()> {
         let nonce = std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos();
-        let dir = std::env::temp_dir().join(format!("victory-checkpoint-{}-{nonce}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("victory-checkpoint-{}-{nonce}", std::process::id()));
         let entries = Entries::from([(name(1), name(2))]);
         let (loaded, _) = load_from(&dir, [7; IDENTITY], Mode::On);
-        *state(&loaded) = State { entries: entries.clone(), dirty: true };
+        *state(&loaded) = State {
+            entries: entries.clone(),
+            dirty: true,
+        };
         // A file in the directory's place forces a real failed write.
         std::fs::write(&dir, b"occupied")?;
         assert!(flush_loaded(&loaded).unwrap().is_err());
         assert!(state(&loaded).dirty);
         std::fs::remove_file(&dir)?;
         assert_eq!(flush_loaded(&loaded).unwrap()?, 1);
-        assert_eq!(decode(&std::fs::read(&loaded.path)?, &loaded.identity), Some(entries));
+        assert_eq!(
+            decode(&std::fs::read(&loaded.path)?, &loaded.identity),
+            Some(entries)
+        );
         assert!(!state(&loaded).dirty);
         assert!(flush_loaded(&loaded).is_none());
         std::fs::remove_file(&loaded.path)?;
@@ -1360,7 +1673,10 @@ mod tests {
         assert_eq!(digest, blake3::hash(body).as_bytes());
         let expected: Entries = entries.iter().copied().collect();
         assert_eq!(decode(&bytes, &identity), Some(expected));
-        assert_eq!(bytes, encode(&identity, entries.iter().rev().copied().collect()));
+        assert_eq!(
+            bytes,
+            encode(&identity, entries.iter().rev().copied().collect())
+        );
         assert_eq!(decode(&bytes, &[8u8; IDENTITY]), None);
         let empty = encode(&identity, vec![]);
         assert_eq!(decode(&empty, &identity), Some(Entries::new()));
@@ -1370,7 +1686,11 @@ mod tests {
         write_whole(&path, &bytes)?;
         write_whole(&path, &empty)?;
         assert_eq!(std::fs::read(&path)?, empty);
-        assert_eq!(std::fs::read_dir(&dir)?.count(), 1, "no temporary file left");
+        assert_eq!(
+            std::fs::read_dir(&dir)?.count(),
+            1,
+            "no temporary file left"
+        );
         std::fs::remove_dir_all(dir)
     }
 
@@ -1419,7 +1739,10 @@ mod tests {
         assert_eq!(hex16(key).map(|b| to_hex(&b)).as_deref(), Some(key));
         let mut entries = Entries::new();
         assert!(note_into(&mut entries, key, name));
-        assert!(!note_into(&mut entries, key, name), "the same entry is no change");
+        assert!(
+            !note_into(&mut entries, key, name),
+            "the same entry is no change"
+        );
         for bad in [
             "",
             "abc",
@@ -1474,7 +1797,15 @@ mod tests {
         }
         assert_eq!(mode(Some("verify")), Mode::Verify);
         assert_eq!(mode(Some(" Verify")), Mode::Verify);
-        for on in [None, Some("1"), Some(""), Some(" "), Some("on"), Some("TRUE"), Some("yes")] {
+        for on in [
+            None,
+            Some("1"),
+            Some(""),
+            Some(" "),
+            Some("on"),
+            Some("TRUE"),
+            Some("yes"),
+        ] {
             assert_eq!(mode(on), Mode::On, "{on:?}");
         }
         for bogus in ["2", "disabled", "verify-all", "\"0\""] {

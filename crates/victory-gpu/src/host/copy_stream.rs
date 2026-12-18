@@ -22,7 +22,9 @@ fn linear(n: usize, upload: &impl Fn(usize) -> Upload) -> bool {
     let mut previous = None;
     for index in 0..n {
         let c = upload(index);
-        let Some(end) = c.at.checked_add(c.len) else { return false };
+        let Some(end) = c.at.checked_add(c.len) else {
+            return false;
+        };
         if c.len == 0 || previous.is_some_and(|(to, end)| c.to < to || (c.to == to && c.at < end)) {
             return false;
         }
@@ -38,7 +40,9 @@ fn interleaved(n: usize, upload: &impl Fn(usize) -> Upload) -> bool {
     let mut used = 0;
     for index in 0..n {
         let c = upload(index);
-        let Some(end) = c.at.checked_add(c.len) else { return false };
+        let Some(end) = c.at.checked_add(c.len) else {
+            return false;
+        };
         if c.len == 0 {
             return false;
         }
@@ -59,19 +63,31 @@ fn interleaved(n: usize, upload: &impl Fn(usize) -> Upload) -> bool {
 }
 
 fn unordered_disjoint(n: usize, upload: &impl Fn(usize) -> Upload) -> Option<Vec<CopySpan>> {
-    if n > 64 { return None; }
+    if n > 64 {
+        return None;
+    }
     let mut ranges = smallvec::SmallVec::<[(usize, u64, usize, u64); 64]>::new();
     for i in 0..n {
         let c = upload(i);
         let end = c.at.checked_add(c.len)?;
-        if c.len == 0 { return None; }
+        if c.len == 0 {
+            return None;
+        }
         ranges.push((c.to, c.at, i, end));
     }
     ranges.sort_unstable();
-    if ranges.windows(2).any(|pair| pair[0].0 == pair[1].0 && pair[0].3 > pair[1].1) {
+    if ranges
+        .windows(2)
+        .any(|pair| pair[0].0 == pair[1].0 && pair[0].3 > pair[1].1)
+    {
         return None;
     }
-    Some(ranges.into_iter().map(|(_, from, copy, to)| CopySpan { copy, from, to }).collect())
+    Some(
+        ranges
+            .into_iter()
+            .map(|(_, from, copy, to)| CopySpan { copy, from, to })
+            .collect(),
+    )
 }
 
 pub(super) fn prepare(n: usize, upload: impl Fn(usize) -> Upload) -> Plan {
@@ -102,10 +118,7 @@ impl Plan {
         copy: impl FnMut(usize, u64, u64, u64),
     ) {
         match self {
-            Self::Direct(n) => emit(
-                (0..*n).map(|i| (i, upload(i))),
-                copy,
-            ),
+            Self::Direct(n) => emit((0..*n).map(|i| (i, upload(i))), copy),
             Self::Spans(spans) => emit(
                 spans.iter().map(|span| {
                     let mut c = upload(span.copy);
@@ -124,7 +137,9 @@ fn emit(
     mut uploads: impl Iterator<Item = (usize, Upload)>,
     mut copy: impl FnMut(usize, u64, u64, u64),
 ) {
-    let Some((mut first, mut current)) = uploads.next() else { return };
+    let Some((mut first, mut current)) = uploads.next() else {
+        return;
+    };
     for (index, next) in uploads {
         if (current.to, current.from, current.class) == (next.to, next.from, next.class)
             && current.at.checked_add(current.len) == Some(next.at)
@@ -148,7 +163,12 @@ mod tests {
     #[test]
     fn unordered_disjoint_uploads_keep_sorted_coalescing_and_overlap_falls_back() {
         let info = |index| Upload {
-            to: 1, from: 2, at: [16, 0, 8][index], offset: [16, 0, 8][index], len: 8, class: 0,
+            to: 1,
+            from: 2,
+            at: [16, 0, 8][index],
+            offset: [16, 0, 8][index],
+            len: 8,
+            class: 0,
         };
         let plan = prepare(3, info);
         assert!(unordered_disjoint(3, &info).is_some());
@@ -156,7 +176,14 @@ mod tests {
         plan.emit(info, |i, at, _, n| sent.push((i, at, n)));
         assert_eq!(sent, [(1, 0, 24)]);
         for len in [0, 9] {
-            assert!(unordered_disjoint(3, &|i| { let mut c = info(i); c.len = len; c }).is_none());
+            assert!(
+                unordered_disjoint(3, &|i| {
+                    let mut c = info(i);
+                    c.len = len;
+                    c
+                })
+                .is_none()
+            );
         }
     }
 
@@ -173,25 +200,52 @@ mod tests {
         let plan = prepare(3, info);
         assert!(matches!(plan, Plan::Direct(3)));
         let mut sent = Vec::new();
-        plan.emit(info, |index, at, offset, len| sent.push((index, at, offset, len)));
+        plan.emit(info, |index, at, offset, len| {
+            sent.push((index, at, offset, len))
+        });
         assert_eq!(sent, [(0, 0, 0, 8), (2, 8, 8, 4)]);
     }
 
     #[test]
     fn interleaved_matches_span_planner() {
-        let mut v: Vec<_> = (0..64).map(|i| Upload { to: i % 4, from: i % 7, at: (i/4*32) as u64, offset: (i*32) as u64, len: 16, class: i % 3 }).collect();
-        fn image(v: &[Upload], plan: Plan) -> std::collections::BTreeMap<(usize,u64),(usize,u64,usize)> {
+        let mut v: Vec<_> = (0..64)
+            .map(|i| Upload {
+                to: i % 4,
+                from: i % 7,
+                at: (i / 4 * 32) as u64,
+                offset: (i * 32) as u64,
+                len: 16,
+                class: i % 3,
+            })
+            .collect();
+        fn image(
+            v: &[Upload],
+            plan: Plan,
+        ) -> std::collections::BTreeMap<(usize, u64), (usize, u64, usize)> {
             let mut bytes = std::collections::BTreeMap::new();
-            plan.emit(|i| Upload { ..v[i] }, |i, at, off, n| {
-                for k in 0..n { bytes.insert((v[i].to, at+k), (v[i].from, off+k, v[i].class)); }
-            });
+            plan.emit(
+                |i| Upload { ..v[i] },
+                |i, at, off, n| {
+                    for k in 0..n {
+                        bytes.insert((v[i].to, at + k), (v[i].from, off + k, v[i].class));
+                    }
+                },
+            );
             bytes
         }
         for overlap in [false, true] {
-            if overlap { v[4].at = 15; }
+            if overlap {
+                v[4].at = 15;
+            }
             let plan = prepare(v.len(), |i| Upload { ..v[i] });
             assert_eq!(matches!(plan, Plan::Direct(_)), !overlap);
-            assert_eq!(image(&v, plan), image(&v, Plan::Spans(copy_spans(v.iter().map(|c| (c.to, c.at, c.len))))));
+            assert_eq!(
+                image(&v, plan),
+                image(
+                    &v,
+                    Plan::Spans(copy_spans(v.iter().map(|c| (c.to, c.at, c.len))))
+                )
+            );
         }
     }
 
@@ -232,27 +286,57 @@ fn synthetic_unordered_upload_planning() {
     use std::hint::black_box;
     use std::time::Instant;
     fn old(n: usize, u: &impl Fn(usize) -> Upload) -> Plan {
-        if linear(n, u) || (n >= 16 && interleaved(n, u)) { Plan::Direct(n) }
-        else { Plan::Spans(copy_spans((0..n).map(|i| { let c = u(i); (c.to, c.at, c.len) }))) }
+        if linear(n, u) || (n >= 16 && interleaved(n, u)) {
+            Plan::Direct(n)
+        } else {
+            Plan::Spans(copy_spans((0..n).map(|i| {
+                let c = u(i);
+                (c.to, c.at, c.len)
+            })))
+        }
     }
     for n in [4usize, 16, 32, 64] {
-        let uploads: Vec<_> = (0..n).map(|i| {
-            let at = ((i * 13 + 3) % n * 32) as u64;
-            Upload { to: 1, from: 2, at, offset: at, len: 16, class: 0 }
-        }).collect();
+        let uploads: Vec<_> = (0..n)
+            .map(|i| {
+                let at = ((i * 13 + 3) % n * 32) as u64;
+                Upload {
+                    to: 1,
+                    from: 2,
+                    at,
+                    offset: at,
+                    len: 16,
+                    class: 0,
+                }
+            })
+            .collect();
         let u = |i: usize| black_box(uploads[i]);
         assert!(unordered_disjoint(n, &u).is_some());
-        let collect = |p: Plan| { let mut v = Vec::new(); p.emit(&u, |i, at, off, len| v.push((i,at,off,len))); v };
+        let collect = |p: Plan| {
+            let mut v = Vec::new();
+            p.emit(&u, |i, at, off, len| v.push((i, at, off, len)));
+            v
+        };
         assert_eq!(collect(old(n, &u)), collect(prepare(n, &u)));
         let iterations = 200_000;
         let run = |candidate| {
             let start = Instant::now();
-            for _ in 0..iterations { black_box(if candidate { prepare(n, &u) } else { old(n, &u) }); }
+            for _ in 0..iterations {
+                black_box(if candidate {
+                    prepare(n, &u)
+                } else {
+                    old(n, &u)
+                });
+            }
             start.elapsed().as_nanos() as f64 / iterations as f64
         };
-        let mut a = vec![]; let mut b=vec![];
-        for _ in 0..5 { a.push(run(false)); b.push(run(true)); }
-        a.sort_by(f64::total_cmp); b.sort_by(f64::total_cmp);
+        let mut a = vec![];
+        let mut b = vec![];
+        for _ in 0..5 {
+            a.push(run(false));
+            b.push(run(true));
+        }
+        a.sort_by(f64::total_cmp);
+        b.sort_by(f64::total_cmp);
         println!("n={n} baseline={:.1} ns candidate={:.1} ns", a[2], b[2]);
     }
 }

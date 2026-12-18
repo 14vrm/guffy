@@ -188,7 +188,12 @@ impl Decoder {
         }
     }
 
-    fn decode(&mut self, packet: &[u8], max_frames: usize, pcm: &mut [f32]) -> Result<usize, String> {
+    fn decode(
+        &mut self,
+        packet: &[u8],
+        max_frames: usize,
+        pcm: &mut [f32],
+    ) -> Result<usize, String> {
         match self {
             Self::Lib(d) => d
                 .decode(packet, max_frames, pcm)
@@ -265,8 +270,12 @@ unsafe impl Send for Job {}
 pub(crate) fn asynchronous() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !cfg!(test) && std::env::var("VICTORY_AUDIO_ASYNC").map_or(true, |v| v.trim() != "0");
-        tracing::info!(on, "audio: Opus decode and DSP convolution on dedicated threads (VICTORY_AUDIO_ASYNC)");
+        let on =
+            !cfg!(test) && std::env::var("VICTORY_AUDIO_ASYNC").map_or(true, |v| v.trim() != "0");
+        tracing::info!(
+            on,
+            "audio: Opus decode and DSP convolution on dedicated threads (VICTORY_AUDIO_ASYNC)"
+        );
         on
     })
 }
@@ -281,16 +290,31 @@ thread_local! {
 }
 
 fn run(job: Job) {
-    let Job { shared, stream, signal, wake_owed, command, slot } = job;
+    let Job {
+        shared,
+        stream,
+        signal,
+        wake_owed,
+        command,
+        slot,
+    } = job;
     // SAFETY: this job owns the unpublished result (see Slot).
     let before = unsafe { slot.result.get().read() };
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         execute(&shared, stream, command, before)
     }));
     let result = ran.unwrap_or_else(|_| {
-        tracing::error!(stream, "audio decoder: a command panicked; stream deactivated");
-        *shared.streams[stream].lock().unwrap_or_else(|e| e.into_inner()) = None;
-        ApuResult { error: E_FAIL, ..before }
+        tracing::error!(
+            stream,
+            "audio decoder: a command panicked; stream deactivated"
+        );
+        *shared.streams[stream]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+        ApuResult {
+            error: E_FAIL,
+            ..before
+        }
     });
     // SAFETY: final access by the sole producer, before publishing done.
     unsafe { slot.result.get().write(result) };
@@ -307,7 +331,9 @@ fn run(job: Job) {
 
 fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) -> ApuResult {
     let mut result = before;
-    let mut decoder = shared.streams[stream].lock().unwrap_or_else(|e| e.into_inner());
+    let mut decoder = shared.streams[stream]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     match command {
         Command::Activate { channels } => {
             tracing::trace!(stream, channels, "Opus stream: activated");
@@ -332,7 +358,11 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
                             S_OK
                         }
                         _ => {
-                            odd("Opus stream: activation refused", stream, format_args!("channels={channels}"));
+                            odd(
+                                "Opus stream: activation refused",
+                                stream,
+                                format_args!("channels={channels}"),
+                            );
                             E_INVALIDARG
                         }
                     }
@@ -341,7 +371,11 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
         }
         Command::Deactivate => {
             if let Some(d) = decoder.take() {
-                shared.spare.lock().unwrap_or_else(|e| e.into_inner()).push(d);
+                shared
+                    .spare
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(d);
             }
         }
         Command::Reset => {
@@ -354,7 +388,11 @@ fn execute(shared: &Shared, stream: usize, command: Command, before: ApuResult) 
             PCM.with_borrow_mut(|pcm| match decoder.as_mut() {
                 Some(d) => process(d, shared.options, &command, pcm, &mut result),
                 None => {
-                    odd("Opus stream: packet for a stream not active", stream, format_args!(""));
+                    odd(
+                        "Opus stream: packet for a stream not active",
+                        stream,
+                        format_args!(""),
+                    );
                     result.error = INVALID_STREAM;
                 }
             });
@@ -585,7 +623,11 @@ fn process(
     let decoded = match decoder.decode(packet, MAX_FRAMES, &mut pcm[..needed]) {
         Ok(n) => n,
         Err(e) => {
-            odd("Opus stream: packet did not decode", command.id.stream as usize, format_args!("bytes={input_length} {e:?}"));
+            odd(
+                "Opus stream: packet did not decode",
+                command.id.stream as usize,
+                format_args!("bytes={input_length} {e:?}"),
+            );
             result.error = BAD_PACKET;
             return;
         }
@@ -716,8 +758,17 @@ fn out_of_order_worker_completion_only_publishes_the_ready_prefix() {
     let connection = unsafe { &*handle };
     let mut jobs = Vec::new();
     for stream in 0..2 {
-        let id = CommandId { kind: NOTIFY, stream, sequence: 1, options: SIGNAL, context: 0 };
-        assert_eq!(enqueue(connection, id, Command::Notify, |_, job| jobs.push(job)), S_OK);
+        let id = CommandId {
+            kind: NOTIFY,
+            stream,
+            sequence: 1,
+            options: SIGNAL,
+            context: 0,
+        };
+        assert_eq!(
+            enqueue(connection, id, Command::Notify, |_, job| jobs.push(job)),
+            S_OK
+        );
     }
     let second = jobs.pop().unwrap();
     std::thread::spawn(move || run(second)).join().unwrap();

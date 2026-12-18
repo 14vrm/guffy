@@ -87,7 +87,9 @@ pub(crate) const COMPUTE: usize = 1;
 /// and sanitized compute barriers) so compute work can overlap graphics on GPU.
 /// Disabled when `VICTORY_ONE_QUEUE=1`.
 pub(crate) fn async_compute() -> bool {
-    if crate::barriers::legacy::enabled() || one() { return false; }
+    if crate::barriers::legacy::enabled() || one() {
+        return false;
+    }
     *ASYNC.get_or_init(|| select_async(true))
 }
 
@@ -100,7 +102,12 @@ pub(crate) fn prefer_direct_compute() {
 }
 
 fn select_async(default: bool) -> bool {
-    let on = match std::env::var("VICTORY_ASYNC_COMPUTE").unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+    let on = match std::env::var("VICTORY_ASYNC_COMPUTE")
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "0" | "off" | "false" | "no" => false,
         "1" | "on" | "true" | "yes" => true,
         _ => default,
@@ -130,7 +137,11 @@ pub(crate) fn allocator_kind(compute_queue: bool) -> usize {
 /// The title's queue kind (`D3D12_COMMAND_LIST_TYPE`: 2 compute) as the
 /// host queue its submissions run on.
 pub(crate) fn for_kind(kind: u32) -> usize {
-    if kind == 2 && !one() { COMPUTE } else { GRAPHICS }
+    if kind == 2 && !one() {
+        COMPUTE
+    } else {
+        GRAPHICS
+    }
 }
 
 /// `VICTORY_ONE_QUEUE=1`: the title's compute queues' submissions run on
@@ -154,7 +165,11 @@ pub(crate) const fn other(queue: usize) -> usize {
 
 /// A host queue's name for the log.
 pub(crate) fn name(queue: usize) -> &'static str {
-    if queue == COMPUTE { "compute" } else { "graphics" }
+    if queue == COMPUTE {
+        "compute"
+    } else {
+        "graphics"
+    }
 }
 
 /// Why a host queue was told to wait for the other ([`waited`]): a value
@@ -205,12 +220,14 @@ static COUNTS: [[std::sync::atomic::AtomicU64; 3 + WHYS]; 2] =
 /// `crate::host`'s `untold` found in the submissions, and those its
 /// `bracketed` found in the other queue's flights.
 #[cfg(feature = "diagnostics")]
-static UNTOLD: [[std::sync::atomic::AtomicU64; 2]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 2];
+static UNTOLD: [[std::sync::atomic::AtomicU64; 2]; 2] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 2];
 /// Diagnostics, since the last report: the graphics queue's waits for
 /// [`WHY_UNTOLD`] asked by a send of the layer's, by the send's kind (the
 /// `SEND_` places).
 #[cfg(feature = "diagnostics")]
-static UNTOLD_SENDS: [std::sync::atomic::AtomicU64; 7] = [const { std::sync::atomic::AtomicU64::new(0) }; 7];
+static UNTOLD_SENDS: [std::sync::atomic::AtomicU64; 7] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 7];
 
 /// The kinds of the layer's sends to the graphics queue that go behind the
 /// compute flights (`crate::host::Host::graphics_send`): the readback
@@ -235,7 +252,8 @@ pub(crate) const SEND_LAYER_PASSES: usize = 6;
 /// and the pairs that both name a copy of memory the GPU owns or a buffer
 /// object.
 #[cfg(feature = "diagnostics")]
-static UNORDERED: [[std::sync::atomic::AtomicU64; 3]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
+static UNORDERED: [[std::sync::atomic::AtomicU64; 3]; 2] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
 /// Diagnostics, since the last report: settles that waited for compute
 /// flights.
 #[cfg(feature = "diagnostics")]
@@ -245,7 +263,8 @@ static SETTLED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 /// those with a wait for earlier work; and those whose first submission
 /// did work besides (not run again).
 #[cfg(feature = "diagnostics")]
-static REPEATS: [[std::sync::atomic::AtomicU64; 3]; 2] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
+static REPEATS: [[std::sync::atomic::AtomicU64; 3]; 2] =
+    [const { [const { std::sync::atomic::AtomicU64::new(0) }; 3] }; 2];
 
 /// A title list is submitted to host queue `queue` again with no reset
 /// since; whether it holds a wait for earlier work, and whether its first
@@ -266,7 +285,8 @@ fn count(queue: usize, at: usize) {
     COUNTS[queue][at].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-static LAST_COMPUTE_FRAME: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+static LAST_COMPUTE_FRAME: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(u64::MAX);
 
 fn recent_compute(frame: u64, last: u64) -> bool {
     frame.checked_sub(last).is_some_and(|age| age <= 4)
@@ -275,9 +295,18 @@ fn recent_compute(frame: u64, last: u64) -> bool {
 /// Expose the upload fence ahead of title work only while compute is active.
 pub(crate) fn split_async_prelude() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| async_compute() && !std::env::var("VICTORY_ASYNC_PRELUDE_SPLIT")
-        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")))
-        && recent_compute(crate::frame::current(), LAST_COMPUTE_FRAME.load(std::sync::atomic::Ordering::Relaxed))
+    *ON.get_or_init(|| {
+        async_compute()
+            && !std::env::var("VICTORY_ASYNC_PRELUDE_SPLIT").is_ok_and(|v| {
+                matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "0" | "off" | "false" | "no"
+                )
+            })
+    }) && recent_compute(
+        crate::frame::current(),
+        LAST_COMPUTE_FRAME.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 #[test]
@@ -291,7 +320,10 @@ fn async_prelude_requires_recent_compute() {
 /// A submission is prepared for host queue `queue`.
 pub(crate) fn submitted(queue: usize) {
     if queue == COMPUTE {
-        LAST_COMPUTE_FRAME.store(crate::frame::current(), std::sync::atomic::Ordering::Relaxed);
+        LAST_COMPUTE_FRAME.store(
+            crate::frame::current(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
     #[cfg(feature = "diagnostics")]
     count(queue, 0);
@@ -386,7 +418,8 @@ pub(crate) const WRITE_NO_LIST: usize = 7;
 /// write); waits for memory values met by a flight's write at a mark
 /// before the flight's end, and at its end.
 #[cfg(feature = "diagnostics")]
-static WRITES: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
+static WRITES: [std::sync::atomic::AtomicU64; 12] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 
 /// A bottom-of-pipe write of the title's, or what became of one (a
 /// `WRITE_` place; diagnostics).
@@ -419,7 +452,9 @@ pub(crate) fn met_at(early: bool) {
 #[cfg(feature = "diagnostics")]
 fn writes_line(frames: f64) {
     use std::sync::atomic::Ordering::Relaxed;
-    let w = WRITES.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
+    let w = WRITES
+        .each_ref()
+        .map(|c| c.swap(0, Relaxed) as f64 / frames);
     tracing::debug!(
         "  bottom-of-pipe writes of the title per frame: values of 32 bits {:.1}, of 64 bits {:.1}, the GPU clock \
          {:.1}, the system clock {:.1}; of the values, {:.1} at memory a value wait has named: their host list \
@@ -447,14 +482,24 @@ fn writes_line(frames: f64) {
 pub(crate) fn line(frames: f64) {
     writes_line(frames);
     use std::sync::atomic::Ordering::Relaxed;
-    let c = COUNTS.each_ref().map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
-    let u = UNORDERED.each_ref().map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
+    let c = COUNTS
+        .each_ref()
+        .map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
+    let u = UNORDERED
+        .each_ref()
+        .map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
     let settled = SETTLED.swap(0, Relaxed) as f64 / frames;
-    let r = REPEATS.each_ref().map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
+    let r = REPEATS
+        .each_ref()
+        .map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
     let (g, k) = (&c[GRAPHICS], &c[COMPUTE]);
     let why = |q: &[f64; 3 + WHYS], why: usize| q[3 + why];
-    let t = UNTOLD.each_ref().map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
-    let sends = UNTOLD_SENDS.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames);
+    let t = UNTOLD
+        .each_ref()
+        .map(|q| q.each_ref().map(|c| c.swap(0, Relaxed) as f64 / frames));
+    let sends = UNTOLD_SENDS
+        .each_ref()
+        .map(|c| c.swap(0, Relaxed) as f64 / frames);
     let untold = |q: usize| {
         format!(
             "{:.1} textures of the submissions told to wait by theirs, taken to a copy layout for a copy back and not \

@@ -22,15 +22,24 @@ mod tests {
     fn defined_no_access_uses_legal_full_scope() {
         for layout in 0..=30 {
             for sync in [SYNC_NONE, SYNC_ALL, 0x200] {
-                assert_eq!(texture_scope(layout, ACCESS_NO_ACCESS, sync), (ACCESS_COMMON, SYNC_ALL));
+                assert_eq!(
+                    texture_scope(layout, ACCESS_NO_ACCESS, sync),
+                    (ACCESS_COMMON, SYNC_ALL)
+                );
             }
         }
     }
 
     #[test]
     fn undefined_keeps_no_access_and_orders_aliases() {
-        assert_eq!(texture_scope(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE), (ACCESS_NO_ACCESS, SYNC_ALL));
-        assert_eq!(texture_scope(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, 0x200), (ACCESS_NO_ACCESS, 0x200));
+        assert_eq!(
+            texture_scope(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, SYNC_NONE),
+            (ACCESS_NO_ACCESS, SYNC_ALL)
+        );
+        assert_eq!(
+            texture_scope(LAYOUT_UNDEFINED, ACCESS_NO_ACCESS, 0x200),
+            (ACCESS_NO_ACCESS, 0x200)
+        );
     }
 
     #[test]

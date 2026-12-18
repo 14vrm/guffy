@@ -10,8 +10,9 @@ use super::Retired;
 
 pub(super) fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED
-        .get_or_init(|| !std::env::var("VICTORY_SWEEP").is_ok_and(|v| matches!(v.trim(), "0" | "off")))
+    *ENABLED.get_or_init(|| {
+        !std::env::var("VICTORY_SWEEP").is_ok_and(|v| matches!(v.trim(), "0" | "off"))
+    })
 }
 
 fn lag() -> u64 {
@@ -124,7 +125,9 @@ mod idle_sweep_tests {
     #[test]
     fn uncaptured_sweep_retires_each_window_normally() {
         let mut retired = Vec::new();
-        retire_idle_batch(vec![Arc::new(1), Arc::new(2)], |window| retired.push(*window));
+        retire_idle_batch(vec![Arc::new(1), Arc::new(2)], |window| {
+            retired.push(*window)
+        });
         assert_eq!(retired, [1, 2]);
     }
 }

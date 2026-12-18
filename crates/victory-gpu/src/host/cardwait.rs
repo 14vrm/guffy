@@ -73,7 +73,11 @@ fn wait_in_mode(
     on_slow: impl FnOnce(),
 ) {
     let start = Instant::now();
-    let bound = if mode == Mode::Watchdog { bound() } else { None };
+    let bound = if mode == Mode::Watchdog {
+        bound()
+    } else {
+        None
+    };
     let mut on_slow = Some(on_slow);
     loop {
         let result = unsafe { WaitForSingleObject(event, 1000) };
@@ -94,12 +98,15 @@ fn wait_in_mode(
         if bound.is_some_and(|bound| elapsed >= bound) {
             let context = format!(
                 "card wait for {what} exceeded VICTORY_CARD_WAIT_BOUND_S after {} s, submissions started {}, finished {}",
-                elapsed.as_secs(), super::started(), super::finished(),
+                elapsed.as_secs(),
+                super::started(),
+                super::finished(),
             );
             crate::stall::say(&context);
             super::fail_with_retirement(format_args!("{context}"), retirement);
         }
-        if mode != Mode::Off && elapsed >= Duration::from_secs(5)
+        if mode != Mode::Off
+            && elapsed >= Duration::from_secs(5)
             && let Some(on_slow) = on_slow.take()
         {
             if let Some(wait) = retirement {

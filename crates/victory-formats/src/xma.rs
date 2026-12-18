@@ -539,9 +539,7 @@ const QUANT_LEN: usize = 320;
 
 fn quant_table() -> &'static [f32; QUANT_LEN] {
     static QUANT: OnceLock<[f32; QUANT_LEN]> = OnceLock::new();
-    QUANT.get_or_init(|| {
-        std::array::from_fn(|i| 10f32.powf((i as i32 + QUANT_MIN) as f32 / 20.0))
-    })
+    QUANT.get_or_init(|| std::array::from_fn(|i| 10f32.powf((i as i32 + QUANT_MIN) as f32 / 20.0)))
 }
 
 struct Codes {
@@ -563,10 +561,20 @@ fn codes() -> &'static Codes {
             scale: pairs(&SCALE, -60),
             scale_rl: pairs(&SCALE_RL, 0),
             coef: [
-                Vlc::new(COEF0_SYMS.iter().zip(COEF0_LENS).map(|(&s, l)| (s as i32, l))),
+                Vlc::new(
+                    COEF0_SYMS
+                        .iter()
+                        .zip(COEF0_LENS)
+                        .map(|(&s, l)| (s as i32, l)),
+                ),
                 pairs(&COEF1, 0),
             ],
-            vec4: Vlc::new(VEC4_SYMS.iter().zip(VEC4_LENS).map(|(&s, l)| (s as i32 - 1, l))),
+            vec4: Vlc::new(
+                VEC4_SYMS
+                    .iter()
+                    .zip(VEC4_LENS)
+                    .map(|(&s, l)| (s as i32 - 1, l)),
+            ),
             vec2: pairs(&VEC2, -1),
             vec1: pairs(&VEC1, 0),
         }
@@ -1532,7 +1540,11 @@ impl Decoder {
             ch.scale_factors = target;
             if ch.reuse_sf {
                 let from = ch.saved_scale_factors[ch.scale_factor_idx];
-                for (sf, &offset) in ch.saved_scale_factors[target].iter_mut().zip(&sf_offsets).take(self.num_bands) {
+                for (sf, &offset) in ch.saved_scale_factors[target]
+                    .iter_mut()
+                    .zip(&sf_offsets)
+                    .take(self.num_bands)
+                {
                     *sf = from[offset];
                 }
             }
@@ -1709,14 +1721,18 @@ impl Decoder {
                 let sf = ch.saved_scale_factors[ch.scale_factors];
                 for band in 0..self.num_bands {
                     let end = sfb[band + 1].min(subframe_len);
-                    let exp = ch.quant_step - (ch.max_scale_factor - sf[band]) * ch.scale_factor_step;
+                    let exp =
+                        ch.quant_step - (ch.max_scale_factor - sf[band]) * ch.scale_factor_step;
                     let qi = exp - QUANT_MIN;
                     let quant = if qi >= 0 && (qi as usize) < QUANT_LEN {
                         quants[qi as usize]
                     } else {
                         10f32.powf(exp as f32 / 20.0)
                     };
-                    for (t, &c) in tmp[sfb[band]..end].iter_mut().zip(&ch.coeffs[sfb[band]..end]) {
+                    for (t, &c) in tmp[sfb[band]..end]
+                        .iter_mut()
+                        .zip(&ch.coeffs[sfb[band]..end])
+                    {
                         *t = c * quant;
                     }
                 }
@@ -1889,7 +1905,13 @@ mod tests {
         // another five bits, but only four remain and there are no coefficients.
         let bits = LENGTH_BITS + 11 + 4 + 6 + 5 + 4;
         let (data, end) = pack_bits(&[
-            (bits, LENGTH_BITS), (1, 1), (0, 10), (0b0010, 4), (31, 6), (31, 5), (15, 4),
+            (bits, LENGTH_BITS),
+            (1, 1),
+            (0, 10),
+            (0b0010, 4),
+            (31, 6),
+            (31, 5),
+            (15, 4),
         ]);
         let mut dec = Decoder::new(1, 48_000);
         let mut out = Vec::new();

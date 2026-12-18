@@ -102,7 +102,10 @@ fn sparse_unmap_waits_for_pending_copies() {
         unsafe { graphics.Signal(&progress, 2) }.unwrap();
     });
     assert!(unsafe { host.copy_fence.GetCompletedValue() } < pending);
-    assert_eq!(unsafe { progress.GetCompletedValue() }, if ordered { 0 } else { 1 });
+    assert_eq!(
+        unsafe { progress.GetCompletedValue() },
+        if ordered { 0 } else { 1 }
+    );
 
     drop(gate);
     wait_for_marker(&progress, 2);
@@ -110,7 +113,11 @@ fn sparse_unmap_waits_for_pending_copies() {
 }
 
 #[cfg(windows)]
-fn transfer_word(host: &Host, heap: D3D12_HEAP_TYPE, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
+fn transfer_word(
+    host: &Host,
+    heap: D3D12_HEAP_TYPE,
+    state: D3D12_RESOURCE_STATES,
+) -> ID3D12Resource {
     // Committed staging buffers avoid allocating two full-size pooled heaps.
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -118,14 +125,20 @@ fn transfer_word(host: &Host, heap: D3D12_HEAP_TYPE, state: D3D12_RESOURCE_STATE
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         ..Default::default()
     };
     let mut buffer = None;
     unsafe {
         host.device.CreateCommittedResource(
-            &D3D12_HEAP_PROPERTIES { Type: heap, ..Default::default() },
+            &D3D12_HEAP_PROPERTIES {
+                Type: heap,
+                ..Default::default()
+            },
             D3D12_HEAP_FLAG_NONE,
             &desc,
             state,
@@ -163,8 +176,16 @@ fn sparse_idle_geometry_unmap_orders_later_copy() {
     assert_eq!(host.tiles_after_copies(), ordered);
     let _submission = host.submitted.lock().unwrap();
     assert_eq!(submissions(), (0, 0), "run this test alone");
-    let upload = transfer_word(host, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ);
-    let readback = transfer_word(host, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COPY_DEST);
+    let upload = transfer_word(
+        host,
+        D3D12_HEAP_TYPE_UPLOAD,
+        D3D12_RESOURCE_STATE_GENERIC_READ,
+    );
+    let readback = transfer_word(
+        host,
+        D3D12_HEAP_TYPE_READBACK,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+    );
     const WORD: u32 = 0x5a17_c0de;
     let mut data = std::ptr::null_mut();
     // SAFETY: the CPU owns the four-byte upload until the copy is submitted.
@@ -173,9 +194,8 @@ fn sparse_idle_geometry_unmap_orders_later_copy() {
         data.cast::<u32>().write(WORD);
         upload.Unmap(0, None);
     }
-    let fence = || -> ID3D12Fence {
-        unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap()
-    };
+    let fence =
+        || -> ID3D12Fence { unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.unwrap() };
     let graphics = fence();
     let probe = fence();
 
@@ -216,7 +236,14 @@ fn sparse_idle_geometry_unmap_orders_later_copy() {
     ] {
         host.copy_send(
             number,
-            &[CopyUp { class: CopyClass::Pieces, to, from, offset, at, len: 4 }],
+            &[CopyUp {
+                class: CopyClass::Pieces,
+                to,
+                from,
+                offset,
+                at,
+                len: 4,
+            }],
         );
     }
     let copied = host.copy_sent.load(Ordering::Acquire) + 1;

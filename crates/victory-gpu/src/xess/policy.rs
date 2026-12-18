@@ -34,7 +34,11 @@ impl FailureStreak {
             return false;
         }
         if frame == 0 || self.last != Some(frame) {
-            self.count = if frame != 0 && self.last.is_some_and(|last| last.checked_add(1) != Some(frame)) {
+            self.count = if frame != 0
+                && self
+                    .last
+                    .is_some_and(|last| last.checked_add(1) != Some(frame))
+            {
                 1
             } else {
                 self.count.saturating_add(1)

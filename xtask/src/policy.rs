@@ -14,7 +14,8 @@ const MAX_FILE_SIZE: usize = 512 * 1024;
 const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
-    "py", "cpp", "c", "h", "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
+    "py", "cpp", "c", "h", "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl",
+    "hlsli", "ps1", "cmd", "sh",
     // Small, hand-written vector art (the project logo). Text, and the
     // encoded-run check below still catches an embedded payload.
     "svg",

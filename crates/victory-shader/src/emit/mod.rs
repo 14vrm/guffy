@@ -99,18 +99,18 @@
 mod abi;
 mod alike;
 mod bitcode;
-/// The wave-wide retry of SCC joined behind a per-lane skip, by thread-group size.
-#[cfg(test)]
-mod widen_tests;
-#[cfg(test)]
-mod partial_wave_tests;
 #[cfg(test)]
 mod buffer_tests;
 pub(crate) mod by_hash;
+#[cfg(test)]
+mod partial_wave_tests;
+/// The wave-wide retry of SCC joined behind a per-lane skip, by thread-group size.
+#[cfg(test)]
+mod widen_tests;
 pub use by_hash::{classifier_uint, code_key, rules_for};
-pub mod sites;
-mod container;
 mod bary_gs;
+mod container;
+pub mod sites;
 pub use bary_gs::{barycentric_gs, mesh_position_guard_gs, reads_emulated_barycentrics};
 pub use lower::host_fixed_wave_supported;
 pub use lower::{barycentrics_emulated, set_emulate_barycentrics};
@@ -126,9 +126,12 @@ pub use key::{
 };
 mod lower;
 mod made;
-mod meshexact;
 pub(crate) mod mesh_emu;
-pub use mesh_emu::{INDIRECT_SLOT_MAP_FLAG, MeshEmu, MeshOutput, mesh_position_guard_enabled, unpack_vertex_shader, unpack_vertex_shader_indexed};
+mod meshexact;
+pub use mesh_emu::{
+    INDIRECT_SLOT_MAP_FLAG, MeshEmu, MeshOutput, mesh_position_guard_enabled, unpack_vertex_shader,
+    unpack_vertex_shader_indexed,
+};
 mod own_bits;
 mod postfx;
 pub use postfx::{Strips, postfx_strips_for, with_postfx_strips};
@@ -143,27 +146,6 @@ use crate::dxbc::{Container, FourCC};
 use crate::native::{HwStage, NativeProgram, RootType};
 use crate::{ShaderError, io, ir, resource, structure};
 
-pub use sampler::StaticSampler;
-pub use lower::{
-    host_wave64_only, ps_keep_waterfall_enabled, set_ps_keep_waterfall_default, set_host_wave_range,
-    host_float_bits, host_max_wave, host_uses_wave32, set_host_max_wave, host_nvidia,
-    set_host_nvidia, promote_bindings_enabled, root_budget_guard, with_promote_cbvs_disabled,
-};
-pub use lower::{bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd};
-pub use lower::{host_is_rdna2, set_host_rdna2};
-pub use rect::rect_list_gs;
-pub use shader::{
-    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES,
-    MESH_EMU_SPACE, PROMOTED_CBV_BASE, PROMOTED_SRV_BASE, PROMOTED_TABLE_SRV_SPACE, ROOT_CBV_SPACE,
-    SAMPLER_SPACE, SHIFT_PACK_SHIFT, SLOT_FAULTS, SLOT_MEMORY, SHIFT_STRUCTURE, SLOT_SHIFTS,
-    SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_STRIDE_CBV, SLOT_TABLES, TABLE_SLOT_MASK,
-    USER_DATA_SPACE, USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SRV_SHIFTS,
-    USER_QUAD_MASK, USER_ZERO, USER_VIEW_ADDRESS, USER_VIEW_BIAS, VIEW_INTEGER, VIEW_SIGNED,
-    VIEW_STRIDE_BITS, heap_view_slot, set_view_heap_limit, set_view_title_limit,
-    view_heap_limit, view_title_limit,
-};
-pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
-pub use meshexact::{MeshExact, mesh_exact, mesh_exact_setting, summary as mesh_exact_summary};
 pub use f16native::{
     F16Native, f16_native, f16_native_live, f16_native_setting,
     program_lines as f16_native_programs, summary as f16_native_summary,
@@ -171,6 +153,29 @@ pub use f16native::{
 pub use interphigh::{
     InterpHigh, interp_high_half, interp_high_half_setting, summary as interp_high_half_summary,
 };
+pub use lower::{
+    bvh_fences_enabled, coherent_views_enabled, heap_first_lane_enabled, host_is_amd, set_host_amd,
+};
+pub use lower::{
+    host_float_bits, host_max_wave, host_nvidia, host_uses_wave32, host_wave64_only,
+    promote_bindings_enabled, ps_keep_waterfall_enabled, root_budget_guard, set_host_max_wave,
+    set_host_nvidia, set_host_wave_range, set_ps_keep_waterfall_default,
+    with_promote_cbvs_disabled,
+};
+pub use lower::{host_is_rdna2, set_host_rdna2};
+pub use meshexact::{MeshExact, mesh_exact, mesh_exact_setting, summary as mesh_exact_summary};
+pub use rect::rect_list_gs;
+pub use sampler::StaticSampler;
+pub use shader::{
+    BYTES_IN_HEAP, CONSTANTS_IN_HEAP, CONSTANTS_REACH, MEMORY_FAULTS, MEMORY_PAGES, MESH_EMU_SPACE,
+    PROMOTED_CBV_BASE, PROMOTED_SRV_BASE, PROMOTED_TABLE_SRV_SPACE, ROOT_CBV_SPACE, SAMPLER_SPACE,
+    SHIFT_PACK_SHIFT, SHIFT_STRUCTURE, SLOT_FAULTS, SLOT_MEMORY, SLOT_SHIFTS, SLOT_STRIDE_CBV,
+    SLOT_STRIDES, SLOT_STRIDES_COUNT, SLOT_TABLES, TABLE_SLOT_MASK, USER_DATA_SPACE,
+    USER_GROUP_BASE, USER_MEMORY_BASE, USER_PROMOTED_SRV_SHIFTS, USER_QUAD_MASK, USER_VIEW_ADDRESS,
+    USER_VIEW_BIAS, USER_ZERO, VIEW_INTEGER, VIEW_SIGNED, VIEW_STRIDE_BITS, heap_view_slot,
+    set_view_heap_limit, set_view_title_limit, view_heap_limit, view_title_limit,
+};
+pub use shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 pub use shader::{MESH_REPORT_BUCKETS, MESH_REPORT_DWORDS, mesh_report_cell, mesh_report_slot};
 
 /// The loop limit without an override: 2^20.
@@ -196,7 +201,8 @@ fn on_wine() -> bool {
             // SAFETY: plain lookups in ntdll, always loaded.
             unsafe {
                 let ntdll = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
-                !ntdll.is_null() && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
+                !ntdll.is_null()
+                    && GetProcAddress(ntdll, c"wine_get_version".as_ptr().cast()).is_some()
             }
         }
         #[cfg(not(windows))]
@@ -314,7 +320,8 @@ pub fn loop_limit() -> u32 {
 pub fn loop_report() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        cfg!(feature = "diagnostics") && std::env::var_os("VICTORY_LOOP_REPORT").is_some_and(|v| v != "0")
+        cfg!(feature = "diagnostics")
+            && std::env::var_os("VICTORY_LOOP_REPORT").is_some_and(|v| v != "0")
     })
 }
 
@@ -401,11 +408,14 @@ pub fn shader_opt() -> u32 {
 
 pub fn shore_mul_enabled() -> bool {
     static ASKED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ASKED.get_or_init(|| shore_mul_requested(
-        std::env::var("VICTORY_SHORE_MUL").ok().as_deref(),
-        std::env::var_os("VICTORY_SHADER_OPT").is_some(),
-        std::env::var_os("VICTORY_AMD_FAST_FP").is_some(),
-    )) && host_is_amd() && shader_opt() & FAST_MUL_LEGACY == 0
+    *ASKED.get_or_init(|| {
+        shore_mul_requested(
+            std::env::var("VICTORY_SHORE_MUL").ok().as_deref(),
+            std::env::var_os("VICTORY_SHADER_OPT").is_some(),
+            std::env::var_os("VICTORY_AMD_FAST_FP").is_some(),
+        )
+    }) && host_is_amd()
+        && shader_opt() & FAST_MUL_LEGACY == 0
 }
 
 fn shore_mul_requested(asked: Option<&str>, explicit_mask: bool, explicit_fast: bool) -> bool {
@@ -433,15 +443,27 @@ impl ShaderPasses {
         let radeon = shader_passes(mask, fast, true);
         // Both masks already honor an explicit VICTORY_SHADER_OPT. Only a
         // recognized AMD override should replace the family default.
-        let rx_9000 = if lighting_override(fast).is_some() { radeon } else { other };
-        Self { other, radeon, rx_9000 }
+        let rx_9000 = if lighting_override(fast).is_some() {
+            radeon
+        } else {
+            other
+        };
+        Self {
+            other,
+            radeon,
+            rx_9000,
+        }
     }
 }
 
 fn lighting_override(value: Option<&str>) -> Option<bool> {
     match value?.trim() {
-        s if s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true") => Some(true),
-        s if s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("false") => Some(false),
+        s if s == "1" || s.eq_ignore_ascii_case("on") || s.eq_ignore_ascii_case("true") => {
+            Some(true)
+        }
+        s if s == "0" || s.eq_ignore_ascii_case("off") || s.eq_ignore_ascii_case("false") => {
+            Some(false)
+        }
         _ => None,
     }
 }
@@ -503,7 +525,10 @@ fn amd_lighting_masks_only_fast_math_unless_explicitly_requested() {
         }
     }
     assert_eq!(shader_passes(Some("0"), Some("1"), true), 0);
-    assert_eq!(shader_passes(Some("0x300"), None, true), FAST_FP | FAST_MUL_LEGACY);
+    assert_eq!(
+        shader_passes(Some("0x300"), None, true),
+        FAST_FP | FAST_MUL_LEGACY
+    );
     assert_eq!(shader_passes(Some("512"), Some("0"), true), FAST_FP);
 }
 
@@ -513,7 +538,9 @@ fn rx_9000_passes_preserve_the_release_mask_and_honor_explicit_settings() {
         assert!(rx_9000_device(0x1002, id));
         assert!(!rx_9000_device(0x10de, id));
     }
-    for id in [0, 0x73df, 0x73f0, 0x744c, 0x7480, 0x754f, 0x7551, 0x758f, 0x7591, 0x75a0] {
+    for id in [
+        0, 0x73df, 0x73f0, 0x744c, 0x7480, 0x754f, 0x7551, 0x758f, 0x7591, 0x75a0,
+    ] {
         assert!(!rx_9000_device(0x1002, id));
     }
     let all = shader_passes(None, None, false);
@@ -524,12 +551,18 @@ fn rx_9000_passes_preserve_the_release_mask_and_honor_explicit_settings() {
         }
         for fast in ["0", "false", " OFF "] {
             let passes = ShaderPasses::new(mask, Some(fast));
-            assert_eq!((passes.other, passes.radeon, passes.rx_9000), (all, strict, strict));
+            assert_eq!(
+                (passes.other, passes.radeon, passes.rx_9000),
+                (all, strict, strict)
+            );
         }
     }
     for fast in [None, Some("1"), Some("0")] {
         let passes = ShaderPasses::new(Some("0x100"), fast);
-        assert_eq!((passes.other, passes.radeon, passes.rx_9000), (256, 256, 256));
+        assert_eq!(
+            (passes.other, passes.radeon, passes.rx_9000),
+            (256, 256, 256)
+        );
     }
 }
 
@@ -672,8 +705,17 @@ pub fn stage_root_cap(stage: HwStage) -> u32 {
 
 /// The root-signature DWORDs of one stage's parameters as `victory-gpu`
 /// declares them (`pipeline/host.rs`).
-pub fn root_dwords_of(user_dwords: u32, root_cbvs: &[u8], root_srvs: &[u8], root_uavs: &[u8], tables: u32) -> u32 {
-    let srvs: u32 = root_srvs.iter().map(|&s| if s == SLOT_TABLES { 1 } else { 2 }).sum();
+pub fn root_dwords_of(
+    user_dwords: u32,
+    root_cbvs: &[u8],
+    root_srvs: &[u8],
+    root_uavs: &[u8],
+    tables: u32,
+) -> u32 {
+    let srvs: u32 = root_srvs
+        .iter()
+        .map(|&s| if s == SLOT_TABLES { 1 } else { 2 })
+        .sum();
     let uavs: u32 = root_uavs.iter().map(|&s| if s < 64 { 1 } else { 2 }).sum();
     user_dwords + 2 * root_cbvs.len() as u32 + srvs + uavs + tables
 }
@@ -739,9 +781,15 @@ pub fn bundle_len(n: usize, bundle: u8) -> usize {
 }
 
 /// The root descriptor tables the promoted bindings take, a DWORD each.
-pub fn promoted_tables_of(table_srvs: usize, bundle: u8, samplers: usize, table_uavs: usize) -> u32 {
+pub fn promoted_tables_of(
+    table_srvs: usize,
+    bundle: u8,
+    samplers: usize,
+    table_uavs: usize,
+) -> u32 {
     let bundled = bundle_len(table_srvs, bundle);
-    (table_srvs - bundled + usize::from(bundled != 0) + samplers + usize::from(table_uavs != 0)) as u32
+    (table_srvs - bundled + usize::from(bundled != 0) + samplers + usize::from(table_uavs != 0))
+        as u32
 }
 
 /// One dword of user data and the root parameter that fills it.
@@ -759,31 +807,56 @@ pub struct UserData {
 
 /// Translates the vertex, pixel, compute or mesh program of a console
 /// shader container.
-pub fn translate_mesh_output_pruned(container: &[u8], emu: &MeshEmu, ps_dxil: Option<&[u8]>) -> Result<HostShader, ShaderError> {
+pub fn translate_mesh_output_pruned(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps_dxil: Option<&[u8]>,
+) -> Result<HostShader, ShaderError> {
     let mask = mesh_emu::mesh_output_mask(emu, ps_dxil)?;
     if mask.vertex.iter().chain(&mask.primitive).all(|&used| used) {
-        return Err(ShaderError::Unsupported { offset: 0, what: "mesh output has no unused channels" });
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh output has no unused channels",
+        });
     }
     let shader = lower::with_mesh_output_mask(mask, || translate(container))?;
     if shader.mesh_emu.as_ref() != Some(emu) {
-        return Err(ShaderError::Unsupported { offset: 0, what: "mesh output pruning changed the original layout" });
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh output pruning changed the original layout",
+        });
     }
     Ok(shader)
 }
 
-pub fn translate_mesh_depth_packed(container: &[u8], emu: &MeshEmu) -> Result<HostShader, ShaderError> {
-    let expected = mesh_emu::depth_packed_layout(emu).ok_or(ShaderError::Unsupported { offset: 0, what: "mesh depth packing requires position-only raster output and unused attributes" })?;
+pub fn translate_mesh_depth_packed(
+    container: &[u8],
+    emu: &MeshEmu,
+) -> Result<HostShader, ShaderError> {
+    let expected = mesh_emu::depth_packed_layout(emu).ok_or(ShaderError::Unsupported {
+        offset: 0,
+        what: "mesh depth packing requires position-only raster output and unused attributes",
+    })?;
     let shader = lower::with_mesh_depth_pack(|| translate(container))?;
     if shader.mesh_emu.as_ref() != Some(&expected) {
-        return Err(ShaderError::Unsupported { offset: 0, what: "mesh depth packing layout mismatch" });
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh depth packing layout mismatch",
+        });
     }
     Ok(shader)
 }
 
-pub fn translate_mesh_fused_index(container: &[u8], emu: &MeshEmu) -> Result<HostShader, ShaderError> {
+pub fn translate_mesh_fused_index(
+    container: &[u8],
+    emu: &MeshEmu,
+) -> Result<HostShader, ShaderError> {
     let shader = lower::with_mesh_fused_index(|| translate(container))?;
     if shader.mesh_emu.as_ref() != Some(emu) {
-        return Err(ShaderError::Unsupported { offset: 0, what: "mesh fused index layout mismatch" });
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh fused index layout mismatch",
+        });
     }
     Ok(shader)
 }
@@ -804,7 +877,11 @@ pub fn translate_mesh_indices_indexed(container: &[u8]) -> Result<HostShader, Sh
 /// buffer. The group base is `b0` and an indirect draw's slot map `t1` (both in
 /// `mesh_emu::MESH_EMU_SPACE`). Refused (use the unpack program) where the program needs
 /// other lanes, barriers or shared memory, writes memory, or an input reads another corner.
-pub fn translate_mesh_vertex(container: &[u8], emu: &MeshEmu, ps_dxil: Option<&[u8]>) -> Result<HostShader, ShaderError> {
+pub fn translate_mesh_vertex(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps_dxil: Option<&[u8]>,
+) -> Result<HostShader, ShaderError> {
     let plan = mesh_emu::vertex_plan(emu, ps_dxil)?;
     let shader = lower::with_mesh_vertex(plan, || translate(container))?;
     same_mesh_layout(shader, emu)
@@ -815,16 +892,27 @@ pub fn translate_mesh_vertex(container: &[u8], emu: &MeshEmu, ps_dxil: Option<&[
 /// `mesh_emu::MESH_EMU_SPACE`), so each vertex runs once and the hardware reuses it across the
 /// triangles that share it. Refused where an output the pixel program reads is per primitive or
 /// per corner (barycentric weights): those need the corner, which only the plain vertex mode has.
-pub fn translate_mesh_vertex_indexed(container: &[u8], emu: &MeshEmu, ps_dxil: Option<&[u8]>) -> Result<HostShader, ShaderError> {
+pub fn translate_mesh_vertex_indexed(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps_dxil: Option<&[u8]>,
+) -> Result<HostShader, ShaderError> {
     let plan = mesh_emu::vertex_plan(emu, ps_dxil)?;
     if plan.iter().any(|o| {
-        matches!(o.src, mesh_emu::OutputSource::Prim { .. } | mesh_emu::OutputSource::Weights | mesh_emu::OutputSource::Corner { .. })
+        matches!(
+            o.src,
+            mesh_emu::OutputSource::Prim { .. }
+                | mesh_emu::OutputSource::Weights
+                | mesh_emu::OutputSource::Corner { .. }
+        )
     }) {
-        return Err(ShaderError::Unsupported { offset: 0, what: "mesh vertex mode, indexed: an output per primitive or corner" });
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh vertex mode, indexed: an output per primitive or corner",
+        });
     }
-    let shader = lower::with_mesh_vertex_indexed(|| {
-        lower::with_mesh_vertex(plan, || translate(container))
-    })?;
+    let shader =
+        lower::with_mesh_vertex_indexed(|| lower::with_mesh_vertex(plan, || translate(container)))?;
     same_mesh_layout(shader, emu)
 }
 
@@ -832,9 +920,18 @@ pub fn translate_mesh_vertex_indexed(container: &[u8], emu: &MeshEmu, ps_dxil: O
 fn same_mesh_layout(shader: HostShader, emu: &MeshEmu) -> Result<HostShader, ShaderError> {
     // the same program, so the same layout as the compute step's
     match &shader.mesh_emu {
-        Some(m) if m.max_vertices == emu.max_vertices && m.max_primitives == emu.max_primitives
-            && m.vertex_dwords == emu.vertex_dwords && m.prim_dwords == emu.prim_dwords => Ok(shader),
-        _ => Err(ShaderError::Unsupported { offset: 0, what: "mesh vertex mode: a layout other than the compute step's" }),
+        Some(m)
+            if m.max_vertices == emu.max_vertices
+                && m.max_primitives == emu.max_primitives
+                && m.vertex_dwords == emu.vertex_dwords
+                && m.prim_dwords == emu.prim_dwords =>
+        {
+            Ok(shader)
+        }
+        _ => Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh vertex mode: a layout other than the compute step's",
+        }),
     }
 }
 
@@ -843,7 +940,11 @@ pub fn translate(container: &[u8]) -> Result<HostShader, ShaderError> {
     // A host whose widest waves are 64 lanes (AMD RDNA) runs waves of 32 too: a program
     // that does not translate for 64 lanes is translated once more with the forms for 32
     // lanes, the ones tested on NVIDIA. Every program that translates stays as it was.
-    if matches!(first, Err(ShaderError::Unsupported { .. })) && lower::host_runs_wave64() && !host_uses_wave32() && !host_wave64_only() {
+    if matches!(first, Err(ShaderError::Unsupported { .. }))
+        && lower::host_runs_wave64()
+        && !host_uses_wave32()
+        && !host_wave64_only()
+    {
         if let Ok(shader) = lower::with_forced_wave32(|| translate_for_host(container)) {
             return Ok(shader);
         }
@@ -867,7 +968,10 @@ fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
     if let Some(q) = sites::substituted(&c, &native, &p) {
         match translate_built(&c, &native, &q) {
             Ok(shader) => return Ok(shader),
-            Err(e) => sites::note(by_hash::hash(&c), &format!("translated with its walks: {e}")),
+            Err(e) => sites::note(
+                by_hash::hash(&c),
+                &format!("translated with its walks: {e}"),
+            ),
         }
     }
     translate_built(&c, &native, &p)
@@ -877,8 +981,18 @@ fn translate_for_host(container: &[u8]) -> Result<HostShader, ShaderError> {
 /// Preserve the normal and quad variants' original interpolation and ABI.
 pub fn link_pixel(original: &[u8], quad: bool, lean: bool) -> Result<HostShader, ShaderError> {
     lower::with_linked_pixel(|| {
-        let emit = || if quad { translate_quad_masked(original) } else { translate(original) };
-        if lean { with_promote_cbvs_disabled(emit) } else { emit() }
+        let emit = || {
+            if quad {
+                translate_quad_masked(original)
+            } else {
+                translate(original)
+            }
+        };
+        if lean {
+            with_promote_cbvs_disabled(emit)
+        } else {
+            emit()
+        }
     })
 }
 
@@ -886,11 +1000,15 @@ pub fn link_pixel(original: &[u8], quad: bool, lean: bool) -> Result<HostShader,
 /// link these against its actual pixel signature before PSO creation. Keep
 /// the same root ABI and never infer reachability from a shader hash.
 pub fn link_mesh(
-    original: &[u8], cached: &[u8], pixel: &[u8], lean: bool,
+    original: &[u8],
+    cached: &[u8],
+    pixel: &[u8],
+    lean: bool,
 ) -> Result<Option<HostShader>, ShaderError> {
     let element_count = |bytes: &[u8]| -> Result<u32, ShaderError> {
         let c = Container::parse(bytes)?;
-        c.part(FourCC::OSG1).map_or(Ok(0), |part| crate::dxbc::u32_at(part.data, 0))
+        c.part(FourCC::OSG1)
+            .map_or(Ok(0), |part| crate::dxbc::u32_at(part.data, 0))
     };
     if element_count(original)? <= element_count(cached)? {
         return Ok(None);
@@ -901,14 +1019,22 @@ pub fn link_mesh(
         inputs = signature(part.data)?;
         let base = crate::dxbc::u32_at(part.data, 4)? as usize;
         for (i, input) in inputs.iter_mut().enumerate() {
-            input.usage = part.data.get(base + 32 * i + 25)
-                .ok_or(ShaderError::Malformed("missing pixel usage"))? >> input.col;
+            input.usage = part
+                .data
+                .get(base + 32 * i + 25)
+                .ok_or(ShaderError::Malformed("missing pixel usage"))?
+                >> input.col;
         }
     }
     lower::with_mesh_inputs(inputs, || {
         let emit = || translate(original);
-        if lean { with_promote_cbvs_disabled(emit) } else { emit() }
-    }).map(Some)
+        if lean {
+            with_promote_cbvs_disabled(emit)
+        } else {
+            emit()
+        }
+    })
+    .map(Some)
 }
 
 /// [`translate`] of a pixel program's container, as the variant that takes the
@@ -932,7 +1058,9 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
     let mut position = outputs
         .into_iter()
         .find(|e| e.kind == 3)
-        .ok_or(ShaderError::Malformed("a first stage that writes no position"))?;
+        .ok_or(ShaderError::Malformed(
+            "a first stage that writes no position",
+        ))?;
     position.interp = 4;
     position.usage = 0;
     let mut s = shader::Shader::new(true);
@@ -941,14 +1069,26 @@ pub fn quad_mask_ps(first: &[u8]) -> Result<HostShader, ShaderError> {
     let h = s.user_data_handle();
     s.user_data = 1;
     let row = s.m.i32(0);
-    let r = s.op(b, "cbufferLoadLegacy.i32", bitcode::Attr::ReadOnly, s.t.cbuf_ret, 59, &[h, row]);
+    let r = s.op(
+        b,
+        "cbufferLoadLegacy.i32",
+        bitcode::Attr::ReadOnly,
+        s.t.cbuf_ret,
+        59,
+        &[h, row],
+    );
     let mask = s.m.extract(b, r, 0);
     s.kill_by_quad_mask(b, 0, mask);
     s.m.terminate(b, bitcode::Term::Ret);
     Ok(HostShader {
         stage: HwStage::Ps,
         dxil: s.finish(),
-        user_data: vec![UserData { index: 0, slot: 0, root: RootType::Other(USER_QUAD_MASK), dword: 0 }],
+        user_data: vec![UserData {
+            index: 0,
+            slot: 0,
+            root: RootType::Other(USER_QUAD_MASK),
+            dword: 0,
+        }],
         samplers: Vec::new(),
         static_samplers: Vec::new(),
         root_cbvs: Vec::new(),
@@ -1003,7 +1143,8 @@ fn translated_program(c: &Container) -> Result<NativeProgram, ShaderError> {
 /// The translation reads the feature nowhere else but in [`loop_limit`], whose value is a setting
 /// of its own. The shader cache keys on it.
 pub fn differs_by_diagnostics(container: &[u8]) -> bool {
-    sites::counted() && Container::parse(container).is_ok_and(|c| sites::has_bodies(by_hash::hash(&c)))
+    sites::counted()
+        && Container::parse(container).is_ok_and(|c| sites::has_bodies(by_hash::hash(&c)))
 }
 
 /// What `VICTORY_NO_LIVE_QUADS` says of the pixel programs whose killed lanes go on with their
@@ -1066,8 +1207,13 @@ fn read_no_live_quads(value: Option<&str>) -> (NoLiveQuads, Vec<String>) {
         return (NoLiveQuads::All, Vec::new());
     }
     let hash = |h: &str| {
-        let digits = h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")).unwrap_or(h);
-        (digits.len() == 16).then(|| u64::from_str_radix(digits, 16).ok()).flatten()
+        let digits = h
+            .strip_prefix("0x")
+            .or_else(|| h.strip_prefix("0X"))
+            .unwrap_or(h);
+        (digits.len() == 16)
+            .then(|| u64::from_str_radix(digits, 16).ok())
+            .flatten()
     };
     let (mut named, mut unread, mut all) = (Vec::new(), Vec::new(), false);
     for entry in v.split(',').map(str::trim).filter(|h| !h.is_empty()) {
@@ -1108,12 +1254,22 @@ impl NoLiveQuads {
     /// the hosts and runs it changes nothing for stay as they were.
     fn key(&self, host_amd: bool) -> Option<String> {
         match self {
-            NoLiveQuads::ByHost => host_amd.then(|| AMD_NO_LIVE_QUADS.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(",")),
+            NoLiveQuads::ByHost => host_amd.then(|| {
+                AMD_NO_LIVE_QUADS
+                    .iter()
+                    .map(|h| format!("{h:016x}"))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            }),
             NoLiveQuads::None => None,
             NoLiveQuads::All => Some("all".to_owned()),
-            NoLiveQuads::Named(named) => {
-                Some(named.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(","))
-            }
+            NoLiveQuads::Named(named) => Some(
+                named
+                    .iter()
+                    .map(|h| format!("{h:016x}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
         }
     }
 }
@@ -1142,8 +1298,12 @@ fn effective_quads(policy: &NoLiveQuads, native_amd_no_mesh: bool) -> &NoLiveQua
 }
 
 fn no_live_quads() -> &'static NoLiveQuads {
-    effective_quads(&no_live_quads_read().0, cfg!(windows)
-        && AMD_NO_MESH.load(std::sync::atomic::Ordering::Relaxed) && live_quads_host())
+    effective_quads(
+        &no_live_quads_read().0,
+        cfg!(windows)
+            && AMD_NO_MESH.load(std::sync::atomic::Ordering::Relaxed)
+            && live_quads_host(),
+    )
 }
 
 /// The entries of `VICTORY_NO_LIVE_QUADS` that were not read (no program hash, no word for every
@@ -1185,15 +1345,23 @@ pub fn translate_leaving_at_kills(container: &[u8]) -> Result<HostShader, Shader
 /// lane going on past the kill if `VICTORY_KILLS_GO_ON` takes it ([`kills_go_on`]: an AMD
 /// card's default but on RDNA 2, unless turned off), else with the killed lanes leaving at the
 /// kill.
-fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
+fn translate_built(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
     if native.stage != HwStage::Ps {
         // Whole-quad mode is a pixel program's: no other stage has a kill that goes on.
         return structure::without_live_quads(|| translate_structured(c, native, p));
     }
     if no_live_quads().takes(live_quads_host(), by_hash::hash(c)) {
-        if kills_go_on_takes(kills_go_on(), lower::host_is_amd(), kills_go_on_default(), by_hash::hash(c))
-            && !structure::live_quad_sources(p).is_empty()
+        if kills_go_on_takes(
+            kills_go_on(),
+            lower::host_is_amd(),
+            kills_go_on_default(),
+            by_hash::hash(c),
+        ) && !structure::live_quad_sources(p).is_empty()
         {
             // Every lane goes on past the kills; a program that does not translate so leaves
             // at them, as one that does not translate in the first form does.
@@ -1219,7 +1387,6 @@ fn translate_built(c: &Container, native: &NativeProgram, p: &ir::Program) -> Re
 /// Whether killed pixels leave at the kill rather than go on with their quad: on AMD hosts,
 /// where the other form lost the device seconds into the world (larp #353, #430; why AMD's
 /// driver faults on it is not known). `VICTORY_NO_LIVE_QUADS`: `1` on, `0` off.
-
 
 /// [from larp #3535] `VICTORY_KILLS_GO_ON`: of the pixel programs [`no_live_quads`] takes, those
 /// translated with every lane going on past the kill, the killed ones until the export
@@ -1281,8 +1448,13 @@ fn read_kills_go_on(value: Option<&str>) -> (KillsGoOn, Vec<String>) {
         return (KillsGoOn::All, Vec::new());
     }
     let hash = |h: &str| {
-        let digits = h.strip_prefix("0x").or_else(|| h.strip_prefix("0X")).unwrap_or(h);
-        (digits.len() == 16).then(|| u64::from_str_radix(digits, 16).ok()).flatten()
+        let digits = h
+            .strip_prefix("0x")
+            .or_else(|| h.strip_prefix("0X"))
+            .unwrap_or(h);
+        (digits.len() == 16)
+            .then(|| u64::from_str_radix(digits, 16).ok())
+            .flatten()
     };
     let (mut named, mut unread, mut all) = (Vec::new(), Vec::new(), false);
     for entry in v.split(',').map(str::trim).filter(|h| !h.is_empty()) {
@@ -1357,15 +1529,23 @@ impl KillsGoOn {
                 }
                 excluded.sort_unstable();
                 excluded.dedup();
-                let list = excluded.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(",");
+                let list = excluded
+                    .iter()
+                    .map(|h| format!("{h:016x}"))
+                    .collect::<Vec<_>>()
+                    .join(",");
                 format!("all-but:{list}")
             }),
             KillsGoOn::RdnaExclusions => default.then(|| "rdna-exclusions".to_owned()),
             KillsGoOn::None => None,
             KillsGoOn::All => Some("all".to_owned()),
-            KillsGoOn::Named(named) => {
-                Some(named.iter().map(|h| format!("{h:016x}")).collect::<Vec<_>>().join(","))
-            }
+            KillsGoOn::Named(named) => Some(
+                named
+                    .iter()
+                    .map(|h| format!("{h:016x}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
         }
     }
 }
@@ -1423,7 +1603,12 @@ pub fn kills_go_on_unread() -> &'static [String] {
 /// no translation ([`kills_go_on_key_of`]), so the keys of the hosts and runs it changes
 /// nothing for stay as they were.
 pub fn kills_go_on_key() -> Option<String> {
-    kills_go_on_key_of(no_live_quads() != &NoLiveQuads::None, kills_go_on(), lower::host_is_amd(), kills_go_on_default())
+    kills_go_on_key_of(
+        no_live_quads() != &NoLiveQuads::None,
+        kills_go_on(),
+        lower::host_is_amd(),
+        kills_go_on_default(),
+    )
 }
 
 /// [`kills_go_on_key`] of the switches as read (`no_live`: [`no_live_quads`], `asked`:
@@ -1431,7 +1616,12 @@ pub fn kills_go_on_key() -> Option<String> {
 /// The form is for programs [`no_live_quads`] takes ([`translate_built`]), so the key has
 /// nothing of the switch where it takes none of them: with `0`, on another card
 /// ([`kills_go_on_elsewhere`]), with `VICTORY_NO_LIVE_QUADS` off, and unset on an RX 6000 card.
-fn kills_go_on_key_of(no_live: bool, asked: &KillsGoOn, host: bool, default: bool) -> Option<String> {
+fn kills_go_on_key_of(
+    no_live: bool,
+    asked: &KillsGoOn,
+    host: bool,
+    default: bool,
+) -> Option<String> {
     if !host || !no_live {
         return None;
     }
@@ -1441,7 +1631,9 @@ fn kills_go_on_key_of(no_live: bool, asked: &KillsGoOn, host: bool, default: boo
 /// `VICTORY_KILLS_GO_ON` as set on a host that does not take it (no AMD card): for the log, so
 /// that a switch that changes nothing there says so.
 pub fn kills_go_on_elsewhere() -> Option<String> {
-    (!lower::host_is_amd()).then(|| kills_go_on().key(false)).flatten()
+    (!lower::host_is_amd())
+        .then(|| kills_go_on().key(false))
+        .flatten()
 }
 
 thread_local! {
@@ -1467,12 +1659,18 @@ pub fn live_quads_lowered() -> [u32; 2] {
 /// ([`structure::live_quad_sources`]): mask operations whose result an `s_wqm` reads and whose
 /// SCC a branch reads. Zero for any other program, and for one that does not build.
 pub fn live_quad_kills(container: &[u8]) -> usize {
-    let Ok(c) = Container::parse(container) else { return 0 };
-    let Ok(native) = translated_program(&c) else { return 0 };
+    let Ok(c) = Container::parse(container) else {
+        return 0;
+    };
+    let Ok(native) = translated_program(&c) else {
+        return 0;
+    };
     if native.stage != HwStage::Ps {
         return 0;
     }
-    let Ok(p) = crate::spill::build(&native) else { return 0 };
+    let Ok(p) = crate::spill::build(&native) else {
+        return 0;
+    };
     let sources = structure::live_quad_sources(&p);
     let read: std::collections::HashSet<_> = p
         .blocks
@@ -1485,7 +1683,11 @@ pub fn live_quad_kills(container: &[u8]) -> usize {
         .iter()
         .flat_map(|b| &b.insts)
         .filter(|i| i.write(ir::Reg::Scc).is_some_and(|s| read.contains(&s)))
-        .filter(|i| i.writes.iter().any(|&(r, v)| matches!(r, ir::Reg::S(_)) && sources.contains(&v)))
+        .filter(|i| {
+            i.writes
+                .iter()
+                .any(|&(r, v)| matches!(r, ir::Reg::S(_)) && sources.contains(&v))
+        })
         .count()
 }
 
@@ -1493,14 +1695,24 @@ pub fn live_quad_kills(container: &[u8]) -> usize {
 /// [pixel reads within a quad, compute samples with implicit derivatives, `ds_bpermute_b32` in a
 /// compute wave of 64] ([`lower::lane_reads`]). Zeros for a program that does not build.
 pub fn lane_reads(container: &[u8]) -> [usize; 3] {
-    let Ok(c) = Container::parse(container) else { return [0; 3] };
-    let Ok(native) = translated_program(&c) else { return [0; 3] };
-    let Ok(p) = crate::spill::build(&native) else { return [0; 3] };
+    let Ok(c) = Container::parse(container) else {
+        return [0; 3];
+    };
+    let Ok(native) = translated_program(&c) else {
+        return [0; 3];
+    };
+    let Ok(p) = crate::spill::build(&native) else {
+        return [0; 3];
+    };
     lower::lane_reads(&p, native.stage, native.wave64)
 }
 
 /// [`translate_built`] of one structurisation.
-fn translate_structured(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<HostShader, ShaderError> {
+fn translate_structured(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+) -> Result<HostShader, ShaderError> {
     // Structurisation first: tracing per-lane descriptors needs it (its
     // failure is reported after the earlier stages').
     let st = structure::structure(p);
@@ -1574,7 +1786,13 @@ fn emit_forms(
     } else {
         "multiple returning LDS counter atomics"
     };
-    paired_or_refused_for(Ok(chosen.shader), paired, hash, lower::host_max_wave() == 32, hazard)
+    paired_or_refused_for(
+        Ok(chosen.shader),
+        paired,
+        hash,
+        lower::host_max_wave() == 32,
+        hazard,
+    )
 }
 
 /// Keep the pairing decisions attached to their form through widening and retries.
@@ -1629,7 +1847,12 @@ fn paired_or_refused_for(
         None => return chosen,
         Some(Ok((shader, wave))) if wave != Some(64) => return Ok(shader),
         Some(_) if !host_wave32 => return chosen,
-        Some(Err(e @ ShaderError::Unsupported { what: lower::ONLY_DATA, .. })) => return Err(e),
+        Some(Err(
+            e @ ShaderError::Unsupported {
+                what: lower::ONLY_DATA,
+                ..
+            },
+        )) => return Err(e),
         Some(Ok(_)) => "the paired form asks for 64-lane waves".to_owned(),
         Some(Err(ShaderError::Unsupported { what, .. })) => what.to_owned(),
         Some(Err(e)) => e.to_string(),
@@ -1665,14 +1888,21 @@ fn lane_pair_data_refusal(
     paired: &Result<(HostShader, Option<u32>), ShaderError>,
 ) -> Option<(usize, &'static str)> {
     match paired {
-        Err(ShaderError::Unsupported { offset, what }) if *what == lower::ONLY_DATA => Some((*offset, *what)),
+        Err(ShaderError::Unsupported { offset, what }) if *what == lower::ONLY_DATA => {
+            Some((*offset, *what))
+        }
         _ => None,
     }
 }
 
-fn settled<T>(r: Result<T, ShaderError>, paired_err: Option<(usize, &'static str)>) -> Result<T, ShaderError> {
+fn settled<T>(
+    r: Result<T, ShaderError>,
+    paired_err: Option<(usize, &'static str)>,
+) -> Result<T, ShaderError> {
     match (r, paired_err) {
-        (Err(ShaderError::Unsupported { .. }), Some((offset, what))) => Err(ShaderError::Unsupported { offset, what }),
+        (Err(ShaderError::Unsupported { .. }), Some((offset, what))) => {
+            Err(ShaderError::Unsupported { offset, what })
+        }
         (r, _) => r,
     }
 }
@@ -1767,7 +1997,10 @@ fn choose_form(
                 return again.map(|(shader, _)| shader);
             }
         }
-        let forms = [form(ir::without_early_outs(p)), form(ir::without_skips(p, false))];
+        let forms = [
+            form(ir::without_early_outs(p)),
+            form(ir::without_skips(p, false)),
+        ];
         for f in &forms {
             if let Some((p, st, io, res)) = f {
                 let again = emit_program(c, native, p, st, io, res);
@@ -1834,7 +2067,8 @@ fn choose_form(
             // Last: every mask and lane read per host wave.
             for f in &forms {
                 if let Some((p, st, io, res)) = f {
-                    let local = lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
+                    let local =
+                        lower::with_local_waves_any(|| emit_program(c, native, p, st, io, res));
                     if done(&local) {
                         return local.map(|(shader, _)| shader);
                     }
@@ -2001,12 +2235,15 @@ fn barrier_in_wide(
     let Some(regions) = lower::branch_regions(st, true) else {
         return true;
     };
-    regions.iter().filter(|(b, _)| wide.contains(b)).any(|(_, region)| {
-        region
-            .iter()
-            .enumerate()
-            .any(|(blk, &inside)| inside && p.blocks.get(blk).is_some_and(barrier))
-    })
+    regions
+        .iter()
+        .filter(|(b, _)| wide.contains(b))
+        .any(|(_, region)| {
+            region
+                .iter()
+                .enumerate()
+                .any(|(blk, &inside)| inside && p.blocks.get(blk).is_some_and(barrier))
+        })
 }
 
 /// `p` (a console wave64 compute program on a host of 32-lane waves) with the per-lane
@@ -2218,10 +2455,15 @@ fn corner_index_mask() -> u32 {
 /// a group then share nothing; each is a host wave of the group's `threads / 2` host
 /// threads). A single console wave may also use group memory, since both lanes
 /// of each pair access it in console instruction order within one host wave.
-fn lane_pairs(c: &Container, native: &NativeProgram, p: &ir::Program) -> Result<(HostShader, Option<u32>), ShaderError> {
+fn lane_pairs(
+    c: &Container,
+    native: &NativeProgram,
+    p: &ir::Program,
+) -> Result<(HostShader, Option<u32>), ShaderError> {
     let per_lane = structure::structure(p)?;
-    let wide: std::collections::HashSet<usize> =
-        (0..p.blocks.len()).filter(|&b| per_lane.wave_any.get(b).copied().flatten().is_some()).collect();
+    let wide: std::collections::HashSet<usize> = (0..p.blocks.len())
+        .filter(|&b| per_lane.wave_any.get(b).copied().flatten().is_some())
+        .collect();
     let st = structure::structure_wide(p, &wide)?;
     let io = io::raise(p, native)?;
     let res = resource::track(p, &native.layout, native.stage, Some(&st))?;
@@ -2388,7 +2630,9 @@ fn psv_interps(
     pos += 4;
     if res_cnt > 0 {
         let res_sz = u32_at(d, pos).ok()? as usize;
-        pos = pos.checked_add(4)?.checked_add(res_cnt.checked_mul(res_sz)?)?;
+        pos = pos
+            .checked_add(4)?
+            .checked_add(res_cnt.checked_mul(res_sz)?)?;
     }
     let str_len = u32_at(d, pos).ok()? as usize;
     pos = pos.checked_add(4)?.checked_add(str_len)?;
@@ -2553,7 +2797,11 @@ mod tests {
                 dword_offset: 4,
             },
         ];
-        let total: u32 = outputs.iter().map(|o| o.dword_offset + o.cols as u32).max().unwrap_or(0);
+        let total: u32 = outputs
+            .iter()
+            .map(|o| o.dword_offset + o.cols as u32)
+            .max()
+            .unwrap_or(0);
         assert_eq!(total, 6, "two outputs should pack to 6 dwords");
     }
 
@@ -2616,10 +2864,17 @@ mod no_live_quads_tests {
         let policy = super::effective_quads(&NoLiveQuads::ByHost, true);
         assert!(policy.takes(true, A + 1));
         assert_eq!(policy.key(true).as_deref(), Some("all"));
-        for explicit in [NoLiveQuads::None, NoLiveQuads::All, NoLiveQuads::Named(vec![A])] {
+        for explicit in [
+            NoLiveQuads::None,
+            NoLiveQuads::All,
+            NoLiveQuads::Named(vec![A]),
+        ] {
             assert_eq!(super::effective_quads(&explicit, true), &explicit);
         }
-        assert_eq!(super::effective_quads(&NoLiveQuads::ByHost, false), &NoLiveQuads::ByHost);
+        assert_eq!(
+            super::effective_quads(&NoLiveQuads::ByHost, false),
+            &NoLiveQuads::ByHost
+        );
     }
 
     #[test]
@@ -2652,7 +2907,9 @@ mod no_live_quads_tests {
 
     #[test]
     fn a_list_takes_the_programs_it_names_only_on_any_host() {
-        let asked = parse_no_live_quads(Some(" C10E7D95D8266D2A , 43fc2af1f70920f1,c10e7d95d8266d2a,"));
+        let asked = parse_no_live_quads(Some(
+            " C10E7D95D8266D2A , 43fc2af1f70920f1,c10e7d95d8266d2a,",
+        ));
         assert_eq!(asked, NoLiveQuads::Named(vec![B, A]));
         for amd in [false, true] {
             assert!(asked.takes(amd, A) && asked.takes(amd, B));
@@ -2662,8 +2919,19 @@ mod no_live_quads_tests {
 
     #[test]
     fn a_value_that_is_no_list_of_hashes_is_as_unset() {
-        for bad in ["maybe", "c10e7d95", "c10e7d95d8266d2a,xyz", "c10e7d95d8266d2a;43fc2af1f70920f1", ",", "0,c10e7d95d8266d2a"] {
-            assert_eq!(parse_no_live_quads(Some(bad)), NoLiveQuads::ByHost, "{bad:?}");
+        for bad in [
+            "maybe",
+            "c10e7d95",
+            "c10e7d95d8266d2a,xyz",
+            "c10e7d95d8266d2a;43fc2af1f70920f1",
+            ",",
+            "0,c10e7d95d8266d2a",
+        ] {
+            assert_eq!(
+                parse_no_live_quads(Some(bad)),
+                NoLiveQuads::ByHost,
+                "{bad:?}"
+            );
         }
     }
 
@@ -2671,15 +2939,26 @@ mod no_live_quads_tests {
     fn hashes_may_be_written_with_0x() {
         let asked = parse_no_live_quads(Some("0xc10e7d95d8266d2a, 0X43FC2AF1F70920F1"));
         assert_eq!(asked, NoLiveQuads::Named(vec![B, A]));
-        assert_eq!(parse_no_live_quads(Some("0XC10E7D95D8266D2A")), NoLiveQuads::Named(vec![A]));
+        assert_eq!(
+            parse_no_live_quads(Some("0XC10E7D95D8266D2A")),
+            NoLiveQuads::Named(vec![A])
+        );
         // Still 16 digits after the prefix.
         assert_eq!(parse_no_live_quads(Some("0xc10e7d95")), NoLiveQuads::ByHost);
-        assert_eq!(parse_no_live_quads(Some("0x0c10e7d95d8266d2a")), NoLiveQuads::ByHost);
+        assert_eq!(
+            parse_no_live_quads(Some("0x0c10e7d95d8266d2a")),
+            NoLiveQuads::ByHost
+        );
     }
 
     #[test]
     fn all_in_a_list_takes_every_program() {
-        for all in ["all,c10e7d95d8266d2a", "c10e7d95d8266d2a, ALL", "yes,0x43fc2af1f70920f1", "all,xyz"] {
+        for all in [
+            "all,c10e7d95d8266d2a",
+            "c10e7d95d8266d2a, ALL",
+            "yes,0x43fc2af1f70920f1",
+            "all,xyz",
+        ] {
             let asked = parse_no_live_quads(Some(all));
             assert_eq!(asked, NoLiveQuads::All, "{all:?}");
             assert!(asked.takes(false, A) && asked.takes(true, B));
@@ -2693,7 +2972,14 @@ mod no_live_quads_tests {
         assert_eq!(read("all,Junk"), ["Junk"]);
         assert_eq!(read("0,c10e7d95d8266d2a"), ["0"]);
         // A word, a list of hashes or nothing leaves nothing unread.
-        for read_all in ["", "0", "true", "all,c10e7d95d8266d2a", "0xc10e7d95d8266d2a,", ","] {
+        for read_all in [
+            "",
+            "0",
+            "true",
+            "all,c10e7d95d8266d2a",
+            "0xc10e7d95d8266d2a,",
+            ",",
+        ] {
             assert!(read(read_all).is_empty(), "{read_all:?}");
         }
         assert!(read_no_live_quads(None).1.is_empty());
@@ -2709,7 +2995,8 @@ mod no_live_quads_tests {
         assert_eq!(key(None, false), None);
         assert_eq!(key(Some("0"), false), None);
         assert_eq!(key(Some("0"), true), None);
-        let defaults = "35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b37565055f2f7d3b,c10e7d95d8266d2a";
+        let defaults =
+            "35dff73759428365,43fc2af1f70920f1,59b1ba494f18c894,b37565055f2f7d3b,c10e7d95d8266d2a";
         assert_eq!(key(None, true).as_deref(), Some(defaults));
         assert_eq!(key(Some(defaults), false), key(None, true));
         let all = key(Some("all"), true);
@@ -2721,12 +3008,27 @@ mod no_live_quads_tests {
         // A list is keyed by its programs, however it is written.
         let list = key(Some("c10e7d95d8266d2a,43fc2af1f70920f1"), true);
         assert_eq!(list.as_deref(), Some("43fc2af1f70920f1,c10e7d95d8266d2a"));
-        assert_eq!(key(Some(" 43FC2AF1F70920F1 ,c10e7d95d8266d2a, 43fc2af1f70920f1"), false), list);
-        assert_eq!(key(Some("0x43fc2af1f70920f1,0XC10E7D95D8266D2A"), false), list);
+        assert_eq!(
+            key(
+                Some(" 43FC2AF1F70920F1 ,c10e7d95d8266d2a, 43fc2af1f70920f1"),
+                false
+            ),
+            list
+        );
+        assert_eq!(
+            key(Some("0x43fc2af1f70920f1,0XC10E7D95D8266D2A"), false),
+            list
+        );
         assert_ne!(list, key(Some("all"), true));
         assert_ne!(key(Some("c10e7d95d8266d2a"), true), list);
         // What is keyed takes programs, and what is not keyed takes none.
-        for value in [None, Some("0"), Some("all"), Some("c10e7d95d8266d2a"), Some("junk")] {
+        for value in [
+            None,
+            Some("0"),
+            Some("all"),
+            Some("c10e7d95d8266d2a"),
+            Some("junk"),
+        ] {
             for amd in [false, true] {
                 let asked = parse_no_live_quads(value);
                 let takes_some = asked.takes(amd, A) || asked.takes(amd, B);
@@ -2736,10 +3038,12 @@ mod no_live_quads_tests {
     }
 }
 
-
 #[cfg(test)]
 mod kills_go_on_tests {
-    use super::{KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device, read_kills_go_on};
+    use super::{
+        KillsGoOn, kills_go_on_default_for, kills_go_on_key_of, kills_go_on_takes, rdna2_device,
+        read_kills_go_on,
+    };
 
     const A: u64 = 0xc10e_7d95_d826_6d2a;
     const B: u64 = 0x43fc_2af1_f709_20f1;
@@ -2747,26 +3051,32 @@ mod kills_go_on_tests {
     #[test]
     fn by_host_exclusions_match_the_key_and_leave_explicit_choices_alone() {
         const GLASS: u64 = 0xc5d4_ff74_b695_d1f2;
-        super::with_facts(super::TranslatorFacts {
-            kill_exclusions: &[GLASS, 7, GLASS],
-            ..Default::default()
-        }, || {
-            for value in [None, Some("bad")] {
-                let (asked, unread) = read_kills_go_on(value);
-                assert_eq!(unread.is_empty(), value.is_none());
-                assert!(!kills_go_on_takes(&asked, true, true, GLASS));
-                assert!(kills_go_on_takes(&asked, true, true, A));
-                assert_eq!(asked.key(true).as_deref(), Some("all-but:0000000000000007,c5d4ff74b695d1f2"));
-                assert_eq!(kills_go_on_key_of(false, &asked, true, true), None);
-                assert_eq!(kills_go_on_key_of(true, &asked, true, false), None);
-            }
-            for value in ["all", "c5d4ff74b695d1f2", "rdna-exclusions"] {
-                let asked = read_kills_go_on(Some(value)).0;
-                assert!(kills_go_on_takes(&asked, true, true, GLASS));
-                assert_eq!(asked.key(true).as_deref(), Some(value));
-            }
-            assert!(!KillsGoOn::None.takes(true, GLASS));
-        });
+        super::with_facts(
+            super::TranslatorFacts {
+                kill_exclusions: &[GLASS, 7, GLASS],
+                ..Default::default()
+            },
+            || {
+                for value in [None, Some("bad")] {
+                    let (asked, unread) = read_kills_go_on(value);
+                    assert_eq!(unread.is_empty(), value.is_none());
+                    assert!(!kills_go_on_takes(&asked, true, true, GLASS));
+                    assert!(kills_go_on_takes(&asked, true, true, A));
+                    assert_eq!(
+                        asked.key(true).as_deref(),
+                        Some("all-but:0000000000000007,c5d4ff74b695d1f2")
+                    );
+                    assert_eq!(kills_go_on_key_of(false, &asked, true, true), None);
+                    assert_eq!(kills_go_on_key_of(true, &asked, true, false), None);
+                }
+                for value in ["all", "c5d4ff74b695d1f2", "rdna-exclusions"] {
+                    let asked = read_kills_go_on(Some(value)).0;
+                    assert!(kills_go_on_takes(&asked, true, true, GLASS));
+                    assert_eq!(asked.key(true).as_deref(), Some(value));
+                }
+                assert!(!KillsGoOn::None.takes(true, GLASS));
+            },
+        );
     }
 
     #[test]
@@ -2778,13 +3088,21 @@ mod kills_go_on_tests {
             assert!(kills_go_on_takes(&KillsGoOn::ByHost, true, true, hash));
             assert!(!kills_go_on_takes(&policy, true, true, hash));
             assert!(kills_go_on_takes(&KillsGoOn::All, true, true, hash));
-            assert!(kills_go_on_takes(&KillsGoOn::Named(vec![hash]), true, true, hash));
+            assert!(kills_go_on_takes(
+                &KillsGoOn::Named(vec![hash]),
+                true,
+                true,
+                hash
+            ));
         }
         let other = A + 1;
         assert!(kills_go_on_takes(&policy, true, true, other));
         assert!(!kills_go_on_takes(&policy, true, false, other));
         assert!(!kills_go_on_takes(&policy, false, true, other));
-        assert_eq!(kills_go_on_key_of(true, &policy, true, true).as_deref(), Some("rdna-exclusions"));
+        assert_eq!(
+            kills_go_on_key_of(true, &policy, true, true).as_deref(),
+            Some("rdna-exclusions")
+        );
         assert_eq!(kills_go_on_key_of(false, &policy, true, true), None);
         assert_eq!(kills_go_on_key_of(true, &policy, false, true), None);
         assert_eq!(kills_go_on_key_of(true, &policy, true, false), None);
@@ -2799,7 +3117,11 @@ mod kills_go_on_tests {
             let (asked, unread) = read_kills_go_on(unset);
             assert_eq!(asked, KillsGoOn::ByHost, "{unset:?}");
             assert!(unread.is_empty(), "{unset:?}");
-            assert!(kills_go_on_takes(&asked, true, true, A) && kills_go_on_takes(&asked, true, true, B), "{unset:?}");
+            assert!(
+                kills_go_on_takes(&asked, true, true, A)
+                    && kills_go_on_takes(&asked, true, true, B),
+                "{unset:?}"
+            );
             assert_eq!(asked.key(true).as_deref(), Some("all"), "{unset:?}");
         }
         for off in ["0", "off", " NONE ", "false", "no"] {
@@ -2808,7 +3130,8 @@ mod kills_go_on_tests {
             assert!(unread.is_empty(), "{off:?}");
             for (host, default) in [(false, false), (true, false), (true, true)] {
                 assert!(
-                    !kills_go_on_takes(&asked, host, default, A) && !kills_go_on_takes(&asked, host, default, B),
+                    !kills_go_on_takes(&asked, host, default, A)
+                        && !kills_go_on_takes(&asked, host, default, B),
                     "{off:?} host={host} default={default}"
                 );
                 assert_eq!(asked.key(default), None, "{off:?} default={default}");
@@ -2816,10 +3139,21 @@ mod kills_go_on_tests {
         }
         let (asked, _) = read_kills_go_on(Some("0xC10E7D95D8266D2A"));
         assert_eq!(asked, KillsGoOn::Named(vec![A]));
-        assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, true, true, B));
-        let (asked, _) = read_kills_go_on(Some(" C10E7D95D8266D2A , 0x43fc2af1f70920f1,c10e7d95d8266d2a,"));
+        assert!(
+            kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, true, true, B)
+        );
+        let (asked, _) = read_kills_go_on(Some(
+            " C10E7D95D8266D2A , 0x43fc2af1f70920f1,c10e7d95d8266d2a,",
+        ));
         assert_eq!(asked, KillsGoOn::Named(vec![B, A]));
-        for all in ["1", "on", "All", " YES ", "all,c10e7d95d8266d2a", "yes,0x43fc2af1f70920f1"] {
+        for all in [
+            "1",
+            "on",
+            "All",
+            " YES ",
+            "all,c10e7d95d8266d2a",
+            "yes,0x43fc2af1f70920f1",
+        ] {
             assert_eq!(read_kills_go_on(Some(all)).0, KillsGoOn::All, "{all:?}");
         }
     }
@@ -2831,8 +3165,16 @@ mod kills_go_on_tests {
     #[test]
     fn kills_go_on_is_in_no_key_where_no_live_quads_takes_no_program() {
         let read = |value: Option<&str>| read_kills_go_on(value).0;
-        let key = |no_live: bool, value: Option<&str>, host: bool| kills_go_on_key_of(no_live, &read(value), host, host);
-        for value in [None, Some("all"), Some("0"), Some("c10e7d95d8266d2a"), Some("of")] {
+        let key = |no_live: bool, value: Option<&str>, host: bool| {
+            kills_go_on_key_of(no_live, &read(value), host, host)
+        };
+        for value in [
+            None,
+            Some("all"),
+            Some("0"),
+            Some("c10e7d95d8266d2a"),
+            Some("of"),
+        ] {
             assert_eq!(key(false, value, true), None, "{value:?}");
         }
         assert_eq!(key(true, None, true).as_deref(), Some("all"));
@@ -2858,29 +3200,56 @@ mod kills_go_on_tests {
         let key = |value: Option<&str>| kills_go_on_key_of(true, &read(value), true, default);
         for value in [None, Some(""), Some("0"), Some("of")] {
             assert_eq!(key(value), None, "{value:?}");
-            assert!(!kills_go_on_takes(&read(value), true, default, A), "{value:?}");
+            assert!(
+                !kills_go_on_takes(&read(value), true, default, A),
+                "{value:?}"
+            );
         }
         assert_eq!(key(Some("all")).as_deref(), Some("all"));
         assert_eq!(key(Some("1")).as_deref(), Some("all"));
-        assert_eq!(key(Some("c10e7d95d8266d2a")).as_deref(), Some("c10e7d95d8266d2a"));
+        assert_eq!(
+            key(Some("c10e7d95d8266d2a")).as_deref(),
+            Some("c10e7d95d8266d2a")
+        );
         // What the key says is what is taken.
-        for (value, takes) in [(None, false), (Some("0"), false), (Some("all"), true), (Some("c10e7d95d8266d2a"), true)] {
-            assert_eq!(kills_go_on_takes(&read(value), true, default, A), takes, "{value:?}");
+        for (value, takes) in [
+            (None, false),
+            (Some("0"), false),
+            (Some("all"), true),
+            (Some("c10e7d95d8266d2a"), true),
+        ] {
+            assert_eq!(
+                kills_go_on_takes(&read(value), true, default, A),
+                takes,
+                "{value:?}"
+            );
             assert_eq!(key(value).is_some(), takes, "{value:?}");
         }
-        assert!(!kills_go_on_takes(&read(Some("c10e7d95d8266d2a")), true, default, B));
+        assert!(!kills_go_on_takes(
+            &read(Some("c10e7d95d8266d2a")),
+            true,
+            default,
+            B
+        ));
     }
 
     /// `VICTORY_KILLS_GO_ON` is for an AMD card: on another host it takes no program, unset and
     /// `all` included, so the translations of that host are the ones it has without the form.
     #[test]
     fn kills_go_on_takes_programs_on_an_amd_host_only() {
-        for value in [None, Some("all"), Some("1"), Some("c10e7d95d8266d2a"), Some("all,c10e7d95d8266d2a")] {
+        for value in [
+            None,
+            Some("all"),
+            Some("1"),
+            Some("c10e7d95d8266d2a"),
+            Some("all,c10e7d95d8266d2a"),
+        ] {
             let (asked, _) = read_kills_go_on(value);
             assert!(kills_go_on_takes(&asked, true, true, A), "{value:?}");
             for default in [false, true] {
                 assert!(
-                    !kills_go_on_takes(&asked, false, default, A) && !kills_go_on_takes(&asked, false, default, B),
+                    !kills_go_on_takes(&asked, false, default, A)
+                        && !kills_go_on_takes(&asked, false, default, B),
                     "{value:?}"
                 );
             }
@@ -2892,11 +3261,19 @@ mod kills_go_on_tests {
     /// the log: the mistake is not passed over in silence.
     #[test]
     fn kills_go_on_names_the_entries_it_did_not_read() {
-        for (value, entry) in [("of", "of"), ("c10e7d95d8266d2a, XYZ", "XYZ"), ("c10e7d95", "c10e7d95")] {
+        for (value, entry) in [
+            ("of", "of"),
+            ("c10e7d95d8266d2a, XYZ", "XYZ"),
+            ("c10e7d95", "c10e7d95"),
+        ] {
             let (asked, unread) = read_kills_go_on(Some(value));
             assert_eq!(asked, KillsGoOn::ByHost, "{value:?}");
             assert_eq!(unread, [entry], "{value:?}");
-            assert!(kills_go_on_takes(&asked, true, true, A) && !kills_go_on_takes(&asked, false, true, A), "{value:?}");
+            assert!(
+                kills_go_on_takes(&asked, true, true, A)
+                    && !kills_go_on_takes(&asked, false, true, A),
+                "{value:?}"
+            );
         }
         let (asked, unread) = read_kills_go_on(Some("all,Junk"));
         assert_eq!(asked, KillsGoOn::All);
@@ -2908,12 +3285,16 @@ mod kills_go_on_tests {
     fn rdna2_cards_are_told_by_device_id() {
         // RX 6950 XT, 6900 XT, 6800 (Navi 21); 6700 XT (Navi 22); 6600 XT, 6600 (Navi 23);
         // 6500 XT, 6400 (Navi 24); the ends of the ranges.
-        for rdna2 in [0x73A5, 0x73BF, 0x73AB, 0x73DF, 0x73FF, 0x73EF, 0x743F, 0x7422, 0x73A0, 0x7420] {
+        for rdna2 in [
+            0x73A5, 0x73BF, 0x73AB, 0x73DF, 0x73FF, 0x73EF, 0x743F, 0x7422, 0x73A0, 0x7420,
+        ] {
             assert!(rdna2_device(rdna2), "{rdna2:#06x}");
         }
         // RX 5700 XT (RDNA 1), 7900 XTX, 7800 XT, 7600 (RDNA 3), 9070 XT (RDNA 4), Raphael's
         // graphics; the ids just outside the ranges.
-        for other in [0x731F, 0x744C, 0x747E, 0x7480, 0x73F0, 0x7550, 0x164E, 0x739F, 0x7400, 0x741F, 0x7440] {
+        for other in [
+            0x731F, 0x744C, 0x747E, 0x7480, 0x73F0, 0x7550, 0x164E, 0x739F, 0x7400, 0x741F, 0x7440,
+        ] {
             assert!(!rdna2_device(other), "{other:#06x}");
         }
     }
@@ -2981,7 +3362,11 @@ mod paired_retry_tests {
         );
         // A success refuses nothing.
         let done = Ok((host_shader(), Some(32)));
-        assert_eq!(lane_pair_data_refusal(&done), None, "a success refuses nothing");
+        assert_eq!(
+            lane_pair_data_refusal(&done),
+            None,
+            "a success refuses nothing"
+        );
     }
 
     /// The final form's own refusal, for the [`settled`] tests.
@@ -3015,7 +3400,11 @@ mod paired_retry_tests {
             "with nothing to prefer, the final form's refusal stands",
         );
         // A success is never stood in for.
-        assert_eq!(settled(Ok(host_shader()), paired), Ok(host_shader()), "a success stands");
+        assert_eq!(
+            settled(Ok(host_shader()), paired),
+            Ok(host_shader()),
+            "a success stands"
+        );
         // The retry acts on an `Unsupported` refusal alone: any other result stands as it is.
         assert_eq!(
             settled::<HostShader>(

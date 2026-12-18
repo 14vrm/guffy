@@ -39,13 +39,26 @@ pub(super) struct Start {
 impl Start {
     pub(super) fn now() -> Self {
         let cycles = thread_cycles();
-        Self { at: Instant::now(), cycles }
+        Self {
+            at: Instant::now(),
+            cycles,
+        }
     }
 
     pub(super) fn finish(self, calls: u64, closed: bool, worker: bool) -> Chunk {
         let duration = self.at.elapsed();
-        let cycles = self.cycles.and_then(|before| thread_cycles()?.checked_sub(before));
-        Chunk { start: self.at, duration, calls, closed, worker, tid: crate::host::thread_id(), cycles }
+        let cycles = self
+            .cycles
+            .and_then(|before| thread_cycles()?.checked_sub(before));
+        Chunk {
+            start: self.at,
+            duration,
+            calls,
+            closed,
+            worker,
+            tid: crate::host::thread_id(),
+            cycles,
+        }
     }
 }
 
@@ -75,12 +88,19 @@ pub(super) struct RecordingTrace {
     dropped_until: Option<Instant>,
 }
 
-pub(super) fn last_done(slots: &[Option<Arc<Recording>>], submit: Instant) -> Option<Arc<RecordingTrace>> {
-    slots.iter().flatten().filter_map(|r| {
-        let inner = held(&r.inner);
-        let t = inner.trace.as_ref()?;
-        (t.finished? >= submit).then(|| Arc::clone(t))
-    }).max_by_key(|t| t.finished)
+pub(super) fn last_done(
+    slots: &[Option<Arc<Recording>>],
+    submit: Instant,
+) -> Option<Arc<RecordingTrace>> {
+    slots
+        .iter()
+        .flatten()
+        .filter_map(|r| {
+            let inner = held(&r.inner);
+            let t = inner.trace.as_ref()?;
+            (t.finished? >= submit).then(|| Arc::clone(t))
+        })
+        .max_by_key(|t| t.finished)
 }
 
 impl RecordingTrace {
@@ -116,7 +136,10 @@ impl RecordingTrace {
         // Only one translator owns this recording at a time. Its intervals
         // are ordered and disjoint. Clip before rounding to microseconds.
         let mut cursor = self.dropped_until.unwrap_or(submit).clamp(submit, finished);
-        let mut w = Window { unknown: cursor - submit, ..Window::default() };
+        let mut w = Window {
+            unknown: cursor - submit,
+            ..Window::default()
+        };
         for c in self.chunks() {
             let start = c.start.max(cursor);
             let end = (c.start + c.duration).min(finished);
@@ -153,7 +176,9 @@ impl RecordingTrace {
     }
 
     pub(super) fn report(&self, submit: Instant) {
-        let Some(finished) = self.finished else { return };
+        let Some(finished) = self.finished else {
+            return;
+        };
         let w = self.window(submit, finished);
         tracing::info!(
             finished_after_submit_us = (finished - submit).as_micros() as u64,
@@ -211,8 +236,15 @@ impl fmt::Display for Timeline<'_> {
             }
             let offset = c.start.saturating_duration_since(self.1).as_nanos() as i128
                 - self.1.saturating_duration_since(c.start).as_nanos() as i128;
-            write!(f, "{offset},{},{},{},{},{},", c.duration.as_nanos(), c.calls,
-                u8::from(c.closed), c.tid, u8::from(c.worker))?;
+            write!(
+                f,
+                "{offset},{},{},{},{},{},",
+                c.duration.as_nanos(),
+                c.calls,
+                u8::from(c.closed),
+                c.tid,
+                u8::from(c.worker)
+            )?;
             match c.cycles {
                 Some(n) => write!(f, "{n}")?,
                 None => f.write_str("-")?,
@@ -231,7 +263,15 @@ mod tests {
     }
 
     fn sample(start: Instant, duration: Duration, closed: bool) -> Chunk {
-        Chunk { start, duration, calls: 7, closed, worker: true, tid: 23, cycles: Some(50) }
+        Chunk {
+            start,
+            duration,
+            calls: 7,
+            closed,
+            worker: true,
+            tid: 23,
+            cycles: Some(50),
+        }
     }
 
     #[test]
@@ -251,7 +291,10 @@ mod tests {
         front.close();
         assert!(r.run(false).is_none());
         let snapshot = held(&r.inner).trace.clone().unwrap();
-        let rows: Vec<_> = snapshot.chunks().map(|c| (c.calls, c.worker, c.closed)).collect();
+        let rows: Vec<_> = snapshot
+            .chunks()
+            .map(|c| (c.calls, c.worker, c.closed))
+            .collect();
         assert_eq!(rows, [(1, true, false), (1, false, true)]);
         assert!(snapshot.finished.is_some());
     }
@@ -259,14 +302,20 @@ mod tests {
     #[test]
     fn queue_time_counts_only_scheduled_intervals() {
         let start = Instant::now();
-        let mut t = RecordingTrace { queued: Some(start), ..Default::default() };
+        let mut t = RecordingTrace {
+            queued: Some(start),
+            ..Default::default()
+        };
         t.resume(start + us(75));
         t.resume(start + us(100));
         t.chunk(sample(start + us(100), us(22), false));
         t.chunk(sample(start + us(130), us(49), false));
         t.queued = Some(start + us(200));
         t.resume(start + us(250));
-        assert_eq!((t.queue_us, t.translate_us, t.longest_chunk_us), (125, 71, 49));
+        assert_eq!(
+            (t.queue_us, t.translate_us, t.longest_chunk_us),
+            (125, 71, 49)
+        );
     }
 
     #[test]
@@ -278,7 +327,10 @@ mod tests {
         }
         let w = t.window(base + us(15), base + us(30));
         assert_eq!(w.translate, us(10));
-        assert_eq!((w.leading, w.inter_chunk, w.trailing), (us(0), us(5), us(0)));
+        assert_eq!(
+            (w.leading, w.inter_chunk, w.trailing),
+            (us(0), us(5), us(0))
+        );
         assert_eq!((w.full_chunks, w.partial_chunks, w.full_calls), (1, 2, 7));
         assert_eq!((w.cycle_samples, w.full_cycles), (1, 50));
 
@@ -297,16 +349,25 @@ mod tests {
         t.chunk(sample(base, us(8), false));
         assert!(t.finished.is_none());
         t.chunk(Chunk {
-            tid: 42, worker: false, cycles: None, calls: 3,
+            tid: 42,
+            worker: false,
+            cycles: None,
+            calls: 3,
             ..sample(base + us(10), us(6), true)
         });
         assert!(t.finished.is_some());
         let submit = base + us(5);
         let w = t.window(submit, base + us(20));
-        assert_eq!((w.translate, w.close_chunk, w.inter_chunk, w.trailing), (us(9), us(6), us(2), us(4)));
+        assert_eq!(
+            (w.translate, w.close_chunk, w.inter_chunk, w.trailing),
+            (us(9), us(6), us(2), us(4))
+        );
         assert_eq!((w.full_calls, w.cycle_samples, w.full_cycles), (3, 0, 0));
         assert_eq!(t.window(base + us(14), base + us(20)).close_chunk, us(2));
-        assert_eq!(Timeline(&t, submit).to_string(), "-5000,8000,7,0,23,1,50;5000,6000,3,1,42,0,-");
+        assert_eq!(
+            Timeline(&t, submit).to_string(),
+            "-5000,8000,7,0,23,1,50;5000,6000,3,1,42,0,-"
+        );
     }
 
     #[test]
@@ -324,9 +385,15 @@ mod tests {
         assert_eq!(t.translate_us, 130);
         let w = t.window(base + us(100), base + us(260));
         assert_eq!((w.unknown, w.leading, w.translate), (us(31), us(1), us(64)));
-        assert_eq!((w.inter_chunk, w.trailing, w.close_chunk), (us(63), us(1), us(1)));
+        assert_eq!(
+            (w.inter_chunk, w.trailing, w.close_chunk),
+            (us(63), us(1), us(1))
+        );
         let w = t.window(base + us(256), base + us(260));
-        assert_eq!((w.unknown, w.translate, w.inter_chunk), (us(0), us(2), us(1)));
+        assert_eq!(
+            (w.unknown, w.translate, w.inter_chunk),
+            (us(0), us(2), us(1))
+        );
     }
 
     #[test]
@@ -334,17 +401,31 @@ mod tests {
         let base = Instant::now();
         let job = |finished| {
             let r = Arc::new(Recording::new(0));
-            held(&r.inner).trace = Some(Arc::new(RecordingTrace { finished, ..Default::default() }));
+            held(&r.inner).trace = Some(Arc::new(RecordingTrace {
+                finished,
+                ..Default::default()
+            }));
             r
         };
         let last = job(Some(base + us(9)));
-        let slots = [None, Some(job(None)), Some(last.clone()), Some(job(Some(base + us(4))))];
+        let slots = [
+            None,
+            Some(job(None)),
+            Some(last.clone()),
+            Some(job(Some(base + us(4)))),
+        ];
         assert!(last_done(&slots, base + us(10)).is_none());
-        assert_eq!(last_done(&slots, base).unwrap().finished, Some(base + us(9)));
+        assert_eq!(
+            last_done(&slots, base).unwrap().finished,
+            Some(base + us(9))
+        );
         let snapshot = last_done(&slots, base + us(9)).unwrap();
         let mut inner = held(&last.inner);
         assert!(Arc::ptr_eq(&snapshot, inner.trace.as_ref().unwrap()));
-        inner.trace_mut().unwrap().chunk(sample(base + us(10), us(2), false));
+        inner
+            .trace_mut()
+            .unwrap()
+            .chunk(sample(base + us(10), us(2), false));
         assert!(snapshot.history.is_empty());
     }
 }

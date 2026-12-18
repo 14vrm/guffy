@@ -25,7 +25,11 @@ pub fn sources_digest(root: &Path) -> Result<[u8; 32], String> {
                 walk(root, &path, names)?
             } else if kind.is_file() {
                 let rel = path.strip_prefix(root).map_err(|e| e.to_string())?;
-                names.push(rel.to_str().ok_or("non-UTF8 source path")?.replace('\\', "/"));
+                names.push(
+                    rel.to_str()
+                        .ok_or("non-UTF8 source path")?
+                        .replace('\\', "/"),
+                );
             } else {
                 return Err(format!("ambiguous source {}", path.display()));
             }
@@ -111,7 +115,8 @@ pub fn hex(bytes: &[u8]) -> String {
     text
 }
 fn lower_hex(s: &str) -> bool {
-    s.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
+    s.bytes()
+        .all(|b| b.is_ascii_digit() || matches!(b, b'a'..=b'f'))
 }
 pub fn unhex<const N: usize>(s: &str) -> Result<[u8; N], String> {
     if s.len() != 2 * N || !lower_hex(s) {
@@ -151,7 +156,11 @@ pub fn parse_rows(text: &str) -> Result<Vec<Row>, String> {
         if fields.next().is_some() {
             return Err("trailing data".into());
         }
-        rows.push(Row { container, base, quad });
+        rows.push(Row {
+            container,
+            base,
+            quad,
+        });
     }
     if rows.is_empty() {
         return Err("empty table".into());
@@ -173,7 +182,10 @@ pub fn assemble(header: &str, files: &[String]) -> Result<(String, Vec<u8>, Vec<
     if files.len() != PROFILES.len() {
         return Err("missing profile".into());
     }
-    let columns = files.iter().map(|f| parse_rows(f)).collect::<Result<Vec<_>, _>>()?;
+    let columns = files
+        .iter()
+        .map(|f| parse_rows(f))
+        .collect::<Result<Vec<_>, _>>()?;
     let first = &columns[0];
     let count = u32::try_from(first.len()).map_err(|e| e.to_string())?;
     let mut packed = b"VTD1".to_vec();
@@ -259,7 +271,9 @@ impl Manifest {
                 .and_then(|line| line.strip_prefix(&format!("profile {name} ")))
                 .and_then(|s| s.split_once(' '))
                 .ok_or("missing or reordered profile")?;
-            let data = settings.strip_prefix("settings=1 data=").ok_or("unknown settings")?;
+            let data = settings
+                .strip_prefix("settings=1 data=")
+                .ok_or("unknown settings")?;
             let signature = unhex::<16>(sig)?;
             if !data.starts_with("01000000")
                 || data.len() % 2 != 0
@@ -296,7 +310,11 @@ impl Manifest {
             return Err("bad table header".into());
         }
         let q = index(&packed[qstart - 4..]);
-        if q > n || q.checked_mul(QUAD_SIZE).and_then(|size| qstart.checked_add(size)) != Some(packed.len()) {
+        if q > n
+            || q.checked_mul(QUAD_SIZE)
+                .and_then(|size| qstart.checked_add(size))
+                != Some(packed.len())
+        {
             return Err("bad quad length".into());
         }
         let mut previous = None;

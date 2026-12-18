@@ -36,16 +36,18 @@ pub fn timing_probe() {
     if !tracing::enabled!(tracing::Level::TRACE) {
         return;
     }
-    let _ = std::thread::Builder::new().name("larp timing probe".into()).spawn(|| {
-        loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-            let at = Instant::now();
-            // SAFETY: plain wait.
-            unsafe { windows_sys::Win32::System::Threading::Sleep(1) };
-            let ms = at.elapsed().as_secs_f32() * 1000.0;
-            tracing::trace!(ms, "Sleep(1): took");
-        }
-    });
+    let _ = std::thread::Builder::new()
+        .name("larp timing probe".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(1));
+                let at = Instant::now();
+                // SAFETY: plain wait.
+                unsafe { windows_sys::Win32::System::Threading::Sleep(1) };
+                let ms = at.elapsed().as_secs_f32() * 1000.0;
+                tracing::trace!(ms, "Sleep(1): took");
+            }
+        });
 }
 
 const E_FAIL: HRESULT = 0x8000_4005_u32 as i32;
@@ -158,7 +160,10 @@ impl Heap {
             Writer::Mixer => block.inputs.try_lock().ok()?,
             Writer::Decoder | Writer::Notification => lock(&block.inputs),
         };
-        if inputs.iter().any(|r| r.start < start + len && start < r.end) {
+        if inputs
+            .iter()
+            .any(|r| r.start < start + len && start < r.end)
+        {
             return None;
         }
         Some(write(start as *mut u8))
@@ -214,7 +219,10 @@ impl Heap {
 fn heap_alloc(size: usize, align: usize) -> Option<(*mut u8, u32)> {
     let layout = Layout::from_size_align(size.max(1), align.max(16)).ok()?;
     let bytes = u32::try_from(layout.size()).ok()?;
-    let apu = HEAP.write().unwrap_or_else(|e| e.into_inner()).take(bytes, align as u32)?;
+    let apu = HEAP
+        .write()
+        .unwrap_or_else(|e| e.into_inner())
+        .take(bytes, align as u32)?;
     // Large allocations must not block the mixer's mapping lookups.
     // SAFETY: non-zero size.
     let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
@@ -273,8 +281,10 @@ pub extern "system" fn ApuCreateHeap(cached: u32, _non_cached: u32) -> HRESULT {
 
 /// The host address of a device address, null outside the heap.
 pub extern "system" fn ApuMapApuAddress(apu: u32) -> *mut c_void {
-    HEAP.read().unwrap_or_else(|e| e.into_inner())
-        .lookup(apu, 1).map_or(std::ptr::null_mut(), |(block, offset)| {
+    HEAP.read()
+        .unwrap_or_else(|e| e.into_inner())
+        .lookup(apu, 1)
+        .map_or(std::ptr::null_mut(), |(block, offset)| {
             (block.host + offset) as *mut c_void
         })
 }
@@ -377,7 +387,9 @@ pub extern "system" fn AcpHalAllocateShapeContexts(contexts: *mut ShapeContexts)
     *allocated = Some(arrays.map(|p| p as usize));
     let mut xma = XMA.write().unwrap_or_else(|e| e.into_inner());
     *xma = Xma::new(arrays[4] as usize, counts[4]);
-    *lock(&BUFFERS) = (0..counts[4]).map(|_| new_buffers(tuning().lead_ms)).collect();
+    *lock(&BUFFERS) = (0..counts[4])
+        .map(|_| new_buffers(tuning().lead_ms))
+        .collect();
     S_OK
 }
 
@@ -471,7 +483,12 @@ fn tuning() -> &'static Tuning {
                 value => match value.parse::<u32>() {
                     Ok(ms) => ms.min(max),
                     Err(_) => {
-                        tracing::warn!(name, value, default, "XMA: invalid duration, using the default");
+                        tracing::warn!(
+                            name,
+                            value,
+                            default,
+                            "XMA: invalid duration, using the default"
+                        );
                         default
                     }
                 },
@@ -615,7 +632,10 @@ impl Xma {
         Self {
             array,
             slots: (0..count)
-                .map(|_| Slot { voice: Mutex::new(None), ring: Mutex::new(Taken::default()) })
+                .map(|_| Slot {
+                    voice: Mutex::new(None),
+                    ring: Mutex::new(Taken::default()),
+                })
                 .collect(),
             active_mask: (0..count.div_ceil(64)).map(|_| AtomicU64::new(0)).collect(),
         }
@@ -693,9 +713,16 @@ mod count {
     /// The report's line (`victory_gpu::on_report`); none while no context is
     /// enabled and no command came.
     pub(super) fn report() {
-        let [enables, disables, zero, other, wait, pass, rest] =
-            [&ENABLES, &DISABLES, &ZERO_ADVANCE, &OTHER_ADVANCES, &WAIT_US, &PASS_US, &REST_US]
-                .map(|n| n.swap(0, Relaxed));
+        let [enables, disables, zero, other, wait, pass, rest] = [
+            &ENABLES,
+            &DISABLES,
+            &ZERO_ADVANCE,
+            &OTHER_ADVANCES,
+            &WAIT_US,
+            &PASS_US,
+            &REST_US,
+        ]
+        .map(|n| n.swap(0, Relaxed));
         let [clear, set] = DRAINED
             .each_ref()
             .map(|row| row.each_ref().map(|n| n.swap(0, Relaxed)));
@@ -751,7 +778,10 @@ mod count {
             // Consuming a full ring can return to the same read cursor.
             assert_eq!(
                 read_outcome(context, 2, advance_block(0, 2, 2)),
-                Drained { valid: 1, invalid: false }
+                Drained {
+                    valid: 1,
+                    invalid: false
+                }
             );
             let read = advance_block(0, 1, 2);
             context.set_field(9, 0, 5, read);
@@ -847,7 +877,8 @@ impl Xma {
         let slot = &self.slots[index as usize];
         let (voice, taken) = {
             let mut voice = lock_for_command(&slot.voice);
-            self.active_mask[index as usize / 64].fetch_and(!(1 << (index % 64)), Ordering::Release);
+            self.active_mask[index as usize / 64]
+                .fetch_and(!(1 << (index % 64)), Ordering::Release);
             (voice.take(), *lock(&slot.ring))
         };
         #[cfg(feature = "diagnostics")]
@@ -981,7 +1012,13 @@ impl Xma {
 }
 
 /// Decodes ahead and writes one block when the ring has room.
-fn step_tuned(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Taken>, tuning: &Tuning) -> bool {
+fn step_tuned(
+    index: u32,
+    context: Context,
+    voice: &mut Voice,
+    ring: &Mutex<Taken>,
+    tuning: &Tuning,
+) -> bool {
     if context.field(0, 22, 5) == 0 {
         return false;
     }
@@ -992,7 +1029,8 @@ fn step_tuned(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Take
     if voice.ended
         && voice.pcm.is_empty()
         && !t.stall_said
-        && t.ended_ms.is_some_and(|ended| t.since.elapsed().as_millis() > ended + 1000)
+        && t.ended_ms
+            .is_some_and(|ended| t.since.elapsed().as_millis() > ended + 1000)
     {
         t.stall_said = true;
         tracing::debug!(
@@ -1012,7 +1050,8 @@ fn step_tuned(index: u32, context: Context, voice: &mut Voice, ring: &Mutex<Take
     // spending time on future frames under that same lock. Once the ring is
     // full, subsequent passes build the configured lead as before.
     if tuning.lead_ms != 0 && context.field(1, 31, 1) == 0 {
-        let want = context.sample_rate() as usize * tuning.lead_ms as usize / 1000 * context.channels();
+        let want =
+            context.sample_rate() as usize * tuning.lead_ms as usize / 1000 * context.channels();
         for _ in 0..2 {
             if voice.pcm.len() >= want || !decode(context, voice, tuning) {
                 break;
@@ -1085,32 +1124,41 @@ fn fill_block(context: Context, voice: &mut Voice, writer: Writer) -> Option<u32
     };
     // Check the entire ring against its original allocation. A later block
     // must never land in a different allocation even if it is adjacent.
-    heap.with_writable(context.get(7), size as usize * BLOCK_BYTES, writer, |ring| {
-        // SAFETY: write < size and the entire ring is mapped and protected
-        // from pins and writes. The two private slices total at most one
-        // block. Only an ended voice can have a short final block.
-        unsafe {
-            let dst = ring.add(write as usize * BLOCK_BYTES);
-            #[cfg(target_endian = "little")]
-            {
-                std::ptr::copy_nonoverlapping(front.as_ptr().cast::<u8>(), dst, size_of_val(front));
-                if !back.is_empty() {
+    heap.with_writable(
+        context.get(7),
+        size as usize * BLOCK_BYTES,
+        writer,
+        |ring| {
+            // SAFETY: write < size and the entire ring is mapped and protected
+            // from pins and writes. The two private slices total at most one
+            // block. Only an ended voice can have a short final block.
+            unsafe {
+                let dst = ring.add(write as usize * BLOCK_BYTES);
+                #[cfg(target_endian = "little")]
+                {
                     std::ptr::copy_nonoverlapping(
-                        back.as_ptr().cast::<u8>(),
-                        dst.add(size_of_val(front)),
-                        size_of_val(back),
+                        front.as_ptr().cast::<u8>(),
+                        dst,
+                        size_of_val(front),
                     );
+                    if !back.is_empty() {
+                        std::ptr::copy_nonoverlapping(
+                            back.as_ptr().cast::<u8>(),
+                            dst.add(size_of_val(front)),
+                            size_of_val(back),
+                        );
+                    }
+                }
+                #[cfg(target_endian = "big")]
+                for (i, &sample) in front.iter().chain(back).enumerate() {
+                    dst.add(i * 2).cast::<i16>().write_unaligned(sample.to_le());
+                }
+                if count < SAMPLES_PER_BLOCK {
+                    dst.add(count * 2).write_bytes(0, BLOCK_BYTES - count * 2);
                 }
             }
-            #[cfg(target_endian = "big")]
-            for (i, &sample) in front.iter().chain(back).enumerate() {
-                dst.add(i * 2).cast::<i16>().write_unaligned(sample.to_le());
-            }
-            if count < SAMPLES_PER_BLOCK {
-                dst.add(count * 2).write_bytes(0, BLOCK_BYTES - count * 2);
-            }
-        }
-    })?;
+        },
+    )?;
     drop(heap);
     if cfg!(any(test, feature = "diagnostics")) || tracing::enabled!(tracing::Level::DEBUG) {
         for &sample in front.iter().chain(back) {
@@ -1217,7 +1265,9 @@ fn decode(context: Context, voice: &mut Voice, tuning: &Tuning) -> bool {
         context.set_field(2, 0, 26, 0);
         return true;
     };
-    let decoder = voice.decoder.get_or_insert_with(|| xma::Decoder::new(channels, context.sample_rate()));
+    let decoder = voice
+        .decoder
+        .get_or_insert_with(|| xma::Decoder::new(channels, context.sample_rate()));
     let pcm = &mut voice.frame;
     pcm.clear();
     voice.trace.frames += 1;
@@ -1301,13 +1351,16 @@ fn wake_decoder_slot(index: u32) {
                         std::thread::park_timeout(Duration::from_millis(rest_ms));
                         #[cfg(feature = "diagnostics")]
                         if active > 0 {
-                            count::REST_US.fetch_max(rested.elapsed().as_micros() as u64, Ordering::Relaxed);
+                            count::REST_US
+                                .fetch_max(rested.elapsed().as_micros() as u64, Ordering::Relaxed);
                         }
                     }
                 });
             match spawned {
                 Ok(handle) => threads.push(handle.thread().clone()),
-                Err(error) => tracing::warn!(attempt, %error, "XMA decoder: worker failed to spawn"),
+                Err(error) => {
+                    tracing::warn!(attempt, %error, "XMA decoder: worker failed to spawn")
+                }
             }
         }
         threads
@@ -1394,7 +1447,11 @@ impl State {
         }
         if self.messages.len() >= self.capacity {
             self.dropped = self.dropped.saturating_add(1);
-            tracing::trace!(kind, dropped = self.dropped, "audio coprocessor: message dropped");
+            tracing::trace!(
+                kind,
+                dropped = self.dropped,
+                "audio coprocessor: message dropped"
+            );
             return;
         }
         let mut message = Message {
@@ -1510,7 +1567,10 @@ extern "system" fn submit(
         state.post(COMMAND_COMPLETED, &done);
     }
     if notification != 0
-        && !HEAP.read().unwrap_or_else(|e| e.into_inner()).notify(notification)
+        && !HEAP
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .notify(notification)
     {
         tracing::warn!(
             apu = format_args!("{notification:#x}"),
@@ -1604,7 +1664,11 @@ mod tests {
         for index in [63, 129] {
             xma.disable(index);
         }
-        assert!(xma.active_mask.iter().all(|word| word.load(Ordering::Acquire) == 0));
+        assert!(
+            xma.active_mask
+                .iter()
+                .all(|word| word.load(Ordering::Acquire) == 0)
+        );
         assert_eq!(xma.pump_partition(&mut busy, 0, 1), 0);
     }
 
@@ -1690,7 +1754,11 @@ mod tests {
                 reference.clear();
                 assert!(voice.pcm.is_empty());
             }
-            let n = if reference.is_empty() { 181 } else { SAMPLES_PER_BLOCK };
+            let n = if reference.is_empty() {
+                181
+            } else {
+                SAMPLES_PER_BLOCK
+            };
             let samples = (0..n).map(|i| ((step * 257 + i) as i16).wrapping_mul(193));
             voice.pcm.extend(samples.clone());
             reference.extend(samples);
@@ -1734,7 +1802,10 @@ mod tests {
             let _heap = HEAP.write().unwrap();
             assert_eq!(fill_block(context, &mut voice, Writer::Mixer), None);
             // SAFETY: this test owns the block and the mapping is write-locked.
-            assert_eq!(unsafe { std::slice::from_raw_parts(ptr, BLOCK_BYTES) }, &[0; BLOCK_BYTES]);
+            assert_eq!(
+                unsafe { std::slice::from_raw_parts(ptr, BLOCK_BYTES) },
+                &[0; BLOCK_BYTES]
+            );
             assert_eq!(voice.pcm.len(), 2);
             assert_eq!((voice.trace.produced, voice.trace.peak), (0, 0));
         }
@@ -1764,9 +1835,18 @@ mod tests {
             let (block, _) = heap.lookup(apu, BLOCK_BYTES).unwrap();
             heap.with_writable(apu, BLOCK_BYTES, Writer::Decoder, |_| {
                 // The pin registry must stay locked through the write itself.
-                assert!(matches!(block.inputs.try_lock(), Err(std::sync::TryLockError::WouldBlock)));
-                assert!(heap.with_writable(apu, BLOCK_BYTES, Writer::Mixer, |_| ()).is_none());
-                assert!(heap.with_writable(other, BLOCK_BYTES, Writer::Mixer, |_| ()).is_some());
+                assert!(matches!(
+                    block.inputs.try_lock(),
+                    Err(std::sync::TryLockError::WouldBlock)
+                ));
+                assert!(
+                    heap.with_writable(apu, BLOCK_BYTES, Writer::Mixer, |_| ())
+                        .is_none()
+                );
+                assert!(
+                    heap.with_writable(other, BLOCK_BYTES, Writer::Mixer, |_| ())
+                        .is_some()
+                );
             })
             .unwrap();
         }
@@ -1817,15 +1897,24 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), S_OK);
         mixer.join().unwrap();
         // SAFETY: the mixer has returned and this word is outside the packet.
-        assert_eq!(unsafe { ptr.add(xma::PACKET_BYTES).cast::<u32>().read() }, 1);
+        assert_eq!(
+            unsafe { ptr.add(xma::PACKET_BYTES).cast::<u32>().read() },
+            1
+        );
         {
             let heap = HEAP.read().unwrap();
             assert!(!heap.notify(apu));
-            assert!(heap.with_writable(apu, BLOCK_BYTES, Writer::Decoder, |_| ()).is_none());
+            assert!(
+                heap.with_writable(apu, BLOCK_BYTES, Writer::Decoder, |_| ())
+                    .is_none()
+            );
         }
         let mut acp = std::ptr::null_mut();
         assert_eq!(AcpHalCreate(&mut acp), S_OK);
-        assert_eq!(submit(acp, ADVANCE_XMA_READ, 1, 0, std::ptr::null(), apu), E_INVALIDARG);
+        assert_eq!(
+            submit(acp, ADVANCE_XMA_READ, 1, 0, std::ptr::null(), apu),
+            E_INVALIDARG
+        );
         release(acp);
         heap_free(ptr);
         // Unmapping cannot invalidate a slice still in use by a decoder.
@@ -1843,7 +1932,10 @@ mod tests {
             assert_eq!(unsafe { ptr.cast::<[u8; 7]>().read() }, [0; 7]);
             heap.notify(apu);
             // SAFETY: as above.
-            assert_eq!(unsafe { ptr.cast::<[u8; 7]>().read() }, [1, 0, 0, 0, 0, 0, 0]);
+            assert_eq!(
+                unsafe { ptr.cast::<[u8; 7]>().read() },
+                [1, 0, 0, 0, 0, 0, 0]
+            );
         }
         heap_free(ptr);
     }

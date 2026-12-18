@@ -34,13 +34,16 @@ use super::xgameruntime::{
 use super::{storage, xuser};
 use crate::runtime;
 
+#[cfg(test)]
+mod async_tests;
 mod layout;
 mod order;
 #[cfg(test)]
-mod async_tests;
-#[cfg(test)]
 mod read_tests;
-use layout::{BLOB_COUNT, MANIFEST, QUOTA, container_dir, file_name, legacy_name, linked, manifest, version_number};
+use layout::{
+    BLOB_COUNT, MANIFEST, QUOTA, container_dir, file_name, legacy_name, linked, manifest,
+    version_number,
+};
 
 pub const PROVIDER: Guid = Guid::new(
     0x704c_3f58,
@@ -161,7 +164,9 @@ impl Version {
     }
 
     fn replaced_bytes(&self, changes: &[(String, Option<Vec<u8>>)]) -> u64 {
-        self.blobs.iter().zip(&self.blob_sizes)
+        self.blobs
+            .iter()
+            .zip(&self.blob_sizes)
             .filter(|(n, _)| changes.iter().any(|(c, _)| c == *n))
             .map(|(_, size)| size)
             .sum()
@@ -188,7 +193,9 @@ fn current(dir: &Path) -> std::io::Result<Option<Version>> {
         let file = file.to_string_lossy();
         if let Some(n) = version_number(&file) {
             highest = highest.max(n);
-            if entry.file_type()?.is_dir() { committed.push(n); }
+            if entry.file_type()?.is_dir() {
+                committed.push(n);
+            }
         } else if file.strip_suffix(".new").and_then(version_number).is_some() {
             let _ = std::fs::remove_dir_all(entry.path());
         }
@@ -196,16 +203,34 @@ fn current(dir: &Path) -> std::io::Result<Option<Version>> {
     committed.sort_unstable_by(|a, b| b.cmp(a));
     for (i, number) in committed.iter().enumerate() {
         let path = dir.join(format!("v{number}"));
-        let Some(layout::Manifest { name, display, blobs, blob_sizes }) = layout::complete_manifest(&path)? else {
+        let Some(layout::Manifest {
+            name,
+            display,
+            blobs,
+            blob_sizes,
+        }) = layout::complete_manifest(&path)?
+        else {
             continue;
         };
         for old in &committed[i + 1..] {
             let _ = std::fs::remove_dir_all(dir.join(format!("v{old}")));
         }
-        return Ok(Some(Version { dir: path, highest, name, display, blobs, blob_sizes }));
+        return Ok(Some(Version {
+            dir: path,
+            highest,
+            name,
+            display,
+            blobs,
+            blob_sizes,
+        }));
     }
-    if highest == 0 { Ok(None) } else {
-        Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "no complete committed save version"))
+    if highest == 0 {
+        Ok(None)
+    } else {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "no complete committed save version",
+        ))
     }
 }
 
@@ -248,8 +273,9 @@ fn commit(
         match source {
             Source::Data(data) => write(path, data)?,
             // Files are never changed in place, so sharing one is safe.
-            Source::Kept(from) => std::fs::hard_link(from, &path)
-                .or_else(|_| copy_flushed(from, &path))?,
+            Source::Kept(from) => {
+                std::fs::hard_link(from, &path).or_else(|_| copy_flushed(from, &path))?
+            }
         }
     }
     let names: Vec<&str> = blobs.iter().map(|(n, _)| *n).collect();
@@ -324,7 +350,11 @@ fn summaries(root: &Path) -> Vec<Summary> {
         }
     }
     // A directory created during migration can also appear in read_dir.
-    out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.dir.parent().cmp(&b.dir.parent())));
+    out.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.dir.parent().cmp(&b.dir.parent()))
+    });
     out.dedup_by(|a, b| a.name == b.name && a.dir.parent() == b.dir.parent());
     out
 }
@@ -349,11 +379,17 @@ fn migrate(root: &Path, name: &str, old: &Path) -> std::io::Result<Option<PathBu
     for (blob, path, size) in legacy.blobs {
         let data = fs::read(&path)?;
         if data.len() as u64 != size {
-            return Err(Error::new(ErrorKind::InvalidData, "legacy blob changed while reading"));
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "legacy blob changed while reading",
+            ));
         }
         blobs.push((blob, path, data));
     }
-    let sources: Vec<_> = blobs.iter().map(|(n, _, data)| (n.as_str(), Source::Data(data))).collect();
+    let sources: Vec<_> = blobs
+        .iter()
+        .map(|(n, _, data)| (n.as_str(), Source::Data(data)))
+        .collect();
     commit(&dir, 1, name, display.as_deref().unwrap_or(""), &sources)?;
 
     // Never recursively remove a legacy folder. Leave unrelated files and any
@@ -425,8 +461,15 @@ impl Provider {
         })?;
         let _saves = saves_lock();
         let available = summaries(&root);
-        tracing::info!(containers = available.len(), game_slots = available.iter().filter(|v| v.name.starts_with("SARC")).count(),
-            blobs = available.iter().map(|v| u64::from(v.count)).sum::<u64>(), "game save: provider inventory (metadata is not a gameplay save)");
+        tracing::info!(
+            containers = available.len(),
+            game_slots = available
+                .iter()
+                .filter(|v| v.name.starts_with("SARC"))
+                .count(),
+            blobs = available.iter().map(|v| u64::from(v.count)).sum::<u64>(),
+            "game save: provider inventory (metadata is not a gameplay save)"
+        );
         Ok(Provider { root })
     }
 
@@ -453,9 +496,7 @@ fn disk_free(root: &Path) -> u64 {
 
 /// Quota left under a provider's root, or less if the host disk is fuller.
 fn remaining(root: &Path) -> u64 {
-    QUOTA
-        .saturating_sub(used_bytes(root))
-        .min(disk_free(root))
+    QUOTA.saturating_sub(used_bytes(root)).min(disk_free(root))
 }
 
 /// Why an update writing `written` bytes, `replaced` of them over blobs it
@@ -468,7 +509,11 @@ fn no_room(written: u64, replaced: u64, used: u64, free: u64) -> Option<HRESULT>
         save_warning!("submit_update", "quota_exceeded", QUOTA_EXCEEDED);
         Some(QUOTA_EXCEEDED)
     } else if written > free {
-        save_warning!("submit_update", "insufficient_disk_space", OUT_OF_LOCAL_STORAGE);
+        save_warning!(
+            "submit_update",
+            "insufficient_disk_space",
+            OUT_OF_LOCAL_STORAGE
+        );
         Some(OUT_OF_LOCAL_STORAGE)
     } else {
         None
@@ -503,7 +548,9 @@ impl Update {
         };
         // A temporary failure at provider open must not let a partial update
         // establish a new, empty base that shadows the unresolved legacy save.
-        if current.is_none() && let Some(root) = self.dir.parent() {
+        if current.is_none()
+            && let Some(root) = self.dir.parent()
+        {
             let legacy = match legacy_dir(root, &self.name) {
                 Ok(path) => path,
                 Err(e) => return io_error!("find_legacy", e),
@@ -550,7 +597,9 @@ impl Update {
             save_warning!("submit_update", "update_too_big", UPDATE_TOO_BIG);
             return UPDATE_TOO_BIG;
         }
-        let replaced = current.as_ref().map_or(0, |v| v.replaced_bytes(&self.changes));
+        let replaced = current
+            .as_ref()
+            .map_or(0, |v| v.replaced_bytes(&self.changes));
         let root = self.dir.parent().unwrap_or(&self.dir);
         let free = disk_free(root);
         if let Some(hr) = no_room(written as u64, replaced, used_bytes(root), free) {
@@ -558,11 +607,21 @@ impl Update {
         }
         let display = self.display.as_deref();
         let display = display.or(current.as_ref().map(|v| v.display.as_str()));
-        let Some(number) = current.as_ref().map_or(Some(1), |v| v.highest.checked_add(1)) else { return NO_ACCESS };
+        let Some(number) = current
+            .as_ref()
+            .map_or(Some(1), |v| v.highest.checked_add(1))
+        else {
+            return NO_ACCESS;
+        };
         if let Err(e) = commit(&self.dir, number, &self.name, display.unwrap_or(""), &blobs) {
             return io_error!("commit_update", e);
         }
-        tracing::debug!(game_slot = self.name.starts_with("SARC"), version = number, blob_count = blobs.len(), "game save: committed container");
+        tracing::debug!(
+            game_slot = self.name.starts_with("SARC"),
+            version = number,
+            blob_count = blobs.len(),
+            "game save: committed container"
+        );
         // The old version is garbage now; a crash here leaves it for later.
         if let Some(old) = &current {
             let _ = std::fs::remove_dir_all(&old.dir);
@@ -574,20 +633,45 @@ impl Update {
 #[cfg(test)]
 #[test]
 fn a_bad_newer_version_does_not_displace_the_last_complete_save() {
-    let unique = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = std::env::temp_dir().join(format!("victory-recover-{}-{unique}", std::process::id()));
+    let unique = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("victory-recover-{}-{unique}", std::process::id()));
     let dir = container_dir(&root, "test");
-    commit(&dir, 1, "test", "", &[("checkpoint", Source::Data(b"last good"))]).unwrap();
+    commit(
+        &dir,
+        1,
+        "test",
+        "",
+        &[("checkpoint", Source::Data(b"last good"))],
+    )
+    .unwrap();
     std::fs::create_dir(dir.join("v2")).unwrap();
     std::fs::write(dir.join("v2/manifest"), b"torn").unwrap();
     std::fs::create_dir(dir.join("v3")).unwrap();
     std::fs::write(dir.join("v3/manifest"), manifest("test", "", &["missing"])).unwrap();
-    commit(&dir, 4, "another slot", "", &[("checkpoint", Source::Data(b"wrong slot"))]).unwrap();
+    commit(
+        &dir,
+        4,
+        "another slot",
+        "",
+        &[("checkpoint", Source::Data(b"wrong slot"))],
+    )
+    .unwrap();
     std::fs::create_dir(dir.join("v09")).unwrap();
-    let c = Container { dir: dir.clone(), name: "test".into() };
+    let c = Container {
+        dir: dir.clone(),
+        name: "test".into(),
+    };
     assert_eq!(read(&c, None).unwrap()[0].1, b"last good");
-    let update = Update { dir: dir.clone(), name: "test".into(), display: None,
-        changes: vec![("checkpoint".into(), Some(b"next".to_vec()))] };
+    let update = Update {
+        dir: dir.clone(),
+        name: "test".into(),
+        display: None,
+        changes: vec![("checkpoint".into(), Some(b"next".to_vec()))],
+    };
     assert_eq!(update.submit(), S_OK);
     assert!(dir.join("v5/manifest").is_file());
     assert_eq!(read(&c, None).unwrap()[0].1, b"next");
@@ -602,7 +686,10 @@ mod legacy_tests {
     use std::sync::Mutex;
 
     fn containers(root: &Path) -> Vec<(String, PathBuf)> {
-        summaries(root).into_iter().map(|v| (v.name, v.dir.parent().unwrap().to_owned())).collect()
+        summaries(root)
+            .into_iter()
+            .map(|v| (v.name, v.dir.parent().unwrap().to_owned()))
+            .collect()
     }
 
     #[test]
@@ -611,13 +698,22 @@ mod legacy_tests {
         let root = &fixture.0;
         let first = container_dir(root, "first");
         let second = container_dir(root, "second");
-        commit(&first, 1, "first", "", &[("one", Source::Data(b"123")), ("two", Source::Data(b"45"))]).unwrap();
+        commit(
+            &first,
+            1,
+            "first",
+            "",
+            &[("one", Source::Data(b"123")), ("two", Source::Data(b"45"))],
+        )
+        .unwrap();
         commit(&second, 1, "second", "", &[("three", Source::Data(b"abc"))]).unwrap();
         fs::create_dir(first.join("v2")).unwrap();
         fs::write(first.join("v2/manifest"), manifest("first", "", &["torn"])).unwrap();
         assert_eq!(used_bytes(root), 8);
         let update = Update {
-            dir: first.clone(), name: "first".into(), display: None,
+            dir: first.clone(),
+            name: "first".into(),
+            display: None,
             changes: vec![("one".into(), Some(b"6".to_vec()))],
         };
         let old = current(&first).unwrap().unwrap();
@@ -626,8 +722,14 @@ mod legacy_tests {
         assert_eq!(no_room(3, credit, QUOTA, 3), None);
         assert_eq!(update.submit(), S_OK);
         assert_eq!(used_bytes(root), 6);
-        let reported: Vec<_> = summaries(root).into_iter().map(|v| (v.name, v.count, v.bytes)).collect();
-        assert_eq!(reported, [("first".to_owned(), 2, 3), ("second".to_owned(), 1, 3)]);
+        let reported: Vec<_> = summaries(root)
+            .into_iter()
+            .map(|v| (v.name, v.count, v.bytes))
+            .collect();
+        assert_eq!(
+            reported,
+            [("first".to_owned(), 2, 3), ("second".to_owned(), 1, 3)]
+        );
         assert_eq!(current(&first).unwrap().unwrap().blob_sizes, [1, 2]);
         fs::write(second.join("v1/0"), b"abcd").unwrap();
         assert_eq!(used_bytes(root), 7);
@@ -641,8 +743,13 @@ mod legacy_tests {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let unique = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-            let path = std::env::temp_dir().join(format!("victory-legacy-{}-{unique}-{id}", std::process::id()));
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let path = std::env::temp_dir().join(format!(
+                "victory-legacy-{}-{unique}-{id}",
+                std::process::id()
+            ));
             fs::create_dir(&path).unwrap();
             Self(path)
         }
@@ -659,7 +766,9 @@ mod legacy_tests {
     struct Warnings(std::sync::Arc<Mutex<Vec<String>>>);
 
     impl tracing::Subscriber for Warnings {
-        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool { true }
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
         fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
             tracing::span::Id::from_u64(1)
         }
@@ -669,9 +778,11 @@ mod legacy_tests {
         fn exit(&self, _: &tracing::span::Id) {}
         fn event(&self, event: &tracing::Event<'_>) {
             let mut line = event.metadata().level().to_string();
-            event.record(&mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
-                line.push_str(&format!(" {}={value:?}", field.name()));
-            });
+            event.record(
+                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
+                    line.push_str(&format!(" {}={value:?}", field.name()));
+                },
+            );
             self.0.lock().unwrap().push(line);
         }
     }
@@ -687,12 +798,18 @@ mod legacy_tests {
         let root = &fixture.0;
         let name = "private_slot";
         let dir = container_dir(root, name);
-        let c = Container { dir: dir.clone(), name: name.into() };
+        let c = Container {
+            dir: dir.clone(),
+            name: name.into(),
+        };
         let enumerate = || {
             let mut calls = 0_usize;
             let null = std::ptr::null();
             let context = (&raw mut calls).cast();
-            assert_eq!(enumerate_blobs(null, &c, null.cast(), context, Some(count)), S_OK);
+            assert_eq!(
+                enumerate_blobs(null, &c, null.cast(), context, Some(count)),
+                S_OK
+            );
             calls
         };
         let log = Warnings::default();
@@ -703,7 +820,14 @@ mod legacy_tests {
         assert_eq!(enumerate(), 0);
         commit(&dir, 1, name, "private_display", &[]).unwrap();
         assert_eq!(enumerate(), 0);
-        commit(&dir, 2, name, "", &[("private_blob", Source::Data(b"kept"))]).unwrap();
+        commit(
+            &dir,
+            2,
+            name,
+            "",
+            &[("private_blob", Source::Data(b"kept"))],
+        )
+        .unwrap();
         fs::create_dir(dir.join("v3")).unwrap();
         assert_eq!(containers(root).len(), 1);
         assert_eq!(enumerate(), 1);
@@ -732,19 +856,28 @@ mod legacy_tests {
         fs::write(&blocked, b"keep").unwrap();
         let log = Warnings::default();
         let _guard = tracing::subscriber::set_default(log.clone());
-        assert!(matches!(Provider::open(&blocked, Some("private_config")), Err(NO_ACCESS)));
+        assert!(matches!(
+            Provider::open(&blocked, Some("private_config")),
+            Err(NO_ACCESS)
+        ));
         assert_eq!(fs::read(blocked).unwrap(), b"keep");
         assert_eq!(no_room(1, 1, QUOTA, 1), None);
         assert_eq!(no_room(1, 0, QUOTA, 0), Some(QUOTA_EXCEEDED));
         assert_eq!(no_room(1, 1, QUOTA, 0), Some(OUT_OF_LOCAL_STORAGE));
 
         let mut update = Arc::new(Update {
-            name: "private_slot".into(), dir: container_dir(root, "private_slot"),
-            display: None, changes: Vec::new(),
+            name: "private_slot".into(),
+            dir: container_dir(root, "private_slot"),
+            display: None,
+            changes: Vec::new(),
         });
         let mut bytes = vec![0; MAX_UPDATE + 1];
         let hr = write_blob(
-            std::ptr::null(), &mut update, c"private_blob".as_ptr(), bytes.as_ptr(), bytes.len(),
+            std::ptr::null(),
+            &mut update,
+            c"private_blob".as_ptr(),
+            bytes.as_ptr(),
+            bytes.len(),
         );
         assert_eq!(hr, UPDATE_TOO_BIG);
         let update = Arc::make_mut(&mut update);
@@ -758,11 +891,17 @@ mod legacy_tests {
         let lines = log.0.lock().unwrap();
         assert_eq!(lines.len(), 5, "{lines:?}");
         for (line, (label, hr)) in lines.iter().zip([
-            ("create_provider", NO_ACCESS), ("quota_exceeded", QUOTA_EXCEEDED),
-            ("insufficient_disk_space", OUT_OF_LOCAL_STORAGE), ("write_blob", UPDATE_TOO_BIG),
+            ("create_provider", NO_ACCESS),
+            ("quota_exceeded", QUOTA_EXCEEDED),
+            ("insufficient_disk_space", OUT_OF_LOCAL_STORAGE),
+            ("write_blob", UPDATE_TOO_BIG),
             ("submit_update", UPDATE_TOO_BIG),
         ]) {
-            assert!(line.starts_with("WARN") && line.contains("operation=") && line.contains("category="));
+            assert!(
+                line.starts_with("WARN")
+                    && line.contains("operation=")
+                    && line.contains("category=")
+            );
             assert!(line.contains(label) && line.contains(&format!("hresult=0x{:08X}", hr as u32)));
             assert!(!line.contains("private") && !line.contains("victory-legacy-"));
         }
@@ -783,8 +922,12 @@ mod legacy_tests {
         fs::create_dir(old.join("checkpoint")).unwrap();
         fs::write(old.join("checkpoint/inside"), b"more").unwrap();
         assert!(containers(root).is_empty());
-        let update = Update { dir: dir.clone(), name: "SARC0001".into(), display: None,
-            changes: vec![("note".into(), Some(b"new".to_vec()))] };
+        let update = Update {
+            dir: dir.clone(),
+            name: "SARC0001".into(),
+            display: None,
+            changes: vec![("note".into(), Some(b"new".to_vec()))],
+        };
         assert_eq!(update.submit(), NO_ACCESS);
         assert!(!dir.exists());
         assert_eq!(fs::read(old.join("save")).unwrap(), b"story");
@@ -795,11 +938,17 @@ mod legacy_tests {
         for _ in 0..2 {
             assert_eq!(containers(root), [("SARC0001".to_string(), dir.clone())]);
         }
-        let c = Container { name: "SARC0001".into(), dir };
-        assert_eq!(read(&c, None).unwrap(), [
-            ("checkpoint".to_string(), b"more".to_vec()),
-            ("save".to_string(), b"story".to_vec()),
-        ]);
+        let c = Container {
+            name: "SARC0001".into(),
+            dir,
+        };
+        assert_eq!(
+            read(&c, None).unwrap(),
+            [
+                ("checkpoint".to_string(), b"more".to_vec()),
+                ("save".to_string(), b"story".to_vec()),
+            ]
+        );
         assert_eq!(current(&c.dir).unwrap().unwrap().display, "Slot 1");
         assert!(!old.join("save").exists());
         assert_eq!(delete(root, "SARC0001"), S_OK);
@@ -848,23 +997,46 @@ mod legacy_tests {
         let backup = dir.with_extension("legacy");
         fs::create_dir(&backup).unwrap();
         fs::write(backup.join("save"), b"previous backup").unwrap();
-        commit(&dir, 1, "slot", "", &[
-            ("checkpoint", Source::Data(b"leftover")),
-            ("save", Source::Data(b"complete")),
-        ]).unwrap();
+        commit(
+            &dir,
+            1,
+            "slot",
+            "",
+            &[
+                ("checkpoint", Source::Data(b"leftover")),
+                ("save", Source::Data(b"complete")),
+            ],
+        )
+        .unwrap();
         assert_eq!(delete(root, "slot"), S_OK);
         assert!(containers(root).is_empty());
         assert_eq!(fs::read(backup.join("save")).unwrap(), b"previous backup");
         let retained = dir.with_extension("legacy.1");
         assert_eq!(fs::read(retained.join("checkpoint")).unwrap(), b"leftover");
-        assert_eq!(fs::read(retained.join("save.bak")).unwrap(), b"personal backup");
+        assert_eq!(
+            fs::read(retained.join("save.bak")).unwrap(),
+            b"personal backup"
+        );
 
         // A subsequent update also probes the old name without enumeration.
-        let update = Update { dir: dir.clone(), name: "slot".into(), display: None,
-            changes: vec![("save".into(), Some(b"new".to_vec()))] };
+        let update = Update {
+            dir: dir.clone(),
+            name: "slot".into(),
+            display: None,
+            changes: vec![("save".into(), Some(b"new".to_vec()))],
+        };
         assert_eq!(update.submit(), S_OK);
-        assert_eq!(read(&Container { name: "slot".into(), dir }, None).unwrap(),
-            [("save".to_string(), b"new".to_vec())]);
+        assert_eq!(
+            read(
+                &Container {
+                    name: "slot".into(),
+                    dir
+                },
+                None
+            )
+            .unwrap(),
+            [("save".to_string(), b"new".to_vec())]
+        );
         assert_eq!(delete(root, "slot"), S_OK);
         assert!(containers(root).is_empty());
         assert_eq!(fs::read(retained.join("checkpoint")).unwrap(), b"leftover");
@@ -907,11 +1079,24 @@ mod legacy_tests {
         for name in ["slot", long.as_str()] {
             assert!(legacy_dir(root, name).unwrap().is_none());
             let dir = container_dir(root, name);
-            let update = Update { dir: dir.clone(), name: name.into(), display: None,
-                changes: vec![("new".into(), Some(b"fresh".to_vec()))] };
+            let update = Update {
+                dir: dir.clone(),
+                name: name.into(),
+                display: None,
+                changes: vec![("new".into(), Some(b"fresh".to_vec()))],
+            };
             assert_eq!(update.submit(), S_OK);
-            assert_eq!(read(&Container { name: name.into(), dir }, None).unwrap(),
-                [("new".to_string(), b"fresh".to_vec())]);
+            assert_eq!(
+                read(
+                    &Container {
+                        name: name.into(),
+                        dir
+                    },
+                    None
+                )
+                .unwrap(),
+                [("new".to_string(), b"fresh".to_vec())]
+            );
             assert_eq!(delete(root, name), S_OK);
             assert_eq!(fs::read(old.join("save")).unwrap(), b"other case");
         }
@@ -924,8 +1109,12 @@ mod legacy_tests {
         let old = fixture.0.join("slot");
         fs::write(&old, b"personal file").unwrap();
         let dir = container_dir(&fixture.0, "slot");
-        let update = Update { dir: dir.clone(), name: "slot".into(), display: None,
-            changes: vec![("save".into(), Some(b"new".to_vec()))] };
+        let update = Update {
+            dir: dir.clone(),
+            name: "slot".into(),
+            display: None,
+            changes: vec![("save".into(), Some(b"new".to_vec()))],
+        };
         assert_eq!(update.submit(), NO_ACCESS);
         assert!(!dir.exists());
         assert_eq!(delete(&fixture.0, "slot"), NO_ACCESS);
@@ -944,8 +1133,12 @@ mod legacy_tests {
         fs::write(old.join("save"), b"old").unwrap();
         commit(&dir, 1, "slot", "", &[("save", Source::Data(b"active"))]).unwrap();
         // Open a directory without FILE_SHARE_DELETE to exercise a real rename failure.
-        let lock = fs::OpenOptions::new().read(true).share_mode(3)
-            .custom_flags(0x0200_0000).open(&old).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .custom_flags(0x0200_0000)
+            .open(&old)
+            .unwrap();
         assert_eq!(delete(root, "slot"), NO_ACCESS);
         assert_eq!(fs::read(dir.join("v1/0")).unwrap(), b"active");
         assert_eq!(fs::read(old.join("save")).unwrap(), b"old");
@@ -963,18 +1156,37 @@ mod legacy_tests {
         fs::create_dir(&old).unwrap();
         let save = old.join("save");
         fs::write(&save, b"locked").unwrap();
-        let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&save).unwrap();
+        let lock = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&save)
+            .unwrap();
         assert!(containers(&fixture.0).is_empty());
         assert!(!container_dir(&fixture.0, "slot").exists());
         drop(lock);
         assert_eq!(fs::read(&save).unwrap(), b"locked");
         let dir = container_dir(&fixture.0, "slot");
-        let update = Update { dir: dir.clone(), name: "slot".into(), display: None,
-            changes: vec![("note".into(), Some(b"new".to_vec()))] };
+        let update = Update {
+            dir: dir.clone(),
+            name: "slot".into(),
+            display: None,
+            changes: vec![("note".into(), Some(b"new".to_vec()))],
+        };
         assert_eq!(update.submit(), S_OK);
-        assert_eq!(read(&Container { name: "slot".into(), dir }, None).unwrap(), [
-            ("note".to_string(), b"new".to_vec()), ("save".to_string(), b"locked".to_vec())
-        ]);
+        assert_eq!(
+            read(
+                &Container {
+                    name: "slot".into(),
+                    dir
+                },
+                None
+            )
+            .unwrap(),
+            [
+                ("note".to_string(), b"new".to_vec()),
+                ("save".to_string(), b"locked".to_vec())
+            ]
+        );
         assert!(!old.exists());
     }
 
@@ -1009,7 +1221,10 @@ fn legacy_dir(root: &Path, name: &str) -> std::io::Result<Option<PathBuf>> {
         }
         let meta = entry.metadata()?;
         if linked(&meta) || !meta.is_dir() || matched.is_some() {
-            return Err(Error::new(ErrorKind::InvalidData, "invalid or ambiguous legacy save folder"));
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid or ambiguous legacy save folder",
+            ));
         }
         matched = Some(entry.path());
     }
@@ -1208,7 +1423,12 @@ pub struct BlobInfo {
 
 /// Calls `callback` with the information of each container that passes
 /// `keep` until it returns false; never under our lock (it may call us).
-fn report(root: &Path, keep: impl Fn(&str) -> bool, context: *mut c_void, callback: ContainerCallback) {
+fn report(
+    root: &Path,
+    keep: impl Fn(&str) -> bool,
+    context: *mut c_void,
+    callback: ContainerCallback,
+) {
     let infos: Vec<(CString, CString, u32, u64, i64)> = {
         let _saves = saves_lock();
         summaries(root)
@@ -1220,11 +1440,21 @@ fn report(root: &Path, keep: impl Fn(&str) -> bool, context: *mut c_void, callba
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map_or(0, |d| d.as_secs() as i64);
-                (cstring(&v.name), cstring(&v.display), v.count, v.bytes, modified)
+                (
+                    cstring(&v.name),
+                    cstring(&v.display),
+                    v.count,
+                    v.bytes,
+                    modified,
+                )
             })
             .collect()
     };
-    tracing::debug!(matching = infos.len(), blobs = infos.iter().map(|v| u64::from(v.2)).sum::<u64>(), "game save: container enumeration");
+    tracing::debug!(
+        matching = infos.len(),
+        blobs = infos.iter().map(|v| u64::from(v.2)).sum::<u64>(),
+        "game save: container enumeration"
+    );
     for (name, display, blob_count, total_size, last_modified) in &infos {
         let info = ContainerInfo {
             name: name.as_ptr(),

@@ -38,7 +38,10 @@ use windows_sys::Win32::System::Threading::{
     WaitForSingleObject,
 };
 
-use super::{BUSY, MAX_WORKERS, NOT_QUEUED, Pending, QUEUE, REQUESTED, WORKERS, finished, making_now, spawn_worker};
+use super::{
+    BUSY, MAX_WORKERS, NOT_QUEUED, Pending, QUEUE, REQUESTED, WORKERS, finished, making_now,
+    spawn_worker,
+};
 use crate::pipeline::blobs;
 
 const WARM_BAD_FILE: &str = "warm-bad.txt";

@@ -97,7 +97,11 @@ fn heap_load_kind_guards_raw_and_constant_reads_on_radeon() {
                 }
             })
         };
-        assert_eq!((evaluate(false), evaluate(true)), expected, "amd={amd}, word={word:#x}");
+        assert_eq!(
+            (evaluate(false), evaluate(true)),
+            expected,
+            "amd={amd}, word={word:#x}"
+        );
     }
 }
 

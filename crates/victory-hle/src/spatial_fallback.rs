@@ -245,7 +245,10 @@ impl Backoff {
     }
 }
 
-static BACKOFF: Mutex<Backoff> = Mutex::new(Backoff { failed_at: None, in_progress: false });
+static BACKOFF: Mutex<Backoff> = Mutex::new(Backoff {
+    failed_at: None,
+    in_progress: false,
+});
 
 /// Clears [`Backoff::in_progress`] when the pass that set it ends, by return
 /// or by panic.
@@ -253,7 +256,10 @@ struct PassRunning<'a>(&'a Mutex<Backoff>);
 
 impl Drop for PassRunning<'_> {
     fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).in_progress = false;
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .in_progress = false;
     }
 }
 
@@ -324,7 +330,10 @@ unsafe extern "system" fn hook_spatial_init(
     // SAFETY: forwarding the title's exact arguments to the original function.
     let ret = unsafe { orig(this, device, headphones, device_changed, config) };
     if ret & 0xFF != 0 {
-        BACKOFF.lock().unwrap_or_else(PoisonError::into_inner).failed_at = None;
+        BACKOFF
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .failed_at = None;
         // Said each time (the start, and each change of playback device): a
         // report of missing sounds otherwise cannot tell this path from the
         // fallback below (#3794).
@@ -344,7 +353,15 @@ unsafe extern "system" fn hook_spatial_init(
             match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 // SAFETY: inside the title's audio init call with valid arguments.
                 unsafe {
-                    recover_spatial_init(orig, this, device, headphones, device_changed, config, started)
+                    recover_spatial_init(
+                        orig,
+                        this,
+                        device,
+                        headphones,
+                        device_changed,
+                        config,
+                        started,
+                    )
                 }
             })) {
                 Ok(recovered) => recovered,
@@ -804,17 +821,29 @@ mod tests {
 
         let _hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner);
         let saved = ORIGINAL.swap(failing as *const () as usize, Ordering::AcqRel);
-        BACKOFF.lock().unwrap_or_else(PoisonError::into_inner).failed_at = None;
+        BACKOFF
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .failed_at = None;
         let mut m = manager(0, 1);
         for _ in 0..2 {
             // SAFETY: a full stand-in manager, a null device and config; the
             // changed flag's low byte is 0, so no endpoint is queried.
             let ret = unsafe {
-                hook_spatial_init(m.0.as_mut_ptr().cast(), std::ptr::null_mut(), 0, 0x100, std::ptr::null())
+                hook_spatial_init(
+                    m.0.as_mut_ptr().cast(),
+                    std::ptr::null_mut(),
+                    0,
+                    0x100,
+                    std::ptr::null(),
+                )
             };
             assert_eq!(ret & 0xFF, 0);
         }
-        BACKOFF.lock().unwrap_or_else(PoisonError::into_inner).failed_at = None;
+        BACKOFF
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .failed_at = None;
         ORIGINAL.store(saved, Ordering::Release);
         // Only the title's own two calls.
         assert_eq!(CALLS.load(Ordering::SeqCst), 2);
@@ -828,10 +857,15 @@ mod tests {
         let t0 = Instant::now();
         let passes = Cell::new(0);
         let attempt = |at: Instant, result: u32| {
-            with_backoff(&backoff, || at, 0x100, || {
-                passes.set(passes.get() + 1);
-                result
-            })
+            with_backoff(
+                &backoff,
+                || at,
+                0x100,
+                || {
+                    passes.set(passes.get() + 1);
+                    result
+                },
+            )
         };
         let ms = Duration::from_millis;
 
@@ -863,9 +897,12 @@ mod tests {
         let ms = Duration::from_millis;
 
         // Re-entered from inside the pass.
-        let nested = with_backoff(&backoff, || t0, 0x100, || {
-            with_backoff(&backoff, || t0, 0x200, || unreachable!("a nested pass ran"))
-        });
+        let nested = with_backoff(
+            &backoff,
+            || t0,
+            0x100,
+            || with_backoff(&backoff, || t0, 0x200, || unreachable!("a nested pass ran")),
+        );
         assert_eq!(nested, 0x200);
         assert!(!backoff.lock().unwrap().in_progress);
 
@@ -875,14 +912,24 @@ mod tests {
         let shared = &backoff;
         let other = std::thread::scope(|scope| {
             let first = scope.spawn(move || {
-                with_backoff(shared, || t0 + ms(10_000), 0x100, || {
-                    entered_tx.send(()).unwrap();
-                    release_rx.recv().unwrap();
-                    1
-                })
+                with_backoff(
+                    shared,
+                    || t0 + ms(10_000),
+                    0x100,
+                    || {
+                        entered_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        1
+                    },
+                )
             });
             entered_rx.recv().unwrap();
-            let other = with_backoff(&backoff, || t0 + ms(10_000), 0x300, || unreachable!("passes overlapped"));
+            let other = with_backoff(
+                &backoff,
+                || t0 + ms(10_000),
+                0x300,
+                || unreachable!("passes overlapped"),
+            );
             release_tx.send(()).unwrap();
             assert_eq!(first.join().unwrap(), 1);
             other
@@ -892,10 +939,20 @@ mod tests {
 
         // A panicking pass releases the flag too; the next call runs.
         let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            with_backoff(&backoff, || t0 + ms(20_000), 0x100, || panic!("pass failed"))
+            with_backoff(
+                &backoff,
+                || t0 + ms(20_000),
+                0x100,
+                || panic!("pass failed"),
+            )
         }));
         assert!(panicked.is_err());
-        assert!(!backoff.lock().unwrap_or_else(PoisonError::into_inner).in_progress);
+        assert!(
+            !backoff
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .in_progress
+        );
         assert_eq!(with_backoff(&backoff, || t0 + ms(20_000), 0x100, || 1), 1);
     }
 

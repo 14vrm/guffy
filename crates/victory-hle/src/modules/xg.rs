@@ -563,7 +563,14 @@ extern "system" fn element_offset(
     match p.layout.offset(mip, x, y, z) {
         Ok(at) => p.offset + at,
         Err(e) => {
-            tracing::warn!(?e, mip, x, y, z, "texture computer: texel outside its texture");
+            tracing::warn!(
+                ?e,
+                mip,
+                x,
+                y,
+                z,
+                "texture computer: texel outside its texture"
+            );
             0
         }
     }
@@ -582,19 +589,19 @@ struct Vtable([*const (); 13]);
 unsafe impl Sync for Vtable {}
 
 static VTABLE: Vtable = Vtable([
-    add_ref as *const (),   // 0x00
-    release as *const (),   // 0x08
-    layout as *const (),    // 0x10
-    unused as *const (),    // 0x18 size
-    unused as *const (),    // 0x20 alignment
-    unused as *const (),    // 0x28 mip offset
+    add_ref as *const (),        // 0x00
+    release as *const (),        // 0x08
+    layout as *const (),         // 0x10
+    unused as *const (),         // 0x18 size
+    unused as *const (),         // 0x20 alignment
+    unused as *const (),         // 0x28 mip offset
     element_offset as *const (), // 0x30
-    unused as *const (),    // 0x38 element coordinate
-    copy_into as *const (), // 0x40
-    copy_from as *const (), // 0x48
-    tiling as *const (),    // 0x50
-    unused as *const (),    // 0x58 view descriptor
-    unused as *const (),    // 0x60 tiled resource?
+    unused as *const (),         // 0x38 element coordinate
+    copy_into as *const (),      // 0x40
+    copy_from as *const (),      // 0x48
+    tiling as *const (),         // 0x50
+    unused as *const (),         // 0x58 view descriptor
+    unused as *const (),         // 0x60 tiled resource?
 ]);
 
 pub(crate) fn module() -> HleModule {
@@ -648,13 +655,22 @@ mod tests {
             let data: Vec<u8> = (0..pitch * depth)
                 .map(|n| (n / pitch + i * 32 + n % 251) as u8)
                 .collect();
-            assert_eq!(copy_into(this, tiled.as_mut_ptr(), 0, i, data.as_ptr(), row, pitch), S_OK);
+            assert_eq!(
+                copy_into(this, tiled.as_mut_ptr(), 0, i, data.as_ptr(), row, pitch),
+                S_OK
+            );
             inputs.push((i, data, row, pitch));
         }
-        assert_eq!(element_offset(this, 0, 0, 0, 0, 16, 0, std::ptr::null_mut()), 0x80000);
+        assert_eq!(
+            element_offset(this, 0, 0, 0, 0, 16, 0, std::ptr::null_mut()),
+            0x80000
+        );
         for (i, data, row, pitch) in inputs {
             let mut read = vec![0; data.len()];
-            assert_eq!(copy_from(this, read.as_mut_ptr(), 0, i, 0, tiled.as_ptr(), row, pitch), S_OK);
+            assert_eq!(
+                copy_from(this, read.as_mut_ptr(), 0, i, 0, tiled.as_ptr(), row, pitch),
+                S_OK
+            );
             assert!(read == data, "volume mip {i} changed");
         }
         assert_eq!(release(this), 0);

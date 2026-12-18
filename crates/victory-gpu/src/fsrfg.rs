@@ -163,7 +163,12 @@ const _: () = {
 
 /// The context's creation flags for these inputs and pictures; a context
 /// is made again when they change.
-pub(crate) fn flags(depth_inverted: bool, vectors_jittered: bool, vectors_at_output: bool, picture: DXGI_FORMAT) -> u32 {
+pub(crate) fn flags(
+    depth_inverted: bool,
+    vectors_jittered: bool,
+    vectors_at_output: bool,
+    picture: DXGI_FORMAT,
+) -> u32 {
     let mut flags = 0;
     for (on, flag) in [
         (depth_inverted, DEPTH_INVERTED),
@@ -205,10 +210,14 @@ fn unfit_context(size: [u32; 2], render: [u32; 2], format: u32) -> Option<String
     let [w, h] = size;
     let [rw, rh] = render;
     if w == 0 || h == 0 || rw == 0 || rh == 0 {
-        return Some(format!("a size of nothing (pictures {w}x{h}, inputs {rw}x{rh})"));
+        return Some(format!(
+            "a size of nothing (pictures {w}x{h}, inputs {rw}x{rh})"
+        ));
     }
     if rw > w || rh > h {
-        return Some(format!("inputs of {rw}x{rh}, larger than the pictures of {w}x{h}"));
+        return Some(format!(
+            "inputs of {rw}x{rh}, larger than the pictures of {w}x{h}"
+        ));
     }
     if format == 0 {
         return Some("a picture format the runtime has no name for".to_owned());
@@ -243,7 +252,11 @@ fn unfit_frame(
         ));
     }
     if render[0] == 0 || render[1] == 0 || !fits(render, max_render) {
-        return Some(format!("inputs of {} given to a context made for {} at most", text(render), text(max_render)));
+        return Some(format!(
+            "inputs of {} given to a context made for {} at most",
+            text(render),
+            text(max_render)
+        ));
     }
     if !fits(render, depth) || !fits(render, vectors) {
         return Some(format!(
@@ -287,7 +300,9 @@ unsafe impl Sync for Context {}
 
 impl Drop for Context {
     fn drop(&mut self) {
-        let Some(api) = ffx::api_for(self.library) else { return };
+        let Some(api) = ffx::api_for(self.library) else {
+            return;
+        };
         // Every list of ours that named the context has run (as for NGX's
         // feature, `crate::dlssfg`). The SDK's shutdown configures the
         // context off first to flush its replacement swap chain's work,
@@ -295,7 +310,10 @@ impl Drop for Context {
         // SAFETY: a context the runtime made.
         let result = unsafe { (api.destroy)(&mut self.handle, std::ptr::null()) };
         if result != OK {
-            tracing::warn!(result, "FSR frame generation: the context could not be destroyed");
+            tracing::warn!(
+                result,
+                "FSR frame generation: the context could not be destroyed"
+            );
         }
     }
 }
@@ -341,17 +359,31 @@ impl Context {
     }
     /// A context for pictures of `size` and `format`, from inputs of
     /// `render` at most, with creation `flags` ([`flags`]).
-    pub(crate) fn make(library: ffx::Library, size: [u32; 2], format: DXGI_FORMAT, render: [u32; 2], flags: u32) -> Result<Context, String> {
+    pub(crate) fn make(
+        library: ffx::Library,
+        size: [u32; 2],
+        format: DXGI_FORMAT,
+        render: [u32; 2],
+        flags: u32,
+    ) -> Result<Context, String> {
         let surface = ffx::surface_format(format);
         if let Some(why) = unfit_context(size, render, surface) {
             return Err(why);
         }
         let api = ffx::api_for(library).ok_or("no FidelityFX runtime")?;
         let mut backend = ffx::backend().ok_or("no host device")?;
-        let mut version =
-            CreateVersion { header: Header { kind: ffx::CREATE_FRAMEGENERATION_VERSION, next: &mut backend.header }, version: HEADERS_VERSION };
+        let mut version = CreateVersion {
+            header: Header {
+                kind: ffx::CREATE_FRAMEGENERATION_VERSION,
+                next: &mut backend.header,
+            },
+            version: HEADERS_VERSION,
+        };
         let mut desc = CreateDesc {
-            header: Header { kind: ffx::CREATE_FRAMEGENERATION, next: &mut version.header },
+            header: Header {
+                kind: ffx::CREATE_FRAMEGENERATION,
+                next: &mut version.header,
+            },
             flags,
             display: size,
             max_render: render,
@@ -360,38 +392,83 @@ impl Context {
         let mut handle: ffx::Context = std::ptr::null_mut();
         // SAFETY: a chain of descriptions that live until the call returns;
         // no allocation callbacks.
-        let mut create = || unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
+        let mut create =
+            || unsafe { (api.create)(&mut handle, &mut desc.header, std::ptr::null()) };
         let wanted = crate::fgcar::wanted();
         let host = crate::host::host().filter(|_| library == ffx::Library::Amd && wanted.any());
         let (result, swapped) = match host {
-            Some(host) => crate::fgcar::swap::creating(&host.device, flags & DEPTH_INVERTED != 0, wanted, create),
+            Some(host) => crate::fgcar::swap::creating(
+                &host.device,
+                flags & DEPTH_INVERTED != 0,
+                wanted,
+                create,
+            ),
             None => (create(), Default::default()),
         };
         if result != OK || handle.is_null() {
-            return Err(format!("the context could not be made (FidelityFX {result})"));
+            return Err(format!(
+                "the context could not be made (FidelityFX {result})"
+            ));
         }
-        let provider = ffx::provider_for(library, &mut handle).unwrap_or_else(|| library.name().to_owned());
+        let provider =
+            ffx::provider_for(library, &mut handle).unwrap_or_else(|| library.name().to_owned());
         let mut usage = MemoryUsage::default();
-        let mut query = MemoryQuery { header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE), usage: &mut usage };
+        let mut query = MemoryQuery {
+            header: Header::new(ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE),
+            usage: &mut usage,
+        };
         // SAFETY: a context the runtime made; it writes the usage.
-        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK { usage.total } else { 0 };
+        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK {
+            usage.total
+        } else {
+            0
+        };
         if host.is_some() {
             let shadow = crate::fgcar::shadow_on();
             if swapped.interpolation && (swapped.disocclusion || !wanted.car) {
-                tracing::info!(provider, ?wanted, shadow, "FSR frame generation fixes: AMD's passes swapped for ours");
+                tracing::info!(
+                    provider,
+                    ?wanted,
+                    shadow,
+                    "FSR frame generation fixes: AMD's passes swapped for ours"
+                );
             } else {
-                tracing::warn!(provider, ?wanted, ?swapped, "FSR frame generation fixes: AMD's passes not found; off");
+                tracing::warn!(
+                    provider,
+                    ?wanted,
+                    ?swapped,
+                    "FSR frame generation fixes: AMD's passes not found; off"
+                );
             }
         }
-        Ok(Context { library, size, max_render: render, handle, next: AtomicU64::new(0), provider, memory, patched: swapped })
+        Ok(Context {
+            library,
+            size,
+            max_render: render,
+            handle,
+            next: AtomicU64::new(0),
+            provider,
+            memory,
+            patched: swapped,
+        })
     }
 
     /// Records the generation of the frame before `f`'s picture on `list`;
     /// Err: the call that failed and its code.
-    pub(crate) fn generate(&self, list: &ID3D12GraphicsCommandList, f: &Frame) -> Result<(), String> {
+    pub(crate) fn generate(
+        &self,
+        list: &ID3D12GraphicsCommandList,
+        f: &Frame,
+    ) -> Result<(), String> {
         if let Some(why) = unfit_frame(
-            self.size, self.max_render, f.size, f.render,
-            dims(f.depth), dims(f.vectors), dims(f.picture), dims(f.output),
+            self.size,
+            self.max_render,
+            f.size,
+            f.render,
+            dims(f.depth),
+            dims(f.vectors),
+            dims(f.picture),
+            dims(f.output),
         ) {
             return Err(why);
         }
@@ -412,7 +489,9 @@ impl Context {
             generation_callback_context: std::ptr::null_mut(),
             enabled: true,
             allow_async: false,
-            hudless: f.hudless.map_or(Resource::NONE, |t| ffx::resource(t, ffx::STATE_COMPUTE_READ)),
+            hudless: f.hudless.map_or(Resource::NONE, |t| {
+                ffx::resource(t, ffx::STATE_COMPUTE_READ)
+            }),
             flags: NO_SWAP_CHAIN,
             only_generated: false,
             rect,
@@ -428,7 +507,11 @@ impl Context {
             return Err(format!("configuring returned FidelityFX {result}"));
         }
         let prepare = Prepare {
-            header: Header::new(if self.library == ffx::Library::Ditto { ffx::DISPATCH_FRAMEGENERATION_PREPARE } else { ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2 }),
+            header: Header::new(if self.library == ffx::Library::Ditto {
+                ffx::DISPATCH_FRAMEGENERATION_PREPARE
+            } else {
+                ffx::DISPATCH_FRAMEGENERATION_PREPARE_V2
+            }),
             frame,
             flags: NO_SWAP_CHAIN,
             list: list.as_raw(),
@@ -497,11 +580,17 @@ mod tests {
     #[test]
     fn invalid_context_is_refused_before_opening_the_sdk() {
         let result = super::Context::make(
-            crate::ffx::Library::Amd, [0, 720],
+            crate::ffx::Library::Amd,
+            [0, 720],
             windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM,
-            [640, 360], 0,
+            [640, 360],
+            0,
         );
-        assert!(result.err().is_some_and(|why| why.contains("a size of nothing")));
+        assert!(
+            result
+                .err()
+                .is_some_and(|why| why.contains("a size of nothing"))
+        );
     }
 
     #[test]
@@ -509,12 +598,45 @@ mod tests {
         let (size, render) = ([2560, 1440], [1712, 960]);
         // Inputs in textures of the render size or larger (the part the
         // frame uses at their top left), motion vectors at either size.
-        assert_eq!(unfit_frame(size, render, size, render, render, render, size, size), None);
-        assert_eq!(unfit_frame(size, render, size, render, size, size, size, size), None);
-        assert_eq!(unfit_frame(size, render, size, [1280, 720], render, render, size, size), None);
+        assert_eq!(
+            unfit_frame(size, render, size, render, render, render, size, size),
+            None
+        );
+        assert_eq!(
+            unfit_frame(size, render, size, render, size, size, size, size),
+            None
+        );
+        assert_eq!(
+            unfit_frame(size, render, size, [1280, 720], render, render, size, size),
+            None
+        );
         // Pictures of another size than the context's, or ours not of it.
-        assert!(unfit_frame(size, render, [3840, 2160], render, render, render, size, size).is_some());
-        assert!(unfit_frame(size, render, size, render, render, render, [3840, 2160], size).is_some());
+        assert!(
+            unfit_frame(
+                size,
+                render,
+                [3840, 2160],
+                render,
+                render,
+                render,
+                size,
+                size
+            )
+            .is_some()
+        );
+        assert!(
+            unfit_frame(
+                size,
+                render,
+                size,
+                render,
+                render,
+                render,
+                [3840, 2160],
+                size
+            )
+            .is_some()
+        );
         assert!(unfit_frame(size, render, size, render, render, render, size, render).is_some());
         // Inputs past the most the context was made for, or of nothing.
         assert!(unfit_frame(size, render, size, [1968, 1104], size, size, size, size).is_some());

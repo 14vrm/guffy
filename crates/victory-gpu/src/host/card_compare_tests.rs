@@ -6,7 +6,13 @@ const PIECE: u32 = 65_536;
 fn span(skew: u32, from: u32, to: u32) -> CardSpan {
     let first = (skew + from) / PIECE;
     let pieces = (skew + to).div_ceil(PIECE) - first;
-    CardSpan { from, to, first, pieces, skew }
+    CardSpan {
+        from,
+        to,
+        first,
+        pieces,
+        skew,
+    }
 }
 
 #[test]
@@ -116,7 +122,10 @@ fn fallback_does_not_partially_reserve_or_extend_a_run() {
     assert_eq!(plan.runs[0].pieces, 1);
     let last = span(0, 2 * PIECE + 2, 2 * PIECE + 3);
     assert_eq!(plan.add(1, &last, true), Some(6));
-    assert_eq!(plan.add(1, &span(0, 2 * PIECE + 4, 3 * PIECE), true), Some(6));
+    assert_eq!(
+        plan.add(1, &span(0, 2 * PIECE + 4, 3 * PIECE), true),
+        Some(6)
+    );
     assert_eq!(plan.add(2, &one, true), None);
     assert_eq!(plan.next, 7);
     assert_eq!(plan.runs.len(), 2);
@@ -127,7 +136,18 @@ fn piece_and_result_address_overflow_fall_back_without_wrapping() {
     let one = span(0, 0, 1);
     let mut plan = CardCompares::new(0, u64::MAX);
     for (first, pieces) in [(0, 0), (0, 65_536), (65_535, 1), (u32::MAX, 1)] {
-        assert_eq!(plan.add(0, &CardSpan { first, pieces, ..one }, true), None);
+        assert_eq!(
+            plan.add(
+                0,
+                &CardSpan {
+                    first,
+                    pieces,
+                    ..one
+                },
+                true
+            ),
+            None
+        );
     }
     assert!(plan.runs.is_empty());
     assert_eq!(plan.next, 0);

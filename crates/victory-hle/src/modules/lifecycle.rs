@@ -73,7 +73,16 @@ pub extern "system" fn CreateWindowExW(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
-    let (x, y, width, height) = fit(parent, x, y, width, height, style, ex_style, !menu.is_null());
+    let (x, y, width, height) = fit(
+        parent,
+        x,
+        y,
+        width,
+        height,
+        style,
+        ex_style,
+        !menu.is_null(),
+    );
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExW(
@@ -99,7 +108,16 @@ pub extern "system" fn CreateWindowExA(
     instance: HINSTANCE,
     param: *const c_void,
 ) -> HWND {
-    let (x, y, width, height) = fit(parent, x, y, width, height, style, ex_style, !menu.is_null());
+    let (x, y, width, height) = fit(
+        parent,
+        x,
+        y,
+        width,
+        height,
+        style,
+        ex_style,
+        !menu.is_null(),
+    );
     // SAFETY: the title's own arguments, forwarded (the size fitted).
     let hwnd = unsafe {
         wm::CreateWindowExA(
@@ -116,8 +134,14 @@ pub extern "system" fn CreateWindowExA(
 /// its proportions, and centred; what it shows is scaled to it (the swap
 /// chain stretches).
 fn fit(
-    parent: HWND, x: i32, y: i32, width: i32, height: i32,
-    style: u32, ex_style: u32, has_menu: bool,
+    parent: HWND,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    style: u32,
+    ex_style: u32,
+    has_menu: bool,
 ) -> (i32, i32, i32, i32) {
     let mut area = RECT::default();
     // SAFETY: `area` receives the primary monitor's work area.
@@ -134,7 +158,11 @@ fn fit(
         return (x, y, width, height);
     }
     let (dw, dh) = (frame.right - frame.left, frame.bottom - frame.top);
-    let client = RECT { right: area.right - dw, bottom: area.bottom - dh, ..area };
+    let client = RECT {
+        right: area.right - dw,
+        bottom: area.bottom - dh,
+        ..area
+    };
     let (cw, ch) = fit_into(&client, width, height);
     let (w, h) = (cw.saturating_add(dw), ch.saturating_add(dh));
     if (cw, ch) == (width, height) {
@@ -371,10 +399,13 @@ mod close_tests {
 
     #[test]
     fn lost_window_suspends_once_and_has_a_deadline() {
-        let test = concat!(module_path!(), "::lost_window_suspends_once_and_has_a_deadline")
-            .split_once("::")
-            .unwrap()
-            .1;
+        let test = concat!(
+            module_path!(),
+            "::lost_window_suspends_once_and_has_a_deadline"
+        )
+        .split_once("::")
+        .unwrap()
+        .1;
         if std::env::args().any(|arg| arg == test)
             && let Ok(mode) = std::env::var(CHILD)
         {
@@ -387,7 +418,10 @@ mod close_tests {
             }
             assert!(matches!(mode.as_str(), "quick" | "stall"));
             let mut id = 0;
-            assert_eq!(RegisterAppStateChangeNotification(Some(suspend), std::ptr::null_mut(), &mut id), 0);
+            assert_eq!(
+                RegisterAppStateChangeNotification(Some(suspend), std::ptr::null_mut(), &mut id),
+                0
+            );
             window_gone();
             window_gone();
             std::thread::sleep(SUSPEND_DEADLINE * 4);
@@ -414,11 +448,18 @@ mod close_tests {
             let result = child.wait_with_output().unwrap();
             assert!(result.status.success(), "{mode}: {result:?}");
             if mode == "stall" {
-                assert!(start.elapsed() >= SUSPEND_DEADLINE, "shutdown cut short the suspend period");
+                assert!(
+                    start.elapsed() >= SUSPEND_DEADLINE,
+                    "shutdown cut short the suspend period"
+                );
             }
             let log = String::from_utf8_lossy(&result.stderr);
             assert_eq!(log.matches("entered suspend").count(), 1, "{mode}: {log}");
-            assert_eq!(log.contains("returned from suspend"), mode == "quick", "{mode}: {log}");
+            assert_eq!(
+                log.contains("returned from suspend"),
+                mode == "quick",
+                "{mode}: {log}"
+            );
         }
     }
 }

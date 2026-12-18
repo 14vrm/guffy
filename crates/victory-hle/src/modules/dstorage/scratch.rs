@@ -96,7 +96,12 @@ impl Scratch {
             }
             bytes.resize(len, 0);
         }
-        Ok(Self { bytes, len, slot, _local: std::marker::PhantomData })
+        Ok(Self {
+            bytes,
+            len,
+            slot,
+            _local: std::marker::PhantomData,
+        })
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
@@ -141,7 +146,9 @@ impl Drop for Scratch {
                     return;
                 }
             }
-            if cap > pool.idle[slot].capacity() && cap + pool.idle[1 - slot].capacity() <= RETAIN_CAP {
+            if cap > pool.idle[slot].capacity()
+                && cap + pool.idle[1 - slot].capacity() <= RETAIN_CAP
+            {
                 pool.idle[slot] = std::mem::take(&mut self.bytes);
             }
         });
@@ -192,7 +199,8 @@ mod tests {
             let mut read = Scratch::take_with(Slot::Read, 5 * MIB, |v, extra| {
                 allocations += 1;
                 v.try_reserve_exact(extra)
-            }).unwrap();
+            })
+            .unwrap();
             if i == 2 {
                 read[5 * MIB - 1] = 42;
                 read.truncate(7);
@@ -200,7 +208,10 @@ mod tests {
                 assert_eq!(read[5 * MIB - 1], 42);
             }
             drop(read);
-            assert_eq!(capacities(), if i < 2 { [4 * MIB; 2] } else { [5 * MIB, 0] });
+            assert_eq!(
+                capacities(),
+                if i < 2 { [4 * MIB; 2] } else { [5 * MIB, 0] }
+            );
         }
         assert_eq!(allocations, 3);
     }
@@ -221,12 +232,16 @@ mod tests {
         twice();
         drop(Scratch::read(RETAIN_CAP + 1).unwrap());
         twice();
-        assert!(Scratch::take_with(Slot::Read, 5 * MIB, |v, _| v.try_reserve_exact(usize::MAX)).is_err());
+        assert!(
+            Scratch::take_with(Slot::Read, 5 * MIB, |v, _| v.try_reserve_exact(usize::MAX))
+                .is_err()
+        );
         twice();
         // Even a retainable request may receive an over-cap allocation.
         let oversized = Scratch::take_with(Slot::Read, 5 * MIB, |v, _| {
             v.try_reserve_exact(RETAIN_CAP + 1)
-        }).unwrap();
+        })
+        .unwrap();
         drop(oversized);
         twice();
         let third = Scratch::read(5 * MIB).unwrap();
@@ -242,9 +257,12 @@ mod tests {
     fn streak_requires_the_same_slot_and_rounded_size() {
         warm_pair();
         for (slot, len) in [
-            (Slot::Read, 5 * MIB), (Slot::Read, 5 * MIB),
-            (Slot::Intermediate, 5 * MIB), (Slot::Intermediate, 5 * MIB),
-            (Slot::Intermediate, 5 * MIB + 1), (Slot::Intermediate, 6 * MIB - 1),
+            (Slot::Read, 5 * MIB),
+            (Slot::Read, 5 * MIB),
+            (Slot::Intermediate, 5 * MIB),
+            (Slot::Intermediate, 5 * MIB),
+            (Slot::Intermediate, 5 * MIB + 1),
+            (Slot::Intermediate, 6 * MIB - 1),
         ] {
             drop(Scratch::take(slot, len).unwrap());
             assert_eq!(capacities(), [4 * MIB; 2]);
@@ -263,7 +281,12 @@ mod tests {
             assert_eq!(source.as_ptr(), at);
             assert_eq!(source.len(), 1 << 20);
         }
-        POOL.with_borrow(|pool| assert_eq!(pool.idle.iter().map(Vec::capacity).sum::<usize>(), RETAIN_CAP));
+        POOL.with_borrow(|pool| {
+            assert_eq!(
+                pool.idle.iter().map(Vec::capacity).sum::<usize>(),
+                RETAIN_CAP
+            )
+        });
     }
 
     #[test]

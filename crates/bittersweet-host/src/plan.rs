@@ -219,7 +219,10 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         put!("VICTORY_ASYNC_COMPUTE", "0");
     }
 
-    if matches!(budget.pressure, crate::vram::Pressure::High | crate::vram::Pressure::Severe) {
+    if matches!(
+        budget.pressure,
+        crate::vram::Pressure::High | crate::vram::Pressure::Severe
+    ) {
         put!("VICTORY_SHADER_LOOP_LIMIT", "1024");
         put!("VICTORY_COMMIT_RESERVE_MB", "2048");
         put!("VICTORY_TEXTURE_BUDGET_MB", budget.texture_mb.to_string());
@@ -420,7 +423,12 @@ mod tests {
                     .map(|(_, v)| v.as_str())
             };
             assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some(mesh));
-            for key in ["VICTORY_LOOP_EXIT", "VICTORY_JOIN_EDGES", "VICTORY_LAZY_PIPELINES", "VICTORY_LAZY_COMPUTE"] {
+            for key in [
+                "VICTORY_LOOP_EXIT",
+                "VICTORY_JOIN_EDGES",
+                "VICTORY_LAZY_PIPELINES",
+                "VICTORY_LAZY_COMPUTE",
+            ] {
                 assert_eq!(get(key), (device == 0x731f).then_some("1"));
             }
             assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
@@ -462,7 +470,10 @@ mod tests {
         assert_eq!(get("VICTORY_ASYNC_COMPUTE"), Some("0"));
         assert_eq!(get("VICTORY_SHADER_LOOP_LIMIT"), Some("1024"));
         assert_eq!(get("VICTORY_COMMIT_RESERVE_MB"), Some("2048"));
-        assert_eq!(get("VICTORY_TEXTURE_BUDGET_MB"), get("BITTERSWEET_VRAM_BUDGET_MB"));
+        assert_eq!(
+            get("VICTORY_TEXTURE_BUDGET_MB"),
+            get("BITTERSWEET_VRAM_BUDGET_MB")
+        );
 
         let roomy = plan_for_ids(0x1002, 0x7550, 16384, Path::new("/tmp/bs"));
         assert!(!roomy.env.iter().any(|(k, _)| k.starts_with("VICTORY_")));

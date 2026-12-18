@@ -209,7 +209,10 @@ unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
         1 => false,
         _ => {
             let has = std::arch::is_x86_feature_detected!("avx2");
-            HAS_AVX2.store(if has { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
+            HAS_AVX2.store(
+                if has { 2 } else { 1 },
+                std::sync::atomic::Ordering::Relaxed,
+            );
             has
         }
     };
@@ -223,9 +226,12 @@ unsafe fn read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32 {
 
 #[cfg(target_arch = "x86_64")]
 fn install() {
-    use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, EXCEPTION_IN_PAGE_ERROR, NTSTATUS};
+    use windows_sys::Win32::Foundation::{
+        EXCEPTION_ACCESS_VIOLATION, EXCEPTION_IN_PAGE_ERROR, NTSTATUS,
+    };
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+        EXCEPTION_POINTERS,
     };
     unsafe extern "system" fn on_fault(info: *mut EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched and the
@@ -233,7 +239,9 @@ fn install() {
         unsafe {
             let r = &*(*info).ExceptionRecord;
             let code = r.ExceptionCode;
-            if code != EXCEPTION_ACCESS_VIOLATION as NTSTATUS && code != EXCEPTION_IN_PAGE_ERROR as NTSTATUS {
+            if code != EXCEPTION_ACCESS_VIOLATION as NTSTATUS
+                && code != EXCEPTION_IN_PAGE_ERROR as NTSTATUS
+            {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             let context = &mut *(*info).ContextRecord;
@@ -365,7 +373,8 @@ pub(crate) fn step_read(how: u8) {
 /// (steps, bytes).
 #[cfg(feature = "diagnostics")]
 static STEPS: [[[std::sync::atomic::AtomicU64; 2]; how::N]; crate::host::StepFrom::N] =
-    [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; how::N] }; crate::host::StepFrom::N];
+    [const { [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; how::N] };
+        crate::host::StepFrom::N];
 
 /// Diagnostics: counts a step of `from` of `len` bytes that went `how`.
 #[cfg(feature = "diagnostics")]
@@ -384,7 +393,12 @@ pub(crate) fn steps_line(frames: f64) {
     for from in crate::host::StepFrom::ALL {
         let r: Vec<[f64; 2]> = STEPS[from as usize]
             .iter()
-            .map(|r| [r[0].swap(0, Relaxed) as f64 / frames, r[1].swap(0, Relaxed) as f64 / 1e6 / frames])
+            .map(|r| {
+                [
+                    r[0].swap(0, Relaxed) as f64 / frames,
+                    r[1].swap(0, Relaxed) as f64 / 1e6 / frames,
+                ]
+            })
             .collect();
         let (steps, mb) = r.iter().fold((0.0, 0.0), |(n, b), r| (n + r[0], b + r[1]));
         if steps == 0.0 {
@@ -556,7 +570,8 @@ mod tests {
     #[test]
     fn overlapping_tail_exact_0_to_260_and_page_boundaries() {
         use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect,
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree, VirtualProtect,
         };
         const PAGE: usize = 4096;
         let src: Vec<u8> = (0..2 * PAGE).map(|i| (i ^ (i >> 8)) as u8).collect();
@@ -570,33 +585,60 @@ mod tests {
                     expected[..span].fill(0xcc);
                     expected[to..to + len].copy_from_slice(&src[from..from + len]);
                     dst[..span].fill(0xcc);
-                    assert!(copy_known(src[from..].as_ptr(), dst[to..].as_mut_ptr(), len));
+                    assert!(copy_known(
+                        src[from..].as_ptr(),
+                        dst[to..].as_mut_ptr(),
+                        len
+                    ));
                     assert_eq!(&dst[..span], &expected[..span], "{len} {from} {to}");
                     if len >= 64 && std::arch::is_x86_feature_detected!("avx2") {
                         // Cover the long SSE2 fallback even on AVX2 hosts.
                         dst[..span].fill(0xcc);
                         // SAFETY: same disjoint buffers and installed handler as above.
-                        assert_eq!(unsafe { victory_read_in_place(dst[to..].as_mut_ptr(), src[from..].as_ptr(), len) }, 0);
+                        assert_eq!(
+                            unsafe {
+                                victory_read_in_place(
+                                    dst[to..].as_mut_ptr(),
+                                    src[from..].as_ptr(),
+                                    len,
+                                )
+                            },
+                            0
+                        );
                         assert_eq!(&dst[..span], &expected[..span], "SSE2 {len} {from} {to}");
                     }
                 }
             }
         }
         // SAFETY: allocate two readable pages and an inaccessible third page.
-        let base = unsafe { VirtualAlloc(std::ptr::null(), 3 * PAGE, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) }.cast::<u8>();
+        let base = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                3 * PAGE,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        }
+        .cast::<u8>();
         assert!(!base.is_null());
         let mut old = 0;
         // SAFETY: initialize only the first two pages and protect the third.
         unsafe {
             std::ptr::copy_nonoverlapping(src.as_ptr(), base, src.len());
-            assert_ne!(VirtualProtect(base.add(src.len()).cast(), PAGE, PAGE_NOACCESS, &mut old), 0);
+            assert_ne!(
+                VirtualProtect(base.add(src.len()).cast(), PAGE, PAGE_NOACCESS, &mut old),
+                0
+            );
         }
         for len in (1..=260).chain([PAGE - 1, PAGE, PAGE + 1]) {
             let offset = src.len() - len;
             let start = base.wrapping_add(offset);
             // The last byte faults, then a copy ending exactly at the page succeeds.
             // SAFETY: the VEH is installed and dst has room even on partial failure.
-            assert_eq!(unsafe { read_in_place(dst.as_mut_ptr(), start.wrapping_add(1), len) }, 1);
+            assert_eq!(
+                unsafe { read_in_place(dst.as_mut_ptr(), start.wrapping_add(1), len) },
+                1
+            );
             assert!(copy_known(start, dst.as_mut_ptr(), len));
             assert_eq!(&dst[..len], &src[offset..]);
         }

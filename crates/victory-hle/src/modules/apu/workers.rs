@@ -146,7 +146,11 @@ where
             std::thread::Builder::new()
                 .name(format!("victory-{name}-{i}"))
                 .spawn(move || {
-                    let _audio = placement::audio_thread(Some(THREAD_PRIORITY_HIGHEST), name, placement::audio_mmcss());
+                    let _audio = placement::audio_thread(
+                        Some(THREAD_PRIORITY_HIGHEST),
+                        name,
+                        placement::audio_mmcss(),
+                    );
                     while let Ok(job) = rx.recv() {
                         run(job);
                     }
@@ -298,7 +302,10 @@ mod tests {
         ] {
             let (frame, physical) = placement::tests::frame_counts(cores, smt, efficiency);
             let config = Config::parse(frame, physical, cap, false);
-            assert_eq!((Pool::Apu.count(&config), Pool::Dsp.count(&config)), expected);
+            assert_eq!(
+                (Pool::Apu.count(&config), Pool::Dsp.count(&config)),
+                expected
+            );
         }
     }
 

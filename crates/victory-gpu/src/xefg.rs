@@ -15,12 +15,20 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{
+    AtomicBool, AtomicU8, AtomicU32, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList, ID3D12Resource};
-use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_RESOURCE_STATES, ID3D12CommandQueue, ID3D12Device, ID3D12GraphicsCommandList,
+    ID3D12Resource,
+};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_SWAP_CHAIN_DESC1, IDXGIFactory2, IDXGISwapChain3, IDXGISwapChain4,
+};
 use windows::core::{GUID, Interface};
 
 type Handle = *mut c_void;
@@ -143,7 +151,15 @@ struct Api {
     create: unsafe extern "C" fn(*mut c_void, *mut Handle) -> i32,
     set_logging: unsafe extern "C" fn(Handle, u32, LogFn, *mut c_void) -> i32,
     set_latency: unsafe extern "C" fn(Handle, Handle) -> i32,
-    init_from_desc: unsafe extern "C" fn(Handle, HWND, *const DXGI_SWAP_CHAIN_DESC1, *const c_void, *mut c_void, *mut c_void, *const InitParams) -> i32,
+    init_from_desc: unsafe extern "C" fn(
+        Handle,
+        HWND,
+        *const DXGI_SWAP_CHAIN_DESC1,
+        *const c_void,
+        *mut c_void,
+        *mut c_void,
+        *const InitParams,
+    ) -> i32,
     swap_chain_ptr: unsafe extern "C" fn(Handle, *const GUID, *mut *mut c_void) -> i32,
     properties: unsafe extern "C" fn(Handle, *mut Properties) -> i32,
     set_interpolated: unsafe extern "C" fn(Handle, u32) -> i32,
@@ -186,25 +202,41 @@ pub(crate) fn observe_upscaler(depth_inverted: bool, vectors_jittered: bool) {
 }
 
 fn input_flags(depth_inverted: bool, vectors_jittered: bool) -> u32 {
-    (if depth_inverted { INIT_INVERTED_DEPTH } else { 0 })
-        | (if vectors_jittered { INIT_JITTERED_MV } else { 0 })
+    (if depth_inverted {
+        INIT_INVERTED_DEPTH
+    } else {
+        0
+    }) | (if vectors_jittered {
+        INIT_JITTERED_MV
+    } else {
+        0
+    })
 }
 
 fn initial_flags() -> u32 {
     let observed = OBSERVED_FLAGS.load(Acquire);
-    let override_flags = std::env::var("VICTORY_XESS_FG_FLAGS").ok().and_then(|v| {
-        let v = v.trim();
-        if let Some(hex) = v.strip_prefix("0x") {
-            u32::from_str_radix(hex, 16).ok()
-        } else {
-            v.parse().ok()
-        }
-    }).filter(|flags| *flags & !(INIT_INVERTED_DEPTH | INIT_JITTERED_MV) == 0);
-    override_flags.unwrap_or(if observed == u32::MAX { INIT_INVERTED_DEPTH } else { observed })
+    let override_flags = std::env::var("VICTORY_XESS_FG_FLAGS")
+        .ok()
+        .and_then(|v| {
+            let v = v.trim();
+            if let Some(hex) = v.strip_prefix("0x") {
+                u32::from_str_radix(hex, 16).ok()
+            } else {
+                v.parse().ok()
+            }
+        })
+        .filter(|flags| *flags & !(INIT_INVERTED_DEPTH | INIT_JITTERED_MV) == 0);
+    override_flags.unwrap_or(if observed == u32::MAX {
+        INIT_INVERTED_DEPTH
+    } else {
+        observed
+    })
 }
 
 pub(crate) fn capture_stage(stage: u32) {
-    if presents() { CAPTURE_STAGE.store(stage, Relaxed); }
+    if presents() {
+        CAPTURE_STAGE.store(stage, Relaxed);
+    }
 }
 
 fn missing_reason() -> &'static str {
@@ -241,7 +273,9 @@ pub(crate) fn waiting_status() -> String {
     }
 }
 
-fn sdk_success(code: i32) -> bool { code == SUCCESS || code == 2 }
+fn sdk_success(code: i32) -> bool {
+    code == SUCCESS || code == 2
+}
 
 fn sdk_reason(code: i32) -> &'static str {
     match code {
@@ -338,7 +372,9 @@ static GENERATED: AtomicU64 = AtomicU64::new(0);
 
 /// For the overlay: XeSS FG's version and the multiplier while it generates.
 pub(crate) fn status() -> Option<(String, u32)> {
-    if !presents() { return None; }
+    if !presents() {
+        return None;
+    }
     let each = SHOWN_EACH.load(Relaxed);
     (each > 1).then(|| (VERSION.get().cloned().unwrap_or_default(), each))
 }
@@ -346,7 +382,9 @@ pub(crate) fn status() -> Option<(String, u32)> {
 /// If XeSS FG was clamped below the requested multiplier (Intel caps non-Intel
 /// GPUs at 2x), returns `(requested, active)`.
 pub(crate) fn capped() -> Option<(u32, u32)> {
-    if !presents() { return None; }
+    if !presents() {
+        return None;
+    }
     let cap = CAPPED_TO.load(Relaxed);
     (cap > 0 && asked() > cap).then(|| (asked(), cap))
 }
@@ -362,7 +400,8 @@ fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
         && let Some(parent) = exe.parent()
     {
         for candidate in [parent.join("xess"), parent.to_path_buf()] {
-            if candidate.join("libxess_fg.dll").is_file() && candidate.join("libxell.dll").is_file() {
+            if candidate.join("libxess_fg.dll").is_file() && candidate.join("libxell.dll").is_file()
+            {
                 return Ok(candidate);
             }
         }
@@ -371,21 +410,30 @@ fn resolve_xess_dir() -> Result<std::path::PathBuf, String> {
 }
 
 fn load() -> Result<Api, String> {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetProcAddress, LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW,
+    };
     let dir = resolve_xess_dir()?;
     let dir = dir.to_string_lossy();
     let open = |name: &str| -> Result<_, String> {
         let path = format!(r"{}\{name}", dir.trim_end_matches(['\\', '/']));
         let wide: Vec<u16> = path.encode_utf16().chain([0]).collect();
         // SAFETY: a terminated path.
-        let module = unsafe { LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
-        if module.is_null() { Err(format!("no {path}")) } else { Ok(module) }
+        let module =
+            unsafe { LoadLibraryExW(wide.as_ptr(), null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+        if module.is_null() {
+            Err(format!("no {path}"))
+        } else {
+            Ok(module)
+        }
     };
     let xell = open("libxell.dll")?;
     let fg = open("libxess_fg.dll")?;
     let find = |m, name: &CStr| -> Result<usize, String> {
         // SAFETY: a loaded module and a terminated name.
-        unsafe { GetProcAddress(m, name.as_ptr().cast()) }.map(|f| f as usize).ok_or_else(|| format!("no {}", name.to_string_lossy()))
+        unsafe { GetProcAddress(m, name.as_ptr().cast()) }
+            .map(|f| f as usize)
+            .ok_or_else(|| format!("no {}", name.to_string_lossy()))
     };
     macro_rules! f {
         ($m:expr, $n:literal) => {
@@ -427,7 +475,10 @@ fn api() -> Option<&'static Api> {
         Err(why) => {
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
-                tracing::warn!(why, "XeSS frame generation: not loaded; frames are presented as they are");
+                tracing::warn!(
+                    why,
+                    "XeSS frame generation: not loaded; frames are presented as they are"
+                );
             }
             None
         }
@@ -549,9 +600,17 @@ pub(crate) fn swap_chain(
         return None;
     }
     let mut slot = held();
-    activate(requested, &STARTUP, &CAPPED_TO, &SHOWN_EACH, &mut slot, || {
-        build(factory, device, queue, hwnd, desc).inspect_err(|why| startup_failure(why.clone()))
-    })
+    activate(
+        requested,
+        &STARTUP,
+        &CAPPED_TO,
+        &SHOWN_EACH,
+        &mut slot,
+        || {
+            build(factory, device, queue, hwnd, desc)
+                .inspect_err(|why| startup_failure(why.clone()))
+        },
+    )
 }
 
 // The caller holds the startup lock. Publish the owner and overlay data
@@ -571,14 +630,24 @@ fn activate<C, R>(
         Ok((chain, running, multiplier)) => {
             *slot = Some(running);
             shown.store(0, Relaxed);
-            capped.store(if multiplier < requested { multiplier } else { 0 }, Relaxed);
+            capped.store(
+                if multiplier < requested {
+                    multiplier
+                } else {
+                    0
+                },
+                Relaxed,
+            );
             state.store(Startup::Active as u8, Release);
             Some(chain)
         }
         Err(why) => {
             shown.store(0, Relaxed);
             capped.store(0, Relaxed);
-            tracing::warn!(why, "XeSS frame generation declined the swap chain, using plain presentation");
+            tracing::warn!(
+                why,
+                "XeSS frame generation declined the swap chain, using plain presentation"
+            );
             state.store(Startup::PlainFallback as u8, Release);
             None
         }
@@ -586,7 +655,11 @@ fn activate<C, R>(
 }
 
 fn checked(stage: &str, code: i32) -> Result<(), String> {
-    if sdk_success(code) { Ok(()) } else { Err(format!("{stage} ({code})")) }
+    if sdk_success(code) {
+        Ok(())
+    } else {
+        Err(format!("{stage} ({code})"))
+    }
 }
 
 fn build(
@@ -596,29 +669,48 @@ fn build(
     hwnd: HWND,
     desc: &DXGI_SWAP_CHAIN_DESC1,
 ) -> Result<(IDXGISwapChain3, Running, u32), String> {
-    let api = API.get_or_init(load).as_ref().map_err(|why| format!("loading: {why}"))?;
+    let api = API
+        .get_or_init(load)
+        .as_ref()
+        .map_err(|why| format!("loading: {why}"))?;
     let mut xell = null_mut();
     // SAFETY: a live device and room for the result.
     let code = unsafe { (api.xell_create)(device.as_raw(), &mut xell) };
-    if code != SUCCESS { return Err(format!("XeLL create ({code})")); }
+    if code != SUCCESS {
+        return Err(format!("XeLL create ({code})"));
+    }
     if xell.is_null() {
         return Err("null XeLL handle".into());
     }
     let latency = Owned(xell, api.xell_destroy);
     // SAFETY: XeLL owns a live context. Bit zero enables latency reduction.
     let code = unsafe {
-        (api.xell_sleep_mode)(xell, &SleepParams { minimum_interval_us: 0, bits: 1 })
+        (api.xell_sleep_mode)(
+            xell,
+            &SleepParams {
+                minimum_interval_us: 0,
+                bits: 1,
+            },
+        )
     };
-    if code != SUCCESS { return Err(format!("XeLL sleep mode ({code})")); }
+    if code != SUCCESS {
+        return Err(format!("XeLL sleep mode ({code})"));
+    }
     let mut fg = null_mut();
     // SAFETY: as above.
-    checked("FG create", unsafe { (api.create)(device.as_raw(), &mut fg) })?;
+    checked("FG create", unsafe {
+        (api.create)(device.as_raw(), &mut fg)
+    })?;
     if fg.is_null() {
         return Err("null FG handle".into());
     }
     let generation = Owned(fg, api.destroy);
     let flags = initial_flags();
-    tracing::info!(flags, observed = OBSERVED_FLAGS.load(Acquire), "XeSS FG: initialization flags");
+    tracing::info!(
+        flags,
+        observed = OBSERVED_FLAGS.load(Acquire),
+        "XeSS FG: initialization flags"
+    );
     let params = InitParams {
         application_swap_chain: null_mut(),
         init_flags: flags,
@@ -637,12 +729,29 @@ fn build(
     let mut chain = null_mut();
     // SAFETY: live handles; the description, factory and queue outlive the call.
     unsafe {
-        if let Err(why) = checked("logging", (api.set_logging)(fg, LOG_WARNING, log, null_mut())) {
+        if let Err(why) = checked(
+            "logging",
+            (api.set_logging)(fg, LOG_WARNING, log, null_mut()),
+        ) {
             tracing::debug!(why, "XeSS FG logging unavailable");
         }
         checked("latency binding", (api.set_latency)(fg, xell))?;
-        checked("initialization", (api.init_from_desc)(fg, hwnd, desc, null(), queue.as_raw(), factory.as_raw(), &params))?;
-        checked("proxy fetch", (api.swap_chain_ptr)(fg, &IDXGISwapChain4::IID, &mut chain))?;
+        checked(
+            "initialization",
+            (api.init_from_desc)(
+                fg,
+                hwnd,
+                desc,
+                null(),
+                queue.as_raw(),
+                factory.as_raw(),
+                &params,
+            ),
+        )?;
+        checked(
+            "proxy fetch",
+            (api.swap_chain_ptr)(fg, &IDXGISwapChain4::IID, &mut chain),
+        )?;
     }
     if chain.is_null() {
         return Err("null proxy".into());
@@ -657,7 +766,9 @@ fn build(
         return Err("no supported interpolation count".into());
     }
     // SAFETY: the count is within the reported range.
-    checked("interpolation count", unsafe { (api.set_interpolated)(fg, interpolated) })?;
+    checked("interpolation count", unsafe {
+        (api.set_interpolated)(fg, interpolated)
+    })?;
     let swap_chain = proxy.cast().map_err(|e| format!("proxy cast: {e}"))?;
     tracing::info!(
         version = VERSION.get().map_or("?", String::as_str),
@@ -667,8 +778,14 @@ fn build(
         "XeSS frame generation: its swap chain presents"
     );
     let running = Running {
-        fg: generation.transfer(), xell: latency.transfer(), id: 1, flags, enabled: false,
-        tagged: false, slept: None, meter: Meter::new(),
+        fg: generation.transfer(),
+        xell: latency.transfer(),
+        id: 1,
+        flags,
+        enabled: false,
+        tagged: false,
+        slept: None,
+        meter: Meter::new(),
     };
     Ok((swap_chain, running, interpolated + 1))
 }
@@ -681,8 +798,19 @@ fn flat(m: [[f32; 4]; 4]) -> [f32; 16] {
     out
 }
 
-fn valid_inputs(extent: [u32; 2], depth_size: [u32; 2], depth: [u64; 2], vectors: [u64; 2], jitter: [f32; 2], scale: [f32; 2]) -> bool {
-    extent == depth_size && extent.iter().enumerate().all(|(i, &n)| n > 0 && u64::from(n) <= depth[i] && u64::from(n) <= vectors[i])
+fn valid_inputs(
+    extent: [u32; 2],
+    depth_size: [u32; 2],
+    depth: [u64; 2],
+    vectors: [u64; 2],
+    jitter: [f32; 2],
+    scale: [f32; 2],
+) -> bool {
+    extent == depth_size
+        && extent
+            .iter()
+            .enumerate()
+            .all(|(i, &n)| n > 0 && u64::from(n) <= depth[i] && u64::from(n) <= vectors[i])
         && jitter.iter().all(|v| v.is_finite() && v.abs() <= 0.5)
         && scale.iter().all(|v| v.is_finite() && *v != 0.0)
 }
@@ -700,10 +828,38 @@ mod input_tests {
     #[test]
     fn rejects_incomplete_or_out_of_bounds_inputs() {
         let valid = [1280, 720];
-        assert!(valid_inputs(valid, valid, [1280, 720], [1920, 1080], [0.25, -0.5], [1.0, -1.0]));
-        assert!(!valid_inputs([1920, 1080], valid, [1920, 1080], [1920, 1080], [0.0; 2], [1.0; 2]));
-        assert!(!valid_inputs(valid, valid, [1280, 720], [1280, 720], [f32::NAN, 0.0], [1.0; 2]));
-        assert!(!valid_inputs(valid, valid, [1280, 720], [1280, 720], [0.0; 2], [0.0, 1.0]));
+        assert!(valid_inputs(
+            valid,
+            valid,
+            [1280, 720],
+            [1920, 1080],
+            [0.25, -0.5],
+            [1.0, -1.0]
+        ));
+        assert!(!valid_inputs(
+            [1920, 1080],
+            valid,
+            [1920, 1080],
+            [1920, 1080],
+            [0.0; 2],
+            [1.0; 2]
+        ));
+        assert!(!valid_inputs(
+            valid,
+            valid,
+            [1280, 720],
+            [1280, 720],
+            [f32::NAN, 0.0],
+            [1.0; 2]
+        ));
+        assert!(!valid_inputs(
+            valid,
+            valid,
+            [1280, 720],
+            [1280, 720],
+            [0.0; 2],
+            [0.0, 1.0]
+        ));
         assert!(!valid_camera(&[0.0; 16], &[1.0; 16]));
         assert!(!valid_camera(&[1.0; 16], &[f32::INFINITY; 16]));
     }
@@ -732,7 +888,11 @@ pub(crate) fn tag(
     sleep(api, r);
     // SAFETY: a live XeLL context; markers of the frame's id.
     unsafe {
-        for marker in [XELL_SIMULATION_START, XELL_SIMULATION_END, XELL_RENDERSUBMIT_START] {
+        for marker in [
+            XELL_SIMULATION_START,
+            XELL_SIMULATION_END,
+            XELL_RENDERSUBMIT_START,
+        ] {
             (api.xell_marker)(r.xell, id, marker);
         }
     }
@@ -747,19 +907,28 @@ pub(crate) fn tag(
     if want != r.flags {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
-            tracing::warn!(made = r.flags, frame = want, "XeSS frame generation: the frame's motion vectors or depth are of another kind; presented as they are (said once)");
+            tracing::warn!(
+                made = r.flags,
+                frame = want,
+                "XeSS frame generation: the frame's motion vectors or depth are of another kind; presented as they are (said once)"
+            );
         }
-        frame_reason(&format!("input flags differ: SDK 0x{:x}, game 0x{want:x}; restart with VICTORY_XESS_FG_FLAGS=0x{want:x}", r.flags));
+        frame_reason(&format!(
+            "input flags differ: SDK 0x{:x}, game 0x{want:x}; restart with VICTORY_XESS_FG_FLAGS=0x{want:x}",
+            r.flags
+        ));
         set_enabled(api, r, false);
         return None;
     }
-    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| ResourceData {
-        kind,
-        validity: RV_ONLY_NOW,
-        base: [0, 0],
-        size,
-        resource: res.as_raw(),
-        incoming_state: state.0,
+    let tag = |kind: u32, res: &ID3D12Resource, size: [u32; 2], state: D3D12_RESOURCE_STATES| {
+        ResourceData {
+            kind,
+            validity: RV_ONLY_NOW,
+            base: [0, 0],
+            size,
+            resource: res.as_raw(),
+            incoming_state: state.0,
+        }
     };
     let rest = crate::dlssfg::XEFG_INPUT_STATE;
     let Some((view, projection)) = input.camera.map(|(v, p)| (flat(v), flat(p))) else {
@@ -775,10 +944,20 @@ pub(crate) fn tag(
         }
     }
     if !valid_camera(&view, &projection)
-        || !valid_inputs(input.vectors_size, input.depth_size, input.depth_extent, input.vectors_extent, input.jitter, input.vectors_scale)
+        || !valid_inputs(
+            input.vectors_size,
+            input.depth_size,
+            input.depth_extent,
+            input.vectors_extent,
+            input.jitter,
+            input.vectors_scale,
+        )
     {
         r.meter.untagged += 1;
-        frame_reason(&format!("invalid inputs: depth {:?}, vectors {:?}, jitter {:?}, scale {:?}", input.depth_size, input.vectors_size, input.jitter, input.vectors_scale));
+        frame_reason(&format!(
+            "invalid inputs: depth {:?}, vectors {:?}, jitter {:?}, scale {:?}",
+            input.depth_size, input.vectors_size, input.jitter, input.vectors_scale
+        ));
         set_enabled(api, r, false);
         return None;
     }
@@ -791,17 +970,40 @@ pub(crate) fn tag(
         frame_render_time: 0.0,
     };
     set_enabled(api, r, true);
-    if !r.enabled { return None; }
+    if !r.enabled {
+        return None;
+    }
     let raw = list.as_raw();
     // SAFETY: a live context and an open list; the resources live until the list has run (the frame's copies are
     // kept by the next frame's dispatch only after this present).
     let (stage, code) = unsafe {
-        let code = (api.tag_resource)(r.fg, raw, id, &tag(RES_DEPTH, &input.depth, input.depth_size, rest));
-        if !sdk_success(code) { ("depth tag", code) } else {
-            let code = (api.tag_resource)(r.fg, raw, id, &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest));
-            if !sdk_success(code) { ("motion vector tag", code) } else {
-                let code = (api.tag_resource)(r.fg, raw, id, &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state));
-                if !sdk_success(code) { ("HUD-less color tag", code) } else {
+        let code = (api.tag_resource)(
+            r.fg,
+            raw,
+            id,
+            &tag(RES_DEPTH, &input.depth, input.depth_size, rest),
+        );
+        if !sdk_success(code) {
+            ("depth tag", code)
+        } else {
+            let code = (api.tag_resource)(
+                r.fg,
+                raw,
+                id,
+                &tag(RES_MOTION_VECTOR, &input.vectors, input.vectors_size, rest),
+            );
+            if !sdk_success(code) {
+                ("motion vector tag", code)
+            } else {
+                let code = (api.tag_resource)(
+                    r.fg,
+                    raw,
+                    id,
+                    &tag(RES_HUDLESS_COLOR, hudless, size, hudless_state),
+                );
+                if !sdk_success(code) {
+                    ("HUD-less color tag", code)
+                } else {
                     ("frame constants", (api.tag_constants)(r.fg, id, &constants))
                 }
             }
@@ -811,14 +1013,21 @@ pub(crate) fn tag(
         frame_reason(&format!("{stage}: {} ({code})", sdk_reason(code)));
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
-            tracing::warn!(code, "XeSS frame generation: a frame could not be tagged; presented as it is (said once)");
+            tracing::warn!(
+                code,
+                "XeSS frame generation: a frame could not be tagged; presented as it is (said once)"
+            );
         }
         set_enabled(api, r, false);
         // Some may have been tagged (recorded into the list) before the failure.
         return Some(input.copies);
     }
     r.tagged = true;
-    frame_reason(if constants.reset_history != 0 { "warming frame history" } else { "inputs accepted; awaiting interpolation" });
+    frame_reason(if constants.reset_history != 0 {
+        "warming frame history"
+    } else {
+        "inputs accepted; awaiting interpolation"
+    });
     Some(input.copies)
 }
 
@@ -848,7 +1057,9 @@ fn set_enabled(api: &Api, r: &mut Running, on: bool) {
         if !sdk_success(code) {
             frame_reason(&format!("enable/disable: {} ({code})", sdk_reason(code)));
             static SAID: AtomicBool = AtomicBool::new(false);
-            if !SAID.swap(true, Relaxed) { tracing::warn!(code, on, "XeSS FG enable/disable failed"); }
+            if !SAID.swap(true, Relaxed) {
+                tracing::warn!(code, on, "XeSS FG enable/disable failed");
+            }
             SHOWN_EACH.store(0, Relaxed);
             return;
         }
@@ -870,7 +1081,9 @@ pub(crate) fn before_present() {
     unsafe {
         (api.xell_marker)(r.xell, r.id, XELL_RENDERSUBMIT_END);
         let code = (api.set_present_id)(r.fg, r.id);
-        if !sdk_success(code) { frame_reason(&format!("present ID: {} ({code})", sdk_reason(code))); }
+        if !sdk_success(code) {
+            frame_reason(&format!("present ID: {} ({code})", sdk_reason(code)));
+        }
         (api.xell_marker)(r.xell, r.id, XELL_PRESENT_START);
     }
 }
@@ -892,13 +1105,20 @@ pub(crate) fn after_present() {
     sleep(api, r);
     if !sdk_success(queried) {
         SHOWN_EACH.store(0, Relaxed);
-        frame_reason(&format!("present status: {} ({queried})", sdk_reason(queried)));
+        frame_reason(&format!(
+            "present status: {} ({queried})",
+            sdk_reason(queried)
+        ));
         return;
     }
     if status.frames_presented <= 1 {
         SHOWN_EACH.store(0, Relaxed);
         if r.enabled && status.frame_gen_result != SUCCESS {
-            frame_reason(&format!("interpolation: {} ({})", sdk_reason(status.frame_gen_result), status.frame_gen_result));
+            frame_reason(&format!(
+                "interpolation: {} ({})",
+                sdk_reason(status.frame_gen_result),
+                status.frame_gen_result
+            ));
         } else if r.enabled && status.is_frame_gen_enabled == 0 {
             frame_reason("SDK frame generation disabled");
         }
@@ -908,14 +1128,20 @@ pub(crate) fn after_present() {
         // otherwise say it every other frame.
         static SAID: AtomicU32 = AtomicU32::new(0);
         if SAID.fetch_add(1, Relaxed) < 20 {
-            tracing::warn!(result = status.frame_gen_result, "XeSS frame generation: generating failed; paused for this frame");
+            tracing::warn!(
+                result = status.frame_gen_result,
+                "XeSS frame generation: generating failed; paused for this frame"
+            );
         }
         set_enabled(api, r, false);
         return;
     }
     if status.frames_presented > 1 {
         if GENERATED.fetch_add(u64::from(status.frames_presented - 1), Relaxed) == 0 {
-            tracing::info!(shown = status.frames_presented, "XeSS frame generation: generating");
+            tracing::info!(
+                shown = status.frames_presented,
+                "XeSS frame generation: generating"
+            );
         }
         SHOWN_EACH.store(status.frames_presented, Relaxed);
     }
@@ -948,15 +1174,31 @@ mod tests {
         fn held_order() -> std::sync::MutexGuard<'static, Vec<usize>> {
             ORDER.lock().unwrap()
         }
-        let stages = ["load", "latency", "mode", "create", "binding", "init", "fetch", "null",
-            "properties", "unsupported", "interpolation", "cast", "success"];
+        let stages = [
+            "load",
+            "latency",
+            "mode",
+            "create",
+            "binding",
+            "init",
+            "fetch",
+            "null",
+            "properties",
+            "unsupported",
+            "interpolation",
+            "cast",
+            "success",
+        ];
         for (failure, &stage) in stages.iter().enumerate() {
             let state = AtomicU8::new(Startup::Pending as u8);
             let cap = AtomicU32::new(0);
             let shown = AtomicU32::new(0);
             let mut slot = None;
             let unreachable: fn() -> Result<(u32, (), u32), String> = || panic!();
-            assert_eq!(activate(0, &state, &cap, &shown, &mut slot, unreachable), None);
+            assert_eq!(
+                activate(0, &state, &cap, &shown, &mut slot, unreachable),
+                None
+            );
             assert_eq!(state.load(Acquire), Startup::Pending as u8);
             let attempt = || {
                 let step = |name| checked(name, if name == stage { -1 } else { SUCCESS });
@@ -979,9 +1221,23 @@ mod tests {
             assert_eq!(result, ok.then_some(42));
             assert_eq!(slot.is_some(), ok);
             assert_eq!(cap.load(Relaxed), if ok { 2 } else { 0 });
-            assert_eq!(phase(true, state.load(Acquire)), if ok { Startup::Active } else { Startup::PlainFallback });
-            assert_eq!(activate(4, &state, &cap, &shown, &mut slot, unreachable), None);
-            let expected: &[usize] = match failure { 2..=3 => &[1], 4..=11 => &[2, 1], _ => &[] };
+            assert_eq!(
+                phase(true, state.load(Acquire)),
+                if ok {
+                    Startup::Active
+                } else {
+                    Startup::PlainFallback
+                }
+            );
+            assert_eq!(
+                activate(4, &state, &cap, &shown, &mut slot, unreachable),
+                None
+            );
+            let expected: &[usize] = match failure {
+                2..=3 => &[1],
+                4..=11 => &[2, 1],
+                _ => &[],
+            };
             assert_eq!(*held_order(), expected);
             held_order().clear();
         }

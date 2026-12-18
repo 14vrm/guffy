@@ -428,7 +428,10 @@ fn make_from(device: &ID3D12Device, source: &str) -> windows::core::Result<Clamp
                     errors.GetBufferSize(),
                 )
             };
-            tracing::warn!("argument clamp: its shader did not compile: {}", String::from_utf8_lossy(text));
+            tracing::warn!(
+                "argument clamp: its shader did not compile: {}",
+                String::from_utf8_lossy(text)
+            );
         }
         return Err(e);
     }
@@ -554,29 +557,58 @@ pub(crate) fn records(
 }
 
 pub(crate) fn emulated_mesh_records(
-    stride: u32, max: u32, arguments: Buffer, count: Option<Buffer>,
+    stride: u32,
+    max: u32,
+    arguments: Buffer,
+    count: Option<Buffer>,
 ) -> Option<(Records, u32)> {
-    if !aligned_offsets(arguments.offset, count.map(|b| b.offset)) { return None; }
+    if !aligned_offsets(arguments.offset, count.map(|b| b.offset)) {
+        return None;
+    }
     let available = arguments.width.checked_sub(arguments.offset)?;
     let n = crate::mesh_emu::safe_indirect_count(available, stride, max, 12);
-    if n == 0 { return None; }
+    if n == 0 {
+        return None;
+    }
     let bytes = u64::from(stride) * u64::from(n - 1) + 4;
-    Some((Records {
-        buffer_start: arguments.base,
-        address: arguments.address(bytes)?,
-        bytes,
-        counter: match count { Some(b) => Some(b.address(4)?), None => None },
-    }, n))
+    Some((
+        Records {
+            buffer_start: arguments.base,
+            address: arguments.address(bytes)?,
+            bytes,
+            counter: match count {
+                Some(b) => Some(b.address(4)?),
+                None => None,
+            },
+        },
+        n,
+    ))
 }
 
 #[test]
 fn emulated_mesh_records_preserve_valid_tail_without_relaxing_native_bounds() {
-    let args = Buffer { base: 0x1000, width: 28, offset: 0 };
+    let args = Buffer {
+        base: 0x1000,
+        width: 28,
+        offset: 0,
+    };
     assert!(records((10, 12, 3), args, None).is_none());
     let (r, n) = emulated_mesh_records(12, 3, args, None).unwrap();
     assert_eq!((r.address, r.bytes, n), (0x1000, 28, 3));
     assert!(emulated_mesh_records(12, 3, Buffer { offset: 2, ..args }, None).is_none());
-    assert!(emulated_mesh_records(12, 3, args, Some(Buffer { base: 0x2000, width: 3, offset: 0 })).is_none());
+    assert!(
+        emulated_mesh_records(
+            12,
+            3,
+            args,
+            Some(Buffer {
+                base: 0x2000,
+                width: 3,
+                offset: 0
+            })
+        )
+        .is_none()
+    );
 }
 
 /// Shared by the clamp and the host's spending diagnostics (rinsrevenge,
@@ -611,7 +643,17 @@ pub(crate) fn bound_split(
     validate_layout(spec, src.1, None)?;
     let (c, budget) = (clamp()?, list.budget()?);
     let (dst, at) = list.indirect_slot(SPLIT_BYTES)?;
-    clamp_into_at(list, c, (&dst, at), budget, src, None, spec, split_flags(hash)).then_some((dst, at))
+    clamp_into_at(
+        list,
+        c,
+        (&dst, at),
+        budget,
+        src,
+        None,
+        spec,
+        split_flags(hash),
+    )
+    .then_some((dst, at))
 }
 
 /// Bits of the clamp's `has_count`.
@@ -668,7 +710,8 @@ pub(crate) fn expand_rect_draw(
     let (c, budget) = (clamp()?, list.budget()?);
     let dst_bytes = u64::from(dst_stride).checked_mul(u64::from(records))?;
     let (dst, at) = list.indirect_slot(dst_bytes)?;
-    clamp_into_at(list, c, (&dst, at), budget, src, count, spec, how).then_some((dst, at, dst_stride))
+    clamp_into_at(list, c, (&dst, at), budget, src, count, spec, how)
+        .then_some((dst, at, dst_stride))
 }
 
 /// Why an indirect dispatch of a program with a group base is executed as
@@ -730,7 +773,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("2dc1a06791036e46", Bound::Writer), // GatherRaymarchedLocalLightsClassified8
     ("374e035a642e7955", Bound::Screen), // NearPlaneTileClassificationSingleRender_BoundsCheck_UseEarlyOut
     ("38c735dff962d023", Bound::Writer), // Sweep
-    ("3b471c122be79b3e", Bound::Cpu), // BatchCullMeshlets
+    ("3b471c122be79b3e", Bound::Cpu),    // BatchCullMeshlets
     ("481d8caa494c661c", Bound::Writer), // Gather_Classified_22
     ("4a88a9732b2f30c4", Bound::Writer), // GatherRaymarchedLocalLightsClassified10
     ("4c97c2ac777ebc3c", Bound::Writer), // GatherRaymarchedLocalLightsClassified5
@@ -746,7 +789,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("6f47c21364591991", Bound::Screen), // NearPlaneTileClassificationSingleRender_BoundsCheck
     ("7398df71d31fc190", Bound::Writer), // GatherRaymarchedLocalLightsClassified4
     ("756fa3f4e4b4e935", Bound::Writer), // Gather_Classified_29
-    ("764ca63daec9c616", Bound::Cpu), // BatchCullMeshlets_ParaboloidShadows
+    ("764ca63daec9c616", Bound::Cpu),    // BatchCullMeshlets_ParaboloidShadows
     ("776d835da5ffa646", Bound::Writer), // Gather_Classified_18
     ("782e8e19cfa21ce1", Bound::Writer), // GatherRaymarchedLocalLightsClassified12
     (LOCAL_LIGHTS_20, Bound::Writer),
@@ -759,7 +802,7 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("8bbcbda6008eaa37", Bound::Writer), // Gather_Classified_2
     ("8d0899ce5fcf72a7", Bound::Writer), // GatherRaymarchedLocalLightsClassified9
     ("90f66a7ce8cd6085", Bound::Writer), // Gather_Classified_7
-    ("9146291b38ea9ce1", Bound::Cpu), // BatchCullInitArgs
+    ("9146291b38ea9ce1", Bound::Cpu),    // BatchCullInitArgs
     ("915ed81ea580a276", Bound::Writer), // Gather_Classified_3
     ("919bafe017d59512", Bound::Writer), // Gather_Classified_11
     ("95233550c259a69e", Bound::Writer), // GatherRaymarchedLocalLightsClassified31
@@ -793,10 +836,10 @@ const BOUNDED: &[(&str, Bound)] = &[
     ("e5008781a83e9e6d", Bound::Writer), // Gather_Classified_26
     ("e510f34f4e2abadb", Bound::Writer), // GatherRaymarchedLocalLightsClassified23
     ("e71c92f2a86c8760", Bound::Writer), // GatherRaymarchedLocalLightsClassified24
-    ("e8dae012dd07a9ba", Bound::Cpu), // BatchCullMeshlets_ParaboloidShadows_Prev
+    ("e8dae012dd07a9ba", Bound::Cpu),    // BatchCullMeshlets_ParaboloidShadows_Prev
     ("ede59e0c382bd4d9", Bound::Writer), // Gather_Classified_30
     ("fb251bdc3c450bd3", Bound::Writer), // GatherRaymarchedLocalLightsClassified25
-    ("fc5e66f8f873d3bb", Bound::Cpu), // BatchCullMeshlets_Prev
+    ("fc5e66f8f873d3bb", Bound::Cpu),    // BatchCullMeshlets_Prev
     ("ff6fdf23ce0b9048", Bound::Screen), // SpatialFilter
 ];
 
@@ -863,7 +906,11 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
     if OVER.binary_search(&hash).is_ok() {
         return None;
     }
-    Some(BOUNDED.binary_search_by(|(h, _)| (*h).cmp(hash)).map_or(Bound::Unread, |i| BOUNDED[i].1))
+    Some(
+        BOUNDED
+            .binary_search_by(|(h, _)| (*h).cmp(hash))
+            .map_or(Bound::Unread, |i| BOUNDED[i].1),
+    )
 }
 
 /// Diagnostics: in `list`, before the execution of the record at `src` of a
@@ -876,19 +923,33 @@ pub(crate) fn bounded(hash: &str) -> Option<Bound> {
 /// (callers bind theirs after). False, with nothing recorded, if the
 /// record or the clamp is not there.
 #[cfg(feature = "diagnostics")]
-pub(crate) fn record_check(list: &HostList, (src, src_offset): (&ID3D12Resource, u64), tag: u32) -> bool {
-    let Some(bytes) = validate_layout((2, 12, 1), src_offset, None) else { return false };
-    let (Some(c), Some(budget)) = (clamp(), list.budget()) else { return false };
+pub(crate) fn record_check(
+    list: &HostList,
+    (src, src_offset): (&ID3D12Resource, u64),
+    tag: u32,
+) -> bool {
+    let Some(bytes) = validate_layout((2, 12, 1), src_offset, None) else {
+        return false;
+    };
+    let (Some(c), Some(budget)) = (clamp(), list.budget()) else {
+        return false;
+    };
     // SAFETY: a live D3D12 buffer resource.
     let base = unsafe { src.GetGPUVirtualAddress() };
-    let (src_gpu, args_offset) = match src_offset.checked_add(bytes).filter(|&end| end <= u64::from(u32::MAX)) {
+    let (src_gpu, args_offset) = match src_offset
+        .checked_add(bytes)
+        .filter(|&end| end <= u64::from(u32::MAX))
+    {
         Some(_) => (base, src_offset as u32),
         None => (base + src_offset, 0),
     };
     if !src_gpu.is_multiple_of(4) || !budget.is_multiple_of(4) {
         return false;
     }
-    list.note_op(|| "check (ours, the group counts of a record executed as made by its count's bound)".to_owned());
+    list.note_op(|| {
+        "check (ours, the group counts of a record executed as made by its count's bound)"
+            .to_owned()
+    });
     let constants = [2u32, 12, 1, args_offset, CHECK, tag];
     list.note_gpu_work();
     // SAFETY: an open list; our root signature and pipeline; the record's
@@ -966,7 +1027,12 @@ fn record_clamp_at(
         return false;
     };
     // SAFETY: live D3D12 buffer resources.
-    let (src_base, dst_gpu) = unsafe { (src.GetGPUVirtualAddress(), dst.GetGPUVirtualAddress() + dst_at) };
+    let (src_base, dst_gpu) = unsafe {
+        (
+            src.GetGPUVirtualAddress(),
+            dst.GetGPUVirtualAddress() + dst_at,
+        )
+    };
     if !src_base.is_multiple_of(4) || !dst_gpu.is_multiple_of(4) || !budget.is_multiple_of(4) {
         return false;
     }
@@ -1001,8 +1067,20 @@ fn record_clamp_at(
         }
         None => (src_gpu, 0u32, 0u32),
     };
-    let constants = [kind, stride, records, args_offset, has_count | how, count_offset];
-    record_passes(c, l, budget, &[(src_gpu, count_gpu, dst_gpu, constants, records)]);
+    let constants = [
+        kind,
+        stride,
+        records,
+        args_offset,
+        has_count | how,
+        count_offset,
+    ];
+    record_passes(
+        c,
+        l,
+        budget,
+        &[(src_gpu, count_gpu, dst_gpu, constants, records)],
+    );
     true
 }
 
@@ -1047,7 +1125,10 @@ mod guarded_tests {
 
     #[test]
     fn guarded_is_sorted_and_unique() {
-        assert!(GUARDED.windows(2).all(|w| w[0] < w[1]), "GUARDED must be sorted for its binary search");
+        assert!(
+            GUARDED.windows(2).all(|w| w[0] < w[1]),
+            "GUARDED must be sorted for its binary search"
+        );
     }
 
     #[test]
@@ -1065,19 +1146,34 @@ mod guarded_tests {
 
     #[test]
     fn indirect_records_use_the_supplied_buffers_even_with_wider_aliases() {
-        let args = Buffer { base: 0x10000, width: 76, offset: 64 };
-        let count = Buffer { base: 0x20000, width: 8, offset: 4 };
+        let args = Buffer {
+            base: 0x10000,
+            width: 76,
+            offset: 64,
+        };
+        let count = Buffer {
+            base: 0x20000,
+            width: 8,
+            offset: 4,
+        };
         for kind in [2, 10] {
             let spec = (kind, 12, 1);
             let r = records(spec, args, Some(count)).unwrap();
-            assert_eq!((r.address, r.bytes, r.counter), (0x10040, 12, Some(0x20004)));
+            assert_eq!(
+                (r.address, r.bytes, r.counter),
+                (0x10040, 12, Some(0x20004))
+            );
             assert!(records(spec, Buffer { width: 75, ..args }, None).is_none());
             assert!(records(spec, Buffer { offset: 62, ..args }, None).is_none());
             assert!(records(spec, args, Some(Buffer { width: 7, ..count })).is_none());
             assert!(records(spec, args, Some(Buffer { offset: 2, ..count })).is_none());
             assert!(records((kind, 12, 2), args, Some(count)).is_none());
         }
-        let end = Buffer { base: 0x2000, width: 16, offset: 16 };
+        let end = Buffer {
+            base: 0x2000,
+            width: 16,
+            offset: 16,
+        };
         assert!(records((0, 16, 1), end, None).is_none());
         let empty = records((0, 16, 0), end, None).unwrap();
         assert_eq!((empty.address, empty.bytes), (0x2010, 0));
@@ -1086,15 +1182,60 @@ mod guarded_tests {
 
     #[test]
     fn indirect_records_check_both_ends_and_preserve_64_bit_ranges() {
-        let args = Buffer { base: 4096, width: u64::MAX, offset: 0 };
+        let args = Buffer {
+            base: 4096,
+            width: u64::MAX,
+            offset: 0,
+        };
         let spec = (1, 24, 2);
         assert_eq!(records(spec, args, None).unwrap().bytes, 48);
         assert!(records((1, 16, 1), args, None).is_none());
         assert!(records((1, 21, 1), args, None).is_none());
-        assert!(records(spec, Buffer { offset: u64::MAX - 3, ..args }, None).is_none());
-        assert!(records(spec, Buffer { base: u64::MAX - 15, ..args }, None).is_none());
-        assert!(records(spec, Buffer { base: u64::MAX - 15, offset: 16, ..args }, None).is_none());
-        assert!(records(spec, args, Some(Buffer { base: u64::MAX - 3, ..args })).is_none());
+        assert!(
+            records(
+                spec,
+                Buffer {
+                    offset: u64::MAX - 3,
+                    ..args
+                },
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            records(
+                spec,
+                Buffer {
+                    base: u64::MAX - 15,
+                    ..args
+                },
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            records(
+                spec,
+                Buffer {
+                    base: u64::MAX - 15,
+                    offset: 16,
+                    ..args
+                },
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            records(
+                spec,
+                args,
+                Some(Buffer {
+                    base: u64::MAX - 3,
+                    ..args
+                })
+            )
+            .is_none()
+        );
         let big = (2, 16, 1 << 28);
         assert_eq!(records(big, args, None).unwrap().bytes, 1 << 32);
         assert_eq!(validate_layout(big, 0, None), None);
@@ -1106,7 +1247,10 @@ mod guarded_tests {
         assert!(!aligned_offsets(2, Some(4)));
         assert!(!aligned_offsets(4, Some(2)));
         let limit = PART * RECORDS_PER_GROUP;
-        assert_eq!(validate_layout((2, 12, limit), 0, None), Some(u64::from(limit) * 12));
+        assert_eq!(
+            validate_layout((2, 12, limit), 0, None),
+            Some(u64::from(limit) * 12)
+        );
         assert_eq!(validate_layout((2, 12, limit + 1), 0, None), None);
         assert!(record_bytes((2, 12, limit + 1), 0, None).is_some());
     }
@@ -1198,7 +1342,10 @@ mod tests {
         assert_eq!(SPLIT * PART, 393_210);
         assert_eq!(SPLIT * PART / 8, 49_151);
         assert_eq!(Some(PART_BYTES as u32), min_stride(2));
-        assert_eq!(validate_layout((2, PART_BYTES as u32, SPLIT), 0, None), Some(SPLIT_BYTES));
+        assert_eq!(
+            validate_layout((2, PART_BYTES as u32, SPLIT), 0, None),
+            Some(SPLIT_BYTES)
+        );
         assert_eq!(SPLIT_BYTES, size_of::<[[u32; 3]; SPLIT as usize]>() as u64);
     }
 
@@ -1208,7 +1355,10 @@ mod tests {
     fn amd_hardware_clamp_readback() -> windows::core::Result<()> {
         let device = crate::host::amd_test_device()?;
         let (records, words) = amd_readback::<{ SPLIT as usize }>(&device, 345_600, 0)?;
-        assert_eq!(records, [PART, PART, PART, PART, PART, 17_925].map(|x| [x, 1, 1]));
+        assert_eq!(
+            records,
+            [PART, PART, PART, PART, PART, 17_925].map(|x| [x, 1, 1])
+        );
         assert_eq!(words[0], 345_600 * 64);
         assert_eq!(words[5], 0);
 
@@ -1231,7 +1381,10 @@ mod tests {
 
         let cost = groups * 64;
         let (records, words) = amd_readback::<8>(&device, groups, BUDGET - cost)?;
-        assert_eq!(records, [PART, PART, PART, PART, PART, PART, PART, 63_495].map(|x| [x, 1, 1]));
+        assert_eq!(
+            records,
+            [PART, PART, PART, PART, PART, PART, PART, 63_495].map(|x| [x, 1, 1])
+        );
         assert_eq!(words[0], BUDGET);
         assert_eq!(words[5], 0);
 
@@ -1313,13 +1466,17 @@ mod tests {
             ptr.cast::<[u32; 3]>().write_unaligned([groups, 1, 1]);
             let mut initial = [0u32; 10];
             initial[0] = spent;
-            ptr.cast::<u8>().add(PART_BYTES as usize).cast::<[u32; 10]>().write_unaligned(initial);
+            ptr.cast::<u8>()
+                .add(PART_BYTES as usize)
+                .cast::<[u32; 10]>()
+                .write_unaligned(initial);
             upload.Unmap(0, None);
 
-            let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-                Type: direct,
-                ..Default::default()
-            })?;
+            let queue: ID3D12CommandQueue =
+                device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                    Type: direct,
+                    ..Default::default()
+                })?;
             let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(direct)?;
             let list: ID3D12GraphicsCommandList =
                 device.CreateCommandList(0, direct, &allocator, None)?;
@@ -1365,7 +1522,9 @@ mod tests {
                 .cast::<[u32; 10]>()
                 .read_unaligned();
             back.Unmap(0, Some(&D3D12_RANGE::default()));
-            eprintln!("AMD clamp readback parts={N} groups={groups} spent={spent}: {records:?}, budget {words:?}");
+            eprintln!(
+                "AMD clamp readback parts={N} groups={groups} spent={spent}: {records:?}, budget {words:?}"
+            );
             let probe = cfg!(feature = "diagnostics");
             assert_eq!(words[3], if probe { groups } else { 0 });
             assert_eq!(words[4], u32::from(probe && groups > N as u32 * PART));
@@ -1397,7 +1556,8 @@ mod tests {
         } else {
             assert_eq!(N, SPLIT as usize);
             bound_split(&clamp, (&src, 0), hash)
-        }.unwrap();
+        }
+        .unwrap();
         clamp.close();
         host.execute(&[&clamp]);
 
@@ -1432,7 +1592,11 @@ mod tests {
             ([1, u32::MAX, 1], [1, PART, 1]),
             ([PART, PART, PART], [0, 0, 0]),
         ] {
-            assert_eq!(clamp_on_card::<1>(LOCAL_LIGHTS_20, request), [expected], "{request:?}");
+            assert_eq!(
+                clamp_on_card::<1>(LOCAL_LIGHTS_20, request),
+                [expected],
+                "{request:?}"
+            );
         }
     }
 
@@ -1473,7 +1637,11 @@ mod tests {
             (393_211, [PART, 0, 0, 0, 0, 0]),
             (u32::MAX, [PART, 0, 0, 0, 0, 0]),
         ] {
-            assert_eq!(split_on_card([given, 1, 1]), expected.map(|x| [x, 1, 1]), "{given}");
+            assert_eq!(
+                split_on_card([given, 1, 1]),
+                expected.map(|x| [x, 1, 1]),
+                "{given}"
+            );
         }
         // Multi-dimensional dispatches must never opt into the extended X range.
         let mut expected = [[0, 2, 1]; SPLIT as usize];
@@ -1527,7 +1695,9 @@ mod tests {
         if let Err(e) = res {
             let msg = errors.map(|b| {
                 // SAFETY: valid D3DBlob memory.
-                let slice = unsafe { std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize()) };
+                let slice = unsafe {
+                    std::slice::from_raw_parts(b.GetBufferPointer().cast::<u8>(), b.GetBufferSize())
+                };
                 String::from_utf8_lossy(slice).into_owned()
             });
             panic!("indirect SOURCE failed to compile ({e}): {msg:?}");

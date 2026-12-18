@@ -54,8 +54,8 @@ fn check_phi(wave64: bool, host32: bool, threads: u32, retry: bool) {
     take_needs();
     let first = lower(&parts);
     let needs = take_needs();
-    let uav_promoted = crate::emit::promote_bindings_enabled()
-        && crate::emit::abi::promote_table_uavs();
+    let uav_promoted =
+        crate::emit::promote_bindings_enabled() && crate::emit::abi::promote_table_uavs();
     let expected = |nonuniform: bool| -> Vec<(bool, bool)> {
         if uav_promoted {
             vec![(false, nonuniform)]

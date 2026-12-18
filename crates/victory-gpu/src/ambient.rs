@@ -94,7 +94,16 @@ pub(crate) enum Role {
     Miss,
 }
 
-pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width: u64, height: u32, slices: u16, samples: u32, view: Option<[u32; 10]>) -> bool {
+pub(crate) fn output_view_valid(
+    role: Role,
+    dimension: u32,
+    format: u32,
+    width: u64,
+    height: u32,
+    slices: u16,
+    samples: u32,
+    view: Option<[u32; 10]>,
+) -> bool {
     if width == 0 || width > u64::from(u32::MAX) || height == 0 || slices == 0 || samples != 1 {
         return false;
     }
@@ -111,7 +120,10 @@ pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width: 
         return false;
     }
     view.is_none_or(|v| {
-        crate::resource::pc_format(v[0]) == format && v[1] == (if volume { 8 } else { 4 }) && v[2] == 0 && v[3] == 0
+        crate::resource::pc_format(v[0]) == format
+            && v[1] == (if volume { 8 } else { 4 })
+            && v[2] == 0
+            && v[3] == 0
             && (!volume || v[4] == u32::MAX || v[4] == u32::from(slices))
     })
 }
@@ -119,7 +131,8 @@ pub(crate) fn output_view_valid(role: Role, dimension: u32, format: u32, width: 
 #[cfg(test)]
 #[test]
 fn output_views_match_native_ambient_shader_types() {
-    let check = |role, dim, fmt, slices, v| output_view_valid(role, dim, fmt, 1920, 1080, slices, 1, v);
+    let check =
+        |role, dim, fmt, slices, v| output_view_valid(role, dim, fmt, 1920, 1080, slices, 1, v);
     for (role, format) in [(Role::Resolve, 42), (Role::Radiance, 26), (Role::Miss, 26)] {
         assert!(check(role, 3, format, 1, None));
         assert!(!check(role, 4, format, 1, None));
@@ -143,7 +156,16 @@ fn output_views_match_native_ambient_shader_types() {
         assert!(!check(role, 4, 26, 16, Some(v)));
     }
     assert!(!output_view_valid(Role::Miss, 3, 26, 0, 1080, 1, 1, None));
-    assert!(!output_view_valid(Role::Miss, 3, 26, 1920, 1080, 1, 4, None));
+    assert!(!output_view_valid(
+        Role::Miss,
+        3,
+        26,
+        1920,
+        1080,
+        1,
+        4,
+        None
+    ));
 }
 
 /// The program's part in this, by its name in the container.
@@ -168,7 +190,11 @@ pub(crate) fn role(container: &[u8]) -> Option<Role> {
 fn is_miss(container: &[u8]) -> bool {
     const NAME: &[u8] = b"CS_RayMiss_";
     container.windows(NAME.len() + 9).any(|w| {
-        w.starts_with(NAME) && w[NAME.len()..NAME.len() + 8].iter().all(u8::is_ascii_hexdigit) && w[NAME.len() + 8] == b'_'
+        w.starts_with(NAME)
+            && w[NAME.len()..NAME.len() + 8]
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+            && w[NAME.len() + 8] == b'_'
     })
 }
 
@@ -201,7 +227,12 @@ enum Set {
 
 fn parse(set: &str) -> Set {
     let set = set.trim();
-    let number = |t: &str| t.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0);
+    let number = |t: &str| {
+        t.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
     match set.strip_prefix("constant:") {
         Some(level) => number(level).map_or(Set::Off, Set::Constant),
         None => number(set).map_or(Set::Off, Set::Estimate),
@@ -236,7 +267,13 @@ pub(crate) fn on(role: Role) -> bool {
         return false;
     }
     let builder = crate::rt::on();
-    runs(role, true, matches!(set, Set::Estimate(_)), builder, builder && band_now().is_some())
+    runs(
+        role,
+        true,
+        matches!(set, Set::Estimate(_)),
+        builder,
+        builder && band_now().is_some(),
+    )
 }
 
 /// [`on`] from what it depends on: `any` stand-in set, the diffuse one an
@@ -265,10 +302,18 @@ struct Band {
 
 /// What `VICTORY_AMBIENT_RT` is when only `VICTORY_AB` names it.
 #[cfg(feature = "diagnostics")]
-const BAND: Band = Band { least: 0.7, most: 1.5 };
+const BAND: Band = Band {
+    least: 0.7,
+    most: 1.5,
+};
 
 fn parse_band(set: &str) -> Option<Band> {
-    let mut parts = set.split(',').map(|p| p.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0));
+    let mut parts = set.split(',').map(|p| {
+        p.trim()
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite() && *v >= 0.0)
+    });
     let least = parts.next().flatten()?;
     // The top is never under the floor; a missing top is four times, as without rays.
     let most = parts.next().flatten().unwrap_or(4.0).max(least).max(1e-3);
@@ -284,13 +329,19 @@ fn rt_band() -> Option<Band> {
             return None;
         };
         if !matches!(set(), Set::Estimate(_)) {
-            tracing::warn!("VICTORY_AMBIENT_RT needs VICTORY_AMBIENT=<share> (the estimate): no band");
+            tracing::warn!(
+                "VICTORY_AMBIENT_RT needs VICTORY_AMBIENT=<share> (the estimate): no band"
+            );
             return None;
         }
         if text.split(',').count() > 2 {
             tracing::warn!(set = %text, "VICTORY_AMBIENT_RT: only <least>,<most> are taken");
         }
-        tracing::info!(least = band.least, most = band.most, "the stand-in keeps the traced indirect light in a band (VICTORY_AMBIENT_RT)");
+        tracing::info!(
+            least = band.least,
+            most = band.most,
+            "the stand-in keeps the traced indirect light in a band (VICTORY_AMBIENT_RT)"
+        );
         Some(band)
     })
 }
@@ -315,9 +366,16 @@ fn hold() -> f32 {
             Err(_) if !crate::rt::on() => 0.45,
             Err(_) => 0.0,
         };
-        let share = if share.is_finite() { share.clamp(0.0, 0.9) } else { 0.0 };
+        let share = if share.is_finite() {
+            share.clamp(0.0, 0.9)
+        } else {
+            0.0
+        };
         if share > 0.0 {
-            tracing::info!(share, "the stand-in holds the room's light (VICTORY_AMBIENT_HOLD)");
+            tracing::info!(
+                share,
+                "the stand-in holds the room's light (VICTORY_AMBIENT_HOLD)"
+            );
         }
         share
     })
@@ -351,7 +409,9 @@ struct Specular {
 }
 
 fn parse_specular(set: &str) -> Option<Specular> {
-    let mut parts = set.split(',').map(|t| t.trim().parse::<f32>().ok().filter(|v| v.is_finite()));
+    let mut parts = set
+        .split(',')
+        .map(|t| t.trim().parse::<f32>().ok().filter(|v| v.is_finite()));
     let share = parts.next().flatten().filter(|v| *v > 0.0)?;
     let sky = parts.next().flatten().map_or(0.0, |v| v.clamp(0.0, 1.0));
     Some(Specular { share, sky })
@@ -405,7 +465,12 @@ fn air() -> f32 {
     static SET: OnceLock<f32> = OnceLock::new();
     *SET.get_or_init(|| {
         if let Ok(set) = std::env::var("VICTORY_AMBIENT_AIR") {
-            return set.trim().parse().ok().filter(|v: &f32| v.is_finite() && *v > 0.0).unwrap_or(0.0);
+            return set
+                .trim()
+                .parse()
+                .ok()
+                .filter(|v: &f32| v.is_finite() && *v > 0.0)
+                .unwrap_or(0.0);
         }
         if !crate::rt::on() { 1.0 } else { 0.0 }
     })
@@ -440,7 +505,9 @@ fn alpha_from(set: &str) -> f32 {
 /// bounce.
 fn chroma_scrub() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| chroma_scrub_for(std::env::var_os("VICTORY_AMBIENT_CHROMA_SCRUB").as_deref()))
+    *ON.get_or_init(|| {
+        chroma_scrub_for(std::env::var_os("VICTORY_AMBIENT_CHROMA_SCRUB").as_deref())
+    })
 }
 
 fn chroma_scrub_for(env: Option<&std::ffi::OsStr>) -> bool {
@@ -1537,7 +1604,23 @@ const LEAST: usize = 13;
 
 /// Bytes of the cells' buffer and of the points'.
 const CELLS: u64 = 64 * 36;
-const CELL_BYTES: u64 = (2 * CELLS + 1 + 25 * CELLS + 12 + 2 * 320 * 180 + 80 * 45 + 4 + 2 * (CELLS / 4) + 2 * CELLS + 1 + 12 + 2 * CELLS + 3 + 8 + 80 * 45 + 160 * 90) * 16;
+const CELL_BYTES: u64 = (2 * CELLS
+    + 1
+    + 25 * CELLS
+    + 12
+    + 2 * 320 * 180
+    + 80 * 45
+    + 4
+    + 2 * (CELLS / 4)
+    + 2 * CELLS
+    + 1
+    + 12
+    + 2 * CELLS
+    + 3
+    + 8
+    + 80 * 45
+    + 160 * 90)
+    * 16;
 // Includes the readiness element at POINTS_READY in the shaders.
 const POINT_BYTES: u64 = (160 * 90 * 3 + 1) * 16;
 
@@ -1557,7 +1640,12 @@ fn floor_level() -> f32 {
     static FLOOR: OnceLock<f32> = OnceLock::new();
     *FLOOR.get_or_init(|| {
         if let Ok(v) = std::env::var("VICTORY_AMBIENT_FLOOR") {
-            return v.trim().parse::<f32>().ok().filter(|x| x.is_finite() && *x >= 0.0).unwrap_or(0.0);
+            return v
+                .trim()
+                .parse::<f32>()
+                .ok()
+                .filter(|x| x.is_finite() && *x >= 0.0)
+                .unwrap_or(0.0);
         }
         if !crate::rt::on() { 0.15 } else { 0.0 }
     })
@@ -1622,17 +1710,32 @@ unsafe impl Sync for Pass {}
 fn turn_hold_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        std::env::var("VICTORY_AMBIENT_TURN_HOLD")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes"))
+        std::env::var("VICTORY_AMBIENT_TURN_HOLD").is_ok_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "1" | "on" | "true" | "yes"
+            )
+        })
     })
 }
 
-fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -> windows::core::Result<Pass> {
+fn make(
+    device: &ID3D12Device,
+    buffer: impl Fn(u64) -> Option<ID3D12Resource>,
+) -> windows::core::Result<Pass> {
     let mut root: Option<ID3D12RootSignature> = None;
-    let turn_hold_def = if turn_hold_enabled() { "#define TURN_HOLD\n" } else { "" };
+    let turn_hold_def = if turn_hold_enabled() {
+        "#define TURN_HOLD\n"
+    } else {
+        ""
+    };
     let mut pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
         let code = crate::host::compile(
-            &format!("#define {part}\n{turn_hold_def}#define HOLD {:?}\n#define FLOOR {:?}\n{SOURCE}", hold(), floor_level()),
+            &format!(
+                "#define {part}\n{turn_hold_def}#define HOLD {:?}\n#define FLOOR {:?}\n{SOURCE}",
+                hold(),
+                floor_level()
+            ),
             entry,
             s!("cs_5_1"),
         )?;
@@ -1643,7 +1746,10 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
             }
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&root),
-                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                CS: D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: code.as_ptr().cast(),
+                    BytecodeLength: code.len(),
+                },
                 ..Default::default()
             };
             device.CreateComputePipelineState(&desc)
@@ -1651,14 +1757,27 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
     };
     let keep = pipeline("KEEP", s!("keep"))?;
     let mean = pipeline("KEEP", s!("mean"))?;
-    let (place, gather, compact) = if std::env::var_os("VICTORY_AMBIENT_COHERENT_GATHER").is_some_and(|v| v == "1") {
-        match (pipeline("PLACE\n#define COHERENT_GATHER", s!("place")), pipeline("GATHER\n#define COHERENT_GATHER", s!("gather")), pipeline("COMPACT_CELLS", s!("compact_cells"))) {
-            (Ok(place), Ok(gather), Ok(compact)) => (place, gather, Some(compact)),
-            _ => (pipeline("PLACE", s!("place"))?, pipeline("GATHER", s!("gather"))?, None),
-        }
-    } else {
-        (pipeline("PLACE", s!("place"))?, pipeline("GATHER", s!("gather"))?, None)
-    };
+    let (place, gather, compact) =
+        if std::env::var_os("VICTORY_AMBIENT_COHERENT_GATHER").is_some_and(|v| v == "1") {
+            match (
+                pipeline("PLACE\n#define COHERENT_GATHER", s!("place")),
+                pipeline("GATHER\n#define COHERENT_GATHER", s!("gather")),
+                pipeline("COMPACT_CELLS", s!("compact_cells")),
+            ) {
+                (Ok(place), Ok(gather), Ok(compact)) => (place, gather, Some(compact)),
+                _ => (
+                    pipeline("PLACE", s!("place"))?,
+                    pipeline("GATHER", s!("gather"))?,
+                    None,
+                ),
+            }
+        } else {
+            (
+                pipeline("PLACE", s!("place"))?,
+                pipeline("GATHER", s!("gather"))?,
+                None,
+            )
+        };
     let probes = match std::env::var("VICTORY_AMBIENT_PROBE_GRID").as_deref() {
         Ok("48") => 48,
         Ok("64") => 64,
@@ -1683,7 +1802,9 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
                 probes,
             })
         })().inspect_err(|e| tracing::warn!(error=%e, "optimized probe pipelines not available; keeping original grid")).ok()
-    } else { None };
+    } else {
+        None
+    };
     let world = if world_cache_asked() && !crate::rt::on() {
         (|| -> windows::core::Result<WorldPass> {
             Ok(WorldPass {
@@ -1694,29 +1815,54 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
                 bound: pipeline(if specular().is_some_and(|s| s.sky > 0.0) { "BOUND\n#define WORLD_BOUND\n#define BOUND_SKY" } else { "BOUND\n#define WORLD_BOUND" }, s!("bound_light"))?,
             })
         })().inspect_err(|e| tracing::warn!(error = %e, "world lighting cache unavailable; keeping neutral reflection fill")).ok()
-    } else { None };
-    let hybrid = if std::env::var_os("VICTORY_AMBIENT_HISTORY").is_some_and(|v| v == "1") { (|| -> windows::core::Result<HybridPass> {
+    } else {
+        None
+    };
+    let hybrid = if std::env::var_os("VICTORY_AMBIENT_HISTORY").is_some_and(|v| v == "1") {
+        (|| -> windows::core::Result<HybridPass> {
         Ok(HybridPass {
             snapshot: pipeline("SNAPSHOT", s!("snapshot"))?,
             link: pipeline("LINK_HISTORY", s!("link_history"))?,
             trace: pipeline("TRACE_DIFFUSE", s!("trace_diffuse"))?,
         })
-    })().inspect_err(|e| tracing::warn!(error = %e, "no history-aware diffuse light; keeping the spatial estimate")).ok() } else { None };
+    })().inspect_err(|e| tracing::warn!(error = %e, "no history-aware diffuse light; keeping the spatial estimate")).ok()
+    } else {
+        None
+    };
     let raise = pipeline("RAISE", s!("raise"))?;
-    let raise_without_depth = if victory_shader::emit::host_is_amd() && victory_shader::emit::mesh_emulation() && !crate::rt::on() {
+    let raise_without_depth = if victory_shader::emit::host_is_amd()
+        && victory_shader::emit::mesh_emulation()
+        && !crate::rt::on()
+    {
         pipeline("RAISE", s!("raise_without_depth"))
             .inspect_err(|error| tracing::warn!(%error, "depth-free diffuse recovery unavailable"))
             .ok()
-    } else { None };
-    let air = pipeline(if air_room_asked() { "AIR\n#define AIR_ROOM" } else { "AIR" }, s!("clear_air"))?;
-    let reflect = if fill_asked() { None } else { pipeline("REFLECT", s!("reflect_light")).ok() };
+    } else {
+        None
+    };
+    let air = pipeline(
+        if air_room_asked() {
+            "AIR\n#define AIR_ROOM"
+        } else {
+            "AIR"
+        },
+        s!("clear_air"),
+    )?;
+    let reflect = if fill_asked() {
+        None
+    } else {
+        pipeline("REFLECT", s!("reflect_light")).ok()
+    };
     let bound = if specular().is_some_and(|s| s.sky > 0.0) {
-        pipeline("BOUND\n#define BOUND_SKY", s!("bound_light")).or_else(|_| pipeline("BOUND", s!("bound_light")))
+        pipeline("BOUND\n#define BOUND_SKY", s!("bound_light"))
+            .or_else(|_| pipeline("BOUND", s!("bound_light")))
     } else {
         pipeline("BOUND", s!("bound_light"))
     }
-        .inspect_err(|e| tracing::warn!(error = %e, "no stand-in for reflections without the scene's depth"))
-        .ok();
+    .inspect_err(
+        |e| tracing::warn!(error = %e, "no stand-in for reflections without the scene's depth"),
+    )
+    .ok();
     let made = |bytes| buffer(bytes).ok_or_else(windows::core::Error::empty);
     Ok(Pass {
         root: root.ok_or_else(windows::core::Error::empty)?,
@@ -1804,18 +1950,27 @@ pub(crate) fn around() -> Option<(&'static ID3D12Resource, &'static ID3D12Resour
 }
 
 fn uav_barrier(list: &ID3D12GraphicsCommandList) {
-    let barrier = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
+    let barrier = D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        ..Default::default()
+    };
     // SAFETY: an open list; the barrier names no resource.
     unsafe { list.ResourceBarrier(&[barrier]) };
 }
 
 fn parse_neutral(value: &str) -> Option<f32> {
-    value.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0).map(|v| v.min(2.0))
+    value
+        .trim()
+        .parse::<f32>()
+        .ok()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .map(|v| v.min(2.0))
 }
 
 pub(crate) fn neutral_level() -> Option<f32> {
     static LEVEL: OnceLock<Option<f32>> = OnceLock::new();
-    *LEVEL.get_or_init(|| parse_neutral(&std::env::var("VICTORY_PROBE_NEUTRAL").unwrap_or_default()))
+    *LEVEL
+        .get_or_init(|| parse_neutral(&std::env::var("VICTORY_PROBE_NEUTRAL").unwrap_or_default()))
 }
 
 fn neutral_image(role: Role, desc: &D3D12_RESOURCE_DESC) -> bool {
@@ -1824,13 +1979,17 @@ fn neutral_image(role: Role, desc: &D3D12_RESOURCE_DESC) -> bool {
         && desc.Format == windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_UINT
         && desc.SampleDesc.Count == 1
         && desc.DepthOrArraySize == 1
-        && desc.Width > 0 && desc.Width <= u64::from(u32::MAX) && desc.Height > 0
+        && desc.Width > 0
+        && desc.Width <= u64::from(u32::MAX)
+        && desc.Height > 0
 }
 
 /// A default UAV uses mip zero; explicit views must name a 2D R32_UINT
 /// mip-zero colour plane so full-resource dispatch bounds are valid.
 pub(crate) fn neutral_uav(words: Option<&[u32; 10]>) -> bool {
-    words.is_none_or(|d| crate::resource::pc_format(d[0]) == 42 && d[1] == 4 && d[4] == 0 && d[5] == 0)
+    words.is_none_or(|d| {
+        crate::resource::pc_format(d[0]) == 42 && d[1] == 4 && d[4] == 0 && d[5] == 0
+    })
 }
 
 const NEUTRAL_SOURCE: &str = r#"
@@ -1867,17 +2026,30 @@ fn make_neutral(device: &ID3D12Device) -> windows::core::Result<NeutralPass> {
         let root: ID3D12RootSignature = device.CreateRootSignature(0, &code)?;
         let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
             pRootSignature: std::mem::transmute_copy(&root),
-            CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+            CS: D3D12_SHADER_BYTECODE {
+                pShaderBytecode: code.as_ptr().cast(),
+                BytecodeLength: code.len(),
+            },
             ..Default::default()
         };
-        Ok(NeutralPass { root, pipeline: device.CreateComputePipelineState(&desc)? })
+        Ok(NeutralPass {
+            root,
+            pipeline: device.CreateComputePipelineState(&desc)?,
+        })
     }
 }
 
 /// Replaces only the diffuse probe UAV, before materials and the UI are composed.
 /// Called after a direct nonempty dispatch, even when no matching depth exists.
-pub(crate) fn neutral_after(list: &HostList, role: Role, desc: &D3D12_RESOURCE_DESC, image: D3D12_GPU_DESCRIPTOR_HANDLE) -> bool {
-    let Some(level) = neutral_level().filter(|_| neutral_image(role, desc)) else { return false };
+pub(crate) fn neutral_after(
+    list: &HostList,
+    role: Role,
+    desc: &D3D12_RESOURCE_DESC,
+    image: D3D12_GPU_DESCRIPTOR_HANDLE,
+) -> bool {
+    let Some(level) = neutral_level().filter(|_| neutral_image(role, desc)) else {
+        return false;
+    };
     // With rays (here only with `VICTORY_AMBIENT_RT`'s band, [`on`]) the
     // band's keep and raise run instead: the traced light is kept, not replaced.
     if crate::rt::on() {
@@ -1888,7 +2060,9 @@ pub(crate) fn neutral_after(list: &HostList, role: Role, desc: &D3D12_RESOURCE_D
         make_neutral(&host()?.device)
             .inspect_err(|error| tracing::warn!(%error, "neutral probe replacement unavailable"))
             .ok()
-    }) else { return false };
+    }) else {
+        return false;
+    };
     let words = [level.to_bits(), desc.Width as u32, desc.Height];
     let l = &list.list;
     // SAFETY: the title just wrote this UAV; its heap remains set and its
@@ -1903,7 +2077,12 @@ pub(crate) fn neutral_after(list: &HostList, role: Role, desc: &D3D12_RESOURCE_D
         uav_barrier(l);
     }
     static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| tracing::info!(level, "neutral probe replacement recorded (VICTORY_PROBE_NEUTRAL)"));
+    SAID.call_once(|| {
+        tracing::info!(
+            level,
+            "neutral probe replacement recorded (VICTORY_PROBE_NEUTRAL)"
+        )
+    });
     true
 }
 
@@ -2039,7 +2218,10 @@ pub(crate) fn note_miss(note: MissNote) {
         .filter(|(bit, _)| layers & bit != 0)
         .map(|(_, name)| *name)
         .collect();
-    let Specular { share, sky } = specular().unwrap_or(Specular { share: 0.0, sky: 0.0 });
+    let Specular { share, sky } = specular().unwrap_or(Specular {
+        share: 0.0,
+        sky: 0.0,
+    });
     tracing::info!(
         "a stand-in for reflections (VICTORY_AMBIENT_SPECULAR={share},{sky}) in the last {:.0} s: \
          {} frames, {} directional passes recorded after CS_RayMiss (surfaces: {}); {} of water or the alpha layer \
@@ -2048,7 +2230,11 @@ pub(crate) fn note_miss(note: MissNote) {
         now.duration_since(since).as_secs_f32(),
         s.frames.swap(0, Relaxed),
         s.ran.swap(0, Relaxed),
-        if named.is_empty() { "none".to_owned() } else { named.join(", ") },
+        if named.is_empty() {
+            "none".to_owned()
+        } else {
+            named.join(", ")
+        },
         s.water.swap(0, Relaxed),
         s.not_ready.swap(0, Relaxed),
         s.bound.swap(0, Relaxed),
@@ -2102,12 +2288,24 @@ pub(crate) fn reflection_fill(list: &HostList, views: &Views, world_depth: bool)
     }
     words[38] = u32::from(!crate::rt::on());
     if words[38] != 0 {
-        let size = if world_depth { views.depth_size } else { views.size };
+        let size = if world_depth {
+            views.depth_size
+        } else {
+            views.size
+        };
         words[6] = size[0];
         words[7] = size[1];
-        camera_words(&mut words, size, crate::frame::current(), crate::dlssfg::current_camera());
+        camera_words(
+            &mut words,
+            size,
+            crate::frame::current(),
+            crate::dlssfg::current_camera(),
+        );
     }
-    let world = pass.world.as_ref().filter(|_| world_depth && words[17] != 0 && words[38] != 0);
+    let world = pass
+        .world
+        .as_ref()
+        .filter(|_| world_depth && words[17] != 0 && words[38] != 0);
     if world.is_some() {
         static WORLD_SAID: std::sync::Once = std::sync::Once::new();
         WORLD_SAID.call_once(|| tracing::info!("world lighting cache: validated opaque depth and camera; directional miss fill enabled"));
@@ -2121,7 +2319,14 @@ pub(crate) fn reflection_fill(list: &HostList, views: &Views, world_depth: bool)
         uav_barrier(l);
         l.SetComputeRootSignature(&pass.root);
         l.SetComputeRoot32BitConstants(0, WORDS as u32, words.as_ptr().cast(), 0);
-        l.SetComputeRootDescriptorTable(1, if world.is_some() { views.depth } else { views.image });
+        l.SetComputeRootDescriptorTable(
+            1,
+            if world.is_some() {
+                views.depth
+            } else {
+                views.image
+            },
+        );
         l.SetComputeRootDescriptorTable(2, views.image);
         l.SetComputeRootUnorderedAccessView(3, pass.cells.GetGPUVirtualAddress());
         l.SetComputeRootUnorderedAccessView(4, pass.points.GetGPUVirtualAddress());
@@ -2139,7 +2344,12 @@ pub(crate) fn reflection_fill(list: &HostList, views: &Views, world_depth: bool)
     true
 }
 
-fn camera_words(words: &mut [u32; WORDS], size: [u32; 2], frame: u64, camera: Option<crate::dlssfg::Camera>) {
+fn camera_words(
+    words: &mut [u32; WORDS],
+    size: [u32; 2],
+    frame: u64,
+    camera: Option<crate::dlssfg::Camera>,
+) {
     words[15] = frame as u32;
     words[16] = (frame >> 32) as u32;
     words[17] = 0;
@@ -2151,17 +2361,32 @@ fn camera_words(words: &mut [u32; WORDS], size: [u32; 2], frame: u64, camera: Op
     let dot = |a: [f32; 4], b: [f32; 4]| (0..3).map(|i| a[i] * b[i]).sum::<f32>();
     let [right, up, back, at] = c.matrix;
     let unit = |v| (dot(v, v) - 1.0).abs() < 0.02;
-    let square = |a,b| dot(a,b).abs() < 0.02;
+    let square = |a, b| dot(a, b).abs() < 0.02;
     let near = c.near.min(c.far);
     let far = c.near.max(c.far);
     let tan = (c.fov_degrees.to_radians() * 0.5).tan();
     let aspect = size[0] as f32 / size[1] as f32;
-    if !(unit(right) && unit(up) && unit(back) && square(right, up) && square(up, back) && square(back, right)
-        && c.near.is_finite() && c.far.is_finite() && near.is_finite() && far.is_finite()
-        && near > 0.0 && far > near && (near * far).is_finite()
-        && c.fov_degrees.is_finite() && (1.0..175.0).contains(&c.fov_degrees)
-        && tan.is_finite() && tan > 0.0 && c.aspect.is_finite() && c.aspect > 0.0
-        && (aspect - c.aspect).abs() < 0.02 * c.aspect) {
+    if !(unit(right)
+        && unit(up)
+        && unit(back)
+        && square(right, up)
+        && square(up, back)
+        && square(back, right)
+        && c.near.is_finite()
+        && c.far.is_finite()
+        && near.is_finite()
+        && far.is_finite()
+        && near > 0.0
+        && far > near
+        && (near * far).is_finite()
+        && c.fov_degrees.is_finite()
+        && (1.0..175.0).contains(&c.fov_degrees)
+        && tan.is_finite()
+        && tan > 0.0
+        && c.aspect.is_finite()
+        && c.aspect > 0.0
+        && (aspect - c.aspect).abs() < 0.02 * c.aspect)
+    {
         return;
     }
     words[17] = 1;
@@ -2184,15 +2409,24 @@ static DIFFUSE_DEPTH_FREE: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn note_diffuse(role: Role, recorded: bool) {
     use AtomicOrdering::Relaxed;
-    if crate::rt::on() || !victory_shader::emit::host_is_amd() || !victory_shader::emit::mesh_emulation()
-        || !matches!(role, Role::Resolve | Role::Radiance) { return; }
+    if crate::rt::on()
+        || !victory_shader::emit::host_is_amd()
+        || !victory_shader::emit::mesh_emulation()
+        || !matches!(role, Role::Resolve | Role::Radiance)
+    {
+        return;
+    }
     static COUNTS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
     static LAST: AtomicU64 = AtomicU64::new(0);
     let i = usize::from(role == Role::Resolve) * 2 + usize::from(!recorded);
     COUNTS[i].fetch_add(1, Relaxed);
     let now = crate::host::now_ms();
     let last = LAST.load(Relaxed);
-    if now.saturating_sub(last) < 10_000 || LAST.compare_exchange(last, now, Relaxed, Relaxed).is_err() { return; }
+    if now.saturating_sub(last) < 10_000
+        || LAST.compare_exchange(last, now, Relaxed, Relaxed).is_err()
+    {
+        return;
+    }
     tracing::info!(
         radiance_recorded = COUNTS[0].swap(0, Relaxed),
         radiance_skipped = COUNTS[1].swap(0, Relaxed),
@@ -2203,13 +2437,24 @@ pub(crate) fn note_diffuse(role: Role, recorded: bool) {
     );
 }
 
-pub(crate) fn resolve_without_depth(list: &HostList, image: D3D12_GPU_DESCRIPTOR_HANDLE, size: [u32; 2]) -> bool {
-    if crate::rt::on() || !victory_shader::emit::host_is_amd() || !victory_shader::emit::mesh_emulation() {
+pub(crate) fn resolve_without_depth(
+    list: &HostList,
+    image: D3D12_GPU_DESCRIPTOR_HANDLE,
+    size: [u32; 2],
+) -> bool {
+    if crate::rt::on()
+        || !victory_shader::emit::host_is_amd()
+        || !victory_shader::emit::mesh_emulation()
+    {
         return false;
     }
-    let Set::Estimate(level) = set() else { return false };
+    let Set::Estimate(level) = set() else {
+        return false;
+    };
     let Some(pass) = pass() else { return false };
-    let Some(pipeline) = &pass.raise_without_depth else { return false };
+    let Some(pipeline) = &pass.raise_without_depth else {
+        return false;
+    };
     let mut words = [0u32; WORDS];
     words[0] = level.to_bits();
     words[6] = size[0];
@@ -2231,7 +2476,12 @@ pub(crate) fn resolve_without_depth(list: &HostList, image: D3D12_GPU_DESCRIPTOR
         uav_barrier(l);
     }
     static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| tracing::info!(?size, "ambient: depth-free diffuse recovery recorded (fresh radiance only)"));
+    SAID.call_once(|| {
+        tracing::info!(
+            ?size,
+            "ambient: depth-free diffuse recovery recorded (fresh radiance only)"
+        )
+    });
     DIFFUSE_DEPTH_FREE.fetch_add(1, AtomicOrdering::Relaxed);
     true
 }
@@ -2291,26 +2541,48 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
         } else {
             None
         };
-        camera_words(&mut words, views.depth_size, crate::frame::current(), camera);
+        camera_words(
+            &mut words,
+            views.depth_size,
+            crate::frame::current(),
+            camera,
+        );
         if role == Role::Resolve {
             static CAMERA_SAID: std::sync::Once = std::sync::Once::new();
             if words[14] != 0 && words[17] != 0 {
-                CAMERA_SAID.call_once(|| tracing::info!("non-RT diffuse: history-aware screen tracer has a usable viewport record"));
+                CAMERA_SAID.call_once(|| {
+                    tracing::info!(
+                        "non-RT diffuse: history-aware screen tracer has a usable viewport record"
+                    )
+                });
             }
         }
     }
-    if role == Role::Miss && pass.reflect.is_none() { return false; }
-    let perf = pass.perf.as_ref().filter(|_| words[38] != 0 && words[14] == 0 && role == Role::Resolve && constant == 0.0);
+    if role == Role::Miss && pass.reflect.is_none() {
+        return false;
+    }
+    let perf = pass
+        .perf
+        .as_ref()
+        .filter(|_| words[38] != 0 && words[14] == 0 && role == Role::Resolve && constant == 0.0);
     if let Some(fast) = perf {
         static PERF_SAID: std::sync::Once = std::sync::Once::new();
-        PERF_SAID.call_once(|| tracing::info!(probes=fast.probes, "optimized diffuse probe resolution enabled"));
+        PERF_SAID.call_once(|| {
+            tracing::info!(
+                probes = fast.probes,
+                "optimized diffuse probe resolution enabled"
+            )
+        });
     }
-    crate::cardzones::own(list, match role {
-        Role::Resolve => "layer: ambient diffuse",
-        Role::Radiance => "layer: ambient radiance",
-        Role::Air | Role::Alpha => "layer: ambient volume",
-        Role::Miss => "layer: ambient directional reflection",
-    });
+    crate::cardzones::own(
+        list,
+        match role {
+            Role::Resolve => "layer: ambient diffuse",
+            Role::Radiance => "layer: ambient radiance",
+            Role::Air | Role::Alpha => "layer: ambient volume",
+            Role::Miss => "layer: ambient directional reflection",
+        },
+    );
     let l = &list.list;
     // SAFETY: an open list with the heap of the views set; the title's
     // program has just used both views, so their textures are in the states
@@ -2332,7 +2604,9 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
             Role::Radiance => {
                 run(pass.world.as_ref().map_or(&pass.keep, |w| &w.keep), 8, 9, 1);
                 run(&pass.mean, 1, 1, 1);
-                if let Some(w) = &pass.world { run(&w.update, 1, 1, 1); }
+                if let Some(w) = &pass.world {
+                    run(&w.update, 1, 1, 1);
+                }
                 if let Some(h) = hybrid {
                     if words[17] != 0 {
                         run(&h.link, 40, 23, 1);
@@ -2341,22 +2615,48 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                     }
                 }
             }
-            Role::Air | Role::Alpha => {
-                run(&pass.air, views.size[0].div_ceil(8), views.size[1].div_ceil(8), views.slices.div_ceil(2))
-            }
+            Role::Air | Role::Alpha => run(
+                &pass.air,
+                views.size[0].div_ceil(8),
+                views.size[1].div_ceil(8),
+                views.slices.div_ceil(2),
+            ),
             Role::Resolve => {
                 if constant == 0.0 {
-                    run(pass.world.as_ref().map_or(&pass.place, |w| &w.place), 8, 9, 1);
-                    if let Some(w) = &pass.world { run(&w.update, 1, 1, 1); }
-                    if let Some(compact) = &pass.compact { run(compact, 1, 1, 1); }
+                    run(
+                        pass.world.as_ref().map_or(&pass.place, |w| &w.place),
+                        8,
+                        9,
+                        1,
+                    );
+                    if let Some(w) = &pass.world {
+                        run(&w.update, 1, 1, 1);
+                    }
+                    if let Some(compact) = &pass.compact {
+                        run(compact, 1, 1, 1);
+                    }
                     if let Some(fast) = perf {
-                        run(&fast.gather, fast.probes.div_ceil(16), (fast.probes * 9 / 16).div_ceil(8), 1);
-                    } else if words[38] != 0 { run(&pass.gather, 5, 6, 1); } else { run(&pass.gather, 10, 12, 1); }
+                        run(
+                            &fast.gather,
+                            fast.probes.div_ceil(16),
+                            (fast.probes * 9 / 16).div_ceil(8),
+                            1,
+                        );
+                    } else if words[38] != 0 {
+                        run(&pass.gather, 5, 6, 1);
+                    } else {
+                        run(&pass.gather, 10, 12, 1);
+                    }
                     if let Some(h) = hybrid.filter(|_| words[17] != 0) {
                         run(&h.trace, 10, 6, 1);
                     }
                 }
-                run(perf.map_or(&pass.raise, |p| &p.raise), views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
+                run(
+                    perf.map_or(&pass.raise, |p| &p.raise),
+                    views.size[0].div_ceil(8),
+                    views.size[1].div_ceil(8),
+                    1,
+                );
                 if let Some(h) = hybrid {
                     if words[17] != 0 {
                         run(&h.snapshot, 40, 23, 1);
@@ -2369,9 +2669,20 @@ pub(crate) fn after(list: &HostList, role: Role, views: &Views) -> bool {
                 // The points afresh, from this frame's depth: the diffuse
                 // stand-in makes them later in the frame.
                 run(&pass.place, 8, 9, 1);
-                if let Some(compact) = &pass.compact { run(compact, 1, 1, 1); }
-                if words[38] != 0 { run(&pass.gather, 5, 6, 1); } else { run(&pass.gather, 10, 12, 1); }
-                run(pass.reflect.as_ref().unwrap(), views.size[0].div_ceil(8), views.size[1].div_ceil(8), 1);
+                if let Some(compact) = &pass.compact {
+                    run(compact, 1, 1, 1);
+                }
+                if words[38] != 0 {
+                    run(&pass.gather, 5, 6, 1);
+                } else {
+                    run(&pass.gather, 10, 12, 1);
+                }
+                run(
+                    pass.reflect.as_ref().unwrap(),
+                    views.size[0].div_ceil(8),
+                    views.size[1].div_ceil(8),
+                    1,
+                );
             }
         }
     }
@@ -2394,12 +2705,27 @@ mod tests {
             ("PLACE\n#define COHERENT_GATHER", s!("place")),
             ("GATHER\n#define COHERENT_GATHER", s!("gather")),
             ("COMPACT_CELLS", s!("compact_cells")),
-            ("GATHER\n#define COHERENT_GATHER\n#define PROBE_Z_CACHE\n#define PERF_PROBES 48", s!("gather")),
-            ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE", s!("raise")),
-            ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 6", s!("raise")),
-            ("RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 8", s!("raise")),
+            (
+                "GATHER\n#define COHERENT_GATHER\n#define PROBE_Z_CACHE\n#define PERF_PROBES 48",
+                s!("gather"),
+            ),
+            (
+                "RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE",
+                s!("raise"),
+            ),
+            (
+                "RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 6",
+                s!("raise"),
+            ),
+            (
+                "RAISE\n#define PROBE_Z_CACHE\n#define FAST_RESOLVE\n#define AO_TAPS 8",
+                s!("raise"),
+            ),
             ("KEEP\n#define WORLD_CACHE", s!("keep")),
-            ("PLACE\n#define WORLD_CACHE\n#define COHERENT_GATHER", s!("place")),
+            (
+                "PLACE\n#define WORLD_CACHE\n#define COHERENT_GATHER",
+                s!("place"),
+            ),
             ("WORLD_UPDATE", s!("world_update")),
             ("WORLD_REFLECT", s!("world_reflect")),
             ("BOUND\n#define WORLD_BOUND", s!("bound_light")),
@@ -2414,7 +2740,11 @@ mod tests {
             ("BOUND", s!("bound_light")),
         ];
         for (part, entry) in passes {
-            let code = crate::host::compile(&format!("#define {part}\n#define FLOOR 0.55\n{SOURCE}"), entry, s!("cs_5_1"));
+            let code = crate::host::compile(
+                &format!("#define {part}\n#define FLOOR 0.55\n{SOURCE}"),
+                entry,
+                s!("cs_5_1"),
+            );
             assert!(code.is_ok(), "{part}: {:?}", code.err());
         }
     }
@@ -2422,25 +2752,38 @@ mod tests {
     #[test]
     fn history_camera_words_reject_bad_views_and_keep_frame_tags() {
         let camera = crate::dlssfg::Camera {
-            matrix: [[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0],[2.0,3.0,4.0,1.0]],
+            matrix: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [2.0, 3.0, 4.0, 1.0],
+            ],
             near: 0.1,
             far: 1000.0,
             fov_degrees: 60.0,
-            aspect: 16.0/9.0,
+            aspect: 16.0 / 9.0,
         };
         let mut words = [0u32; WORDS];
-        camera_words(&mut words, [1920,1080], 0x1_0000_0002, Some(camera));
-        assert_eq!(&words[15..18], &[2,1,1]);
+        camera_words(&mut words, [1920, 1080], 0x1_0000_0002, Some(camera));
+        assert_eq!(&words[15..18], &[2, 1, 1]);
         assert_eq!(f32::from_bits(words[30]), -1.0);
         assert_eq!(f32::from_bits(words[32]), 2.0);
         assert_eq!(f32::from_bits(words[36]), 1000.0);
-        camera_words(&mut words, [1024,1024], 3, Some(camera));
+        camera_words(&mut words, [1024, 1024], 3, Some(camera));
         assert_eq!(words[17], 0);
-        camera_words(&mut words, [1920,1080], 3, Some(crate::dlssfg::Camera { near: f32::NAN, ..camera }));
+        camera_words(
+            &mut words,
+            [1920, 1080],
+            3,
+            Some(crate::dlssfg::Camera {
+                near: f32::NAN,
+                ..camera
+            }),
+        );
         assert_eq!(words[17], 0);
-        camera_words(&mut words, [1920,1080], 0, Some(camera));
+        camera_words(&mut words, [1920, 1080], 0, Some(camera));
         assert_eq!(words[17], 0);
-        camera_words(&mut words, [1920,1080], 4, None);
+        camera_words(&mut words, [1920, 1080], 4, None);
         assert_eq!(words[17], 0);
     }
 
@@ -2464,7 +2807,10 @@ mod tests {
         let cap_far = air * (room + (seen_luma - room) * 1.0);
         assert!((cap_near - air * seen_luma).abs() < 1e-6);
         assert!((cap_far - air * seen_luma).abs() < 1e-6);
-        assert!(cap_near < 0.02, "cap_near {cap_near} should not blow out to menu level");
+        assert!(
+            cap_near < 0.02,
+            "cap_near {cap_near} should not blow out to menu level"
+        );
 
         // A dark room, looking towards a bright window.
         let r_luma = dot_luma([0.03, 0.03, 0.03]);
@@ -2497,8 +2843,13 @@ mod tests {
         let image = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_UINT,
-            Width: 1280, Height: 720, DepthOrArraySize: 1,
-            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Width: 1280,
+            Height: 720,
+            DepthOrArraySize: 1,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             ..Default::default()
         };
         assert!(neutral_image(Role::Resolve, &image));
@@ -2507,14 +2858,22 @@ mod tests {
         }
         for bad in [
             D3D12_RESOURCE_DESC { Width: 0, ..image },
-            D3D12_RESOURCE_DESC { DepthOrArraySize: 2, ..image },
-            D3D12_RESOURCE_DESC { Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R11G11B10_FLOAT, ..image },
-            D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, ..image },
+            D3D12_RESOURCE_DESC {
+                DepthOrArraySize: 2,
+                ..image
+            },
+            D3D12_RESOURCE_DESC {
+                Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R11G11B10_FLOAT,
+                ..image
+            },
+            D3D12_RESOURCE_DESC {
+                Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+                ..image
+            },
         ] {
             assert!(!neutral_image(Role::Resolve, &bad));
         }
     }
-
 
     #[test]
     fn v100_ambient_pipeline_test() {
@@ -2522,9 +2881,21 @@ mod tests {
             eprintln!("no host GPU; skipping hardware-only ambient pipeline test");
             return;
         }
-        assert!(build().is_some(), "ambient fallback full Pass must compile on host GPU");
-        assert_eq!(role(b"xxxxCS_ScreenProbes_TemporalResolve.pdb"), Some(Role::Resolve));
-        assert_eq!(role(b"xxxxCS_CacheScreenSpaceRadiance.pdb"), Some(Role::Radiance));
-        assert_eq!(role(b"xxxxCS_AccumulateLocalLightInscatteringVolume.pdb"), Some(Role::Air));
+        assert!(
+            build().is_some(),
+            "ambient fallback full Pass must compile on host GPU"
+        );
+        assert_eq!(
+            role(b"xxxxCS_ScreenProbes_TemporalResolve.pdb"),
+            Some(Role::Resolve)
+        );
+        assert_eq!(
+            role(b"xxxxCS_CacheScreenSpaceRadiance.pdb"),
+            Some(Role::Radiance)
+        );
+        assert_eq!(
+            role(b"xxxxCS_AccumulateLocalLightInscatteringVolume.pdb"),
+            Some(Role::Air)
+        );
     }
 }

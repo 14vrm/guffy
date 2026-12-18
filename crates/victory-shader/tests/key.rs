@@ -1,6 +1,6 @@
 //! Structural, completeness and determinism gates for the translation key.
-use victory_shader::emit::{self, key::*};
 use std::{fs, path::Path, process::Command};
+use victory_shader::emit::{self, key::*};
 
 fn fixture() -> (String, Vec<String>) {
     let mut header = format!("format 1\nsources {SOURCES_DIGEST}\n");
@@ -41,7 +41,10 @@ fn manifest_damage_holds_for_nothing() {
     let (header, files) = fixture();
     let (text, packed, ids) = assemble(&header, &files).unwrap();
     let table = Manifest::parse(&text, &packed, &ids).unwrap();
-    assert_eq!(table.expected(4, &[1; 32], Covered::Base), Some(Expected::Digest(6)));
+    assert_eq!(
+        table.expected(4, &[1; 32], Covered::Base),
+        Some(Expected::Digest(6))
+    );
     assert_eq!(
         table.expected(0, &[1; 32], Covered::Quad),
         Some(Expected::TranslationError)
@@ -52,8 +55,14 @@ fn manifest_damage_holds_for_nothing() {
     assert_eq!(table.expected(0, &collision, Covered::Base), None);
     let p = &table.profiles[0];
     assert_eq!(table.profile_for("stale", &p.signature, &p.settings), None);
-    assert_eq!(table.profile_for(SOURCES_DIGEST, &p.signature, "stale"), None);
-    assert_eq!(table.profile_for(SOURCES_DIGEST, &p.signature, &p.settings), Some(0));
+    assert_eq!(
+        table.profile_for(SOURCES_DIGEST, &p.signature, "stale"),
+        None
+    );
+    assert_eq!(
+        table.profile_for(SOURCES_DIGEST, &p.signature, &p.settings),
+        Some(0)
+    );
     for broken in [
         header.replace("format 1", "format 2"),
         header.replace("programs 2", "programs 4294967296"),
@@ -96,7 +105,12 @@ fn manifest_damage_holds_for_nothing() {
             bytes[at..at + 8].fill(0)
         }
         let mut h = blake3::Hasher::new();
-        for v in [b"vodka translation table\0".as_slice(), header.as_bytes(), &bytes, &ids] {
+        for v in [
+            b"vodka translation table\0".as_slice(),
+            header.as_bytes(),
+            &bytes,
+            &ids,
+        ] {
             h.update(v);
         }
         let malformed = format!("{header}table {}\n", h.finalize().to_hex());
@@ -116,7 +130,11 @@ fn all_sources() -> Vec<(String, String)> {
                 continue;
             }
             result.push((
-                path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/"),
+                path.strip_prefix(root)
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .replace('\\', "/"),
                 fs::read_to_string(path).unwrap(),
             ));
         }
@@ -129,7 +147,11 @@ fn all_sources() -> Vec<(String, String)> {
 fn sources_digest_covers_every_file() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut entries = all_sources();
-    assert!(entries.iter().any(|(p, _)| p.starts_with("src/emit/by_hash/")));
+    assert!(
+        entries
+            .iter()
+            .any(|(p, _)| p.starts_with("src/emit/by_hash/"))
+    );
     assert!(entries.iter().any(|(p, _)| p == "src/emit/sites/table.rs"));
     for p in [
         "Cargo.toml",
@@ -156,7 +178,11 @@ fn sources_digest_covers_every_file() {
 
 fn child(test: &str, mode: &str, env: Option<(&str, &std::ffi::OsStr)>) -> String {
     let mut cmd = Command::new(std::env::current_exe().unwrap());
-    for name in victory_shader::SWITCHES.iter().chain(LATER_SWITCHES).chain(EMULATION) {
+    for name in victory_shader::SWITCHES
+        .iter()
+        .chain(LATER_SWITCHES)
+        .chain(EMULATION)
+    {
         cmd.env_remove(name);
     }
     if let Some((name, value)) = env {
@@ -209,7 +235,10 @@ fn every_setter_moves_settings_and_generation() {
         ..Default::default()
     }));
     let s = emit::effective_settings();
-    assert_eq!(emit::with_promote_cbvs_disabled(emit::effective_settings), s);
+    assert_eq!(
+        emit::with_promote_cbvs_disabled(emit::effective_settings),
+        s
+    );
     assert!(!s.wave32);
     println!("signature {}", hex(&emit::signature_of(&s)));
 }
@@ -235,11 +264,20 @@ fn each_later_switch_when_set_changes_signature() {
     {
         use std::os::windows::ffi::OsStringExt;
         let value = std::ffi::OsString::from_wide(&[0xd800]);
-        assert_ne!(clean, child(test, "custom", Some(("VICTORY_HOST_FLOAT", &value))));
+        assert_ne!(
+            clean,
+            child(test, "custom", Some(("VICTORY_HOST_FLOAT", &value)))
+        );
     }
     let path = std::env::temp_dir().join(format!("profiles-{}.txt", std::process::id()));
     let spec = format!("@{}", path.display());
-    let read = || child(test, "custom", Some(("VICTORY_SHADER_PROFILES", spec.as_ref())));
+    let read = || {
+        child(
+            test,
+            "custom",
+            Some(("VICTORY_SHADER_PROFILES", spec.as_ref())),
+        )
+    };
     fs::write(&path, "*=standard").unwrap();
     let first = read();
     fs::write(&path, "*=balanced").unwrap();
@@ -278,7 +316,9 @@ fn signature_separates_real_differences() {
         no_live_quads
     );
     macro_rules! bump {($($field:ident),*)=>{$({let mut t=s.clone();t.$field^=1;different(t);})*}}
-    bump!(max_wave, float_bits, view_heap, view_title, loop_limit, shader_opt);
+    bump!(
+        max_wave, float_bits, view_heap, view_title, loop_limit, shader_opt
+    );
     for field in 0..6 {
         let mut t = s.clone();
         match field {
@@ -342,28 +382,103 @@ use Class::*;
 // Count each declaration, including function-local caches and thread locals.
 // Classify by use, independently of whether a setting happens to be on today.
 const GLOBALS: &[(&str, &str, &str, Class)] = &[
-    ("emit/lower.rs", "module", "EMULATE_BARYCENTRICS", LegacyKey("no_barycentrics()")),
-    ("emit/lower.rs", "module", "HOST_MIN_WAVE", LegacyKey("wave64_only")),
-    ("emit/lower.rs", "module", "PS_KEEP_WATERFALL_DEFAULT", LegacyKey("ps_keep_waterfall_enabled()")),
-    ("emit/lower.rs", "ps_color_scale", "SET", EnvCache("VICTORY_PS_COLOR_SCALE")),
+    (
+        "emit/lower.rs",
+        "module",
+        "EMULATE_BARYCENTRICS",
+        LegacyKey("no_barycentrics()"),
+    ),
+    (
+        "emit/lower.rs",
+        "module",
+        "HOST_MIN_WAVE",
+        LegacyKey("wave64_only"),
+    ),
+    (
+        "emit/lower.rs",
+        "module",
+        "PS_KEEP_WATERFALL_DEFAULT",
+        LegacyKey("ps_keep_waterfall_enabled()"),
+    ),
+    (
+        "emit/lower.rs",
+        "ps_color_scale",
+        "SET",
+        EnvCache("VICTORY_PS_COLOR_SCALE"),
+    ),
     ("emit/lower.rs", "tls", "MESH_DEPTH_PACK", ThreadScope),
     ("emit/lower.rs", "tls", "MESH_FUSED_INDEX", ThreadScope),
     ("emit/lower.rs", "tls", "MESH_INDEX_ONLY", ThreadScope),
     ("emit/lower.rs", "tls", "MESH_OUTPUT_MASK", ThreadScope),
     ("emit/lower.rs", "tls", "MESH_VS", ThreadScope),
     ("emit/lower.rs", "tls", "MESH_VS_INDEXED", ThreadScope),
-    ("emit/mod.rs", "global_mesh_emulation", "ENV", EnvCache("VICTORY_MESH_EMULATION")),
-    ("emit/mod.rs", "join_edges", "ON", EnvCache("VICTORY_JOIN_EDGES")),
-    ("emit/mod.rs", "loop_exit", "ON", EnvCache("VICTORY_LOOP_EXIT")),
-    ("emit/mod.rs", "module", "AMD_NO_MESH", LegacyKey("no_live_quads")),
-    ("emit/mod.rs", "module", "MESH_EMULATION", LegacyKey("global_mesh_emulation()")),
-    ("emit/mod.rs", "module", "NO_BARYCENTRICS", LegacyKey("no_barycentrics()")),
-    ("emit/mod.rs", "no_barycentrics", "ENV", EnvCache("VICTORY_NO_BARYCENTRICS")),
-    ("emit/mod.rs", "no_live_quads_read", "ASKED", EnvCache("VICTORY_NO_LIVE_QUADS")),
+    (
+        "emit/mod.rs",
+        "global_mesh_emulation",
+        "ENV",
+        EnvCache("VICTORY_MESH_EMULATION"),
+    ),
+    (
+        "emit/mod.rs",
+        "join_edges",
+        "ON",
+        EnvCache("VICTORY_JOIN_EDGES"),
+    ),
+    (
+        "emit/mod.rs",
+        "loop_exit",
+        "ON",
+        EnvCache("VICTORY_LOOP_EXIT"),
+    ),
+    (
+        "emit/mod.rs",
+        "module",
+        "AMD_NO_MESH",
+        LegacyKey("no_live_quads"),
+    ),
+    (
+        "emit/mod.rs",
+        "module",
+        "MESH_EMULATION",
+        LegacyKey("global_mesh_emulation()"),
+    ),
+    (
+        "emit/mod.rs",
+        "module",
+        "NO_BARYCENTRICS",
+        LegacyKey("no_barycentrics()"),
+    ),
+    (
+        "emit/mod.rs",
+        "no_barycentrics",
+        "ENV",
+        EnvCache("VICTORY_NO_BARYCENTRICS"),
+    ),
+    (
+        "emit/mod.rs",
+        "no_live_quads_read",
+        "ASKED",
+        EnvCache("VICTORY_NO_LIVE_QUADS"),
+    ),
     ("emit/mod.rs", "on_wine", "WINE", Setting("wine")),
-    ("emit/mod.rs", "shore_mul_enabled", "ASKED", EnvCache("VICTORY_SHORE_MUL")),
-    ("emit/sites.rs", "module", "HOST_NO_RT", LegacyKey("sites::missed()")),
-    ("emit/abi.rs", "unified", "ON", EnvCache("VICTORY_UNIFIED_ABI_PLANNER")),
+    (
+        "emit/mod.rs",
+        "shore_mul_enabled",
+        "ASKED",
+        EnvCache("VICTORY_SHORE_MUL"),
+    ),
+    (
+        "emit/sites.rs",
+        "module",
+        "HOST_NO_RT",
+        LegacyKey("sites::missed()"),
+    ),
+    (
+        "emit/abi.rs",
+        "unified",
+        "ON",
+        EnvCache("VICTORY_UNIFIED_ABI_PLANNER"),
+    ),
     (
         "emit/abi.rs",
         "promote_samplers",
@@ -376,9 +491,24 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "ON",
         EnvCache("VICTORY_PROMOTE_TABLE_UAVS"),
     ),
-    ("emit/abi.rs", "bundle_mode", "MODE", EnvCache("VICTORY_BUNDLE_TABLE_SRVS")),
-    ("emit/bitcode/loops.rs", "on", "ON", EnvCache("VICTORY_LOOP_SHAPE")),
-    ("emit/bitcode/loops.rs", "off", "OFF", EnvCache("VICTORY_LOOP_SHAPE_OFF")),
+    (
+        "emit/abi.rs",
+        "bundle_mode",
+        "MODE",
+        EnvCache("VICTORY_BUNDLE_TABLE_SRVS"),
+    ),
+    (
+        "emit/bitcode/loops.rs",
+        "on",
+        "ON",
+        EnvCache("VICTORY_LOOP_SHAPE"),
+    ),
+    (
+        "emit/bitcode/loops.rs",
+        "off",
+        "OFF",
+        EnvCache("VICTORY_LOOP_SHAPE_OFF"),
+    ),
     (
         "emit/bitcode/opt/guarded.rs",
         "lighting_gates_enabled",
@@ -427,14 +557,24 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "ON",
         EnvCache("VICTORY_WAVE32_INTRINSICS"),
     ),
-    ("emit/bitcode/opt.rs", "gfx_reg_opt", "ON", EnvCache("VICTORY_GFX_REG_OPT")),
+    (
+        "emit/bitcode/opt.rs",
+        "gfx_reg_opt",
+        "ON",
+        EnvCache("VICTORY_GFX_REG_OPT"),
+    ),
     (
         "emit/bitcode/opt.rs",
         "wave_uniform_opt",
         "ON",
         EnvCache("VICTORY_WAVE_UNIFORM_OPT"),
     ),
-    ("emit/bitcode/opt.rs", "current", "TABLE", EnvCache("VICTORY_ADA_FEEDBACK")),
+    (
+        "emit/bitcode/opt.rs",
+        "current",
+        "TABLE",
+        EnvCache("VICTORY_ADA_FEEDBACK"),
+    ),
     (
         "emit/bitcode/opt.rs",
         "optimise_with_profile_and_branches",
@@ -495,7 +635,12 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "ON",
         EnvCache("VICTORY_BINDLESS_WIDE"),
     ),
-    ("emit/by_hash.rs", "sun_tile_pack", "ON", EnvCache("VICTORY_SUN_TILE_PACK")),
+    (
+        "emit/by_hash.rs",
+        "sun_tile_pack",
+        "ON",
+        EnvCache("VICTORY_SUN_TILE_PACK"),
+    ),
     (
         "emit/by_hash.rs",
         "water_taps_enabled",
@@ -553,11 +698,21 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
     ("emit/lower.rs", "tls", "LINK_PIXEL", ThreadScope),
     ("emit/lower.rs", "tls", "SPLIT_JOINS", ThreadScope),
     ("emit/lower.rs", "tls", "LIVE_QUADS", ThreadScope),
-    ("emit/lower.rs", "module", "HOST_MAX_WAVE", Setting("max_wave")),
+    (
+        "emit/lower.rs",
+        "module",
+        "HOST_MAX_WAVE",
+        Setting("max_wave"),
+    ),
     ("emit/lower.rs", "module", "HOST_NVIDIA", Setting("nvidia")),
     ("emit/lower.rs", "module", "HOST_IS_AMD", Setting("amd")),
     ("emit/lower.rs", "module", "HOST_RDNA2", Setting("rdna2")),
-    ("emit/lower.rs", "host_float_bits", "ASKED", EnvCache("VICTORY_HOST_FLOAT")),
+    (
+        "emit/lower.rs",
+        "host_float_bits",
+        "ASKED",
+        EnvCache("VICTORY_HOST_FLOAT"),
+    ),
     ("emit/lower.rs", "tls", "NEEDS", ThreadScope),
     ("emit/lower.rs", "tls", "CONSOLE_BRANCHES", ThreadScope),
     ("emit/lower.rs", "tls", "LOCAL_WAVES", ThreadScope),
@@ -623,7 +778,12 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "MODE",
         EnvCache("VICTORY_PROMOTE_CBVS"),
     ),
-    ("emit/lower.rs", "valu_op", "LOCAL", EnvCache("VICTORY_LOCAL_LANE_READS")),
+    (
+        "emit/lower.rs",
+        "valu_op",
+        "LOCAL",
+        EnvCache("VICTORY_LOCAL_LANE_READS"),
+    ),
     (
         "emit/meshexact.rs",
         "mesh_exact_setting",
@@ -634,11 +794,31 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
     ("emit/meshexact.rs", "module", "CLASSES", Diagnostics),
     ("emit/meshexact.rs", "module", "SHAPES", Diagnostics),
     ("emit/meshexact.rs", "module", "MISMATCHED", Diagnostics),
-    ("emit/mod.rs", "loop_limit", "LIMIT", EnvCache("VICTORY_SHADER_LOOP_LIMIT")),
-    ("emit/mod.rs", "loop_report", "ON", EnvCache("VICTORY_LOOP_REPORT")),
+    (
+        "emit/mod.rs",
+        "loop_limit",
+        "LIMIT",
+        EnvCache("VICTORY_SHADER_LOOP_LIMIT"),
+    ),
+    (
+        "emit/mod.rs",
+        "loop_report",
+        "ON",
+        EnvCache("VICTORY_LOOP_REPORT"),
+    ),
     ("emit/mod.rs", "module", "RX_9000", Setting("rx9000")),
-    ("emit/mod.rs", "shader_opt", "PASSES", EnvCache("VICTORY_SHADER_OPT")),
-    ("emit/mod.rs", "kills_go_on_read", "ASKED", EnvCache("VICTORY_KILLS_GO_ON")),
+    (
+        "emit/mod.rs",
+        "shader_opt",
+        "PASSES",
+        EnvCache("VICTORY_SHADER_OPT"),
+    ),
+    (
+        "emit/mod.rs",
+        "kills_go_on_read",
+        "ASKED",
+        EnvCache("VICTORY_KILLS_GO_ON"),
+    ),
     ("emit/mod.rs", "tls", "FELL_BACK", ThreadScope),
     ("emit/mod.rs", "kept_text", "KEPT", Memo),
     (
@@ -654,8 +834,18 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "POLICY",
         EnvCache("VICTORY_HEAP_NONUNIFORM"),
     ),
-    ("emit/shader.rs", "module", "VIEW_LIMIT", Setting("view_heap")),
-    ("emit/shader.rs", "module", "TITLE_LIMIT", Setting("view_title")),
+    (
+        "emit/shader.rs",
+        "module",
+        "VIEW_LIMIT",
+        Setting("view_heap"),
+    ),
+    (
+        "emit/shader.rs",
+        "module",
+        "TITLE_LIMIT",
+        Setting("view_title"),
+    ),
     (
         "emit/shader.rs",
         "early_depth_recover",
@@ -667,7 +857,12 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
     ("ir.rs", "tls", "STILL_WIDE", ThreadScope),
     ("ir.rs", "tls", "LOOPS_OPEN", ThreadScope),
     ("ir.rs", "tls", "GONE", ThreadScope),
-    ("lib.rs", "paired_shadows", "ENABLED", EnvCache("VICTORY_PAIRED_SHADOWS")),
+    (
+        "lib.rs",
+        "paired_shadows",
+        "ENABLED",
+        EnvCache("VICTORY_PAIRED_SHADOWS"),
+    ),
     ("structure.rs", "tls", "LIVE_QUADS", ThreadScope),
 ];
 
@@ -734,7 +929,10 @@ fn literal_switches_are_classified() {
                         classified(path, literal)
                             || matches!(
                                 (path, literal),
-                                ("emit/key.rs", "VICTORY_SHADER_RELEASE" | "VICTORY_SHADER_SOURCES_DIGEST")
+                                (
+                                    "emit/key.rs",
+                                    "VICTORY_SHADER_RELEASE" | "VICTORY_SHADER_SOURCES_DIGEST"
+                                )
                             ),
                         "{path}: {literal}"
                     );
@@ -820,15 +1018,22 @@ fn globals_are_registered() {
             {
                 continue;
             }
-            let item = if line.starts_with(' ') { scope } else { "module" };
+            let item = if line.starts_with(' ') {
+                scope
+            } else {
+                "module"
+            };
             let idx = registered
                 .iter()
                 .position(|(p, f, n, _)| (*p, *f, *n) == (path, item, name))
                 .unwrap_or_else(|| panic!("unregistered global {path}:{item}:{name}"));
             match registered.swap_remove(idx).3 {
-                Setting(field) => assert!(include_str!("../src/emit/key.rs").contains(&format!("pub {field}:"))),
+                Setting(field) => {
+                    assert!(include_str!("../src/emit/key.rs").contains(&format!("pub {field}:")))
+                }
                 EnvCache(switch) => assert!(
-                    classified(path, switch) && lines[i..].iter().take(14).any(|l| l.contains(switch)),
+                    classified(path, switch)
+                        && lines[i..].iter().take(14).any(|l| l.contains(switch)),
                     "{path} {name} {switch}"
                 ),
                 ThreadScope => assert_eq!(item, "tls"),

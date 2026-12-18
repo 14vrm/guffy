@@ -759,9 +759,7 @@ pub fn XTaskQueueTerminate(
         let mut term = lock(&accounting.term);
         term.terminated = true;
         accounting.terminated.store(true, Ordering::Release);
-        if !wait
-            && let Some(cb) = term_cb.take()
-        {
+        if !wait && let Some(cb) = term_cb.take() {
             term.pending_callbacks.push(cb);
         }
         accounting.term_cv.notify_all();
@@ -1251,7 +1249,11 @@ impl Call {
             address: self.caller,
             queue,
             routine: self.routine,
-            work: if state.consumed { None } else { state.work.take() },
+            work: if state.consumed {
+                None
+            } else {
+                state.work.take()
+            },
         }
     }
 }
@@ -1462,7 +1464,9 @@ fn spawn_pending_with(
             // finishes, and the runtime checked the buffer's size.
             OP_GET_RESULT => unsafe {
                 let bytes = lock(&*state);
-                data.buffer.cast::<u8>().copy_from(bytes.as_ptr(), bytes.len());
+                data.buffer
+                    .cast::<u8>()
+                    .copy_from(bytes.as_ptr(), bytes.len());
             },
             _ => {}
         }
@@ -2046,8 +2050,20 @@ mod tests {
         block.context = std::ptr::from_ref(&probe).cast_mut().cast();
         block.callback = Some(completed);
         let null = std::ptr::null();
-        assert_eq!(XTaskQueueTerminate(block.queue, true, std::ptr::null_mut(), None), S_OK);
-        assert_eq!(XAsyncBegin(&mut block, std::ptr::null_mut(), null, null.cast(), Some(provider)), S_OK);
+        assert_eq!(
+            XTaskQueueTerminate(block.queue, true, std::ptr::null_mut(), None),
+            S_OK
+        );
+        assert_eq!(
+            XAsyncBegin(
+                &mut block,
+                std::ptr::null_mut(),
+                null,
+                null.cast(),
+                Some(provider)
+            ),
+            S_OK
+        );
         XAsyncComplete(&mut block, S_OK, 0);
         assert_eq!(probe.alive.load(Ordering::Relaxed), 1);
         assert!(probe.queue.upgrade().is_none());
@@ -2075,7 +2091,11 @@ mod tests {
         extern "system" fn delayed_cb(ctx: *mut c_void, canceled: bool) {
             // SAFETY: `Ctx` outlives `XTaskQueueTerminate(wait=true)`.
             let ctx = unsafe { &*ctx.cast::<Ctx>() };
-            lock(&ctx.events).push(if canceled { "delayed_canceled" } else { "delayed_ran" });
+            lock(&ctx.events).push(if canceled {
+                "delayed_canceled"
+            } else {
+                "delayed_ran"
+            });
         }
         extern "system" fn term_cb(ctx: *mut c_void) {
             // SAFETY: `Ctx` outlives `XTaskQueueTerminate(wait=true)`.
@@ -2125,7 +2145,8 @@ mod tests {
                 // Re-entrantly querying status and attempting completion inside OP_CLEANUP
                 // must neither deadlock nor observe a prematurely published terminal status.
                 let st = XAsyncGetStatus(data.block, false);
-                gate.saw_status_in_cleanup.store(st as u32 as usize, Ordering::Release);
+                gate.saw_status_in_cleanup
+                    .store(st as u32 as usize, Ordering::Release);
                 XAsyncComplete(data.block, E_INVALIDARG, 0);
                 if let Some(tx) = lock(&gate.in_cleanup_tx).take() {
                     let _ = tx.send(());
@@ -2159,7 +2180,13 @@ mod tests {
             let raw_gate = (&*gate as *const CleanupGate).cast_mut().cast();
 
             assert_eq!(
-                XAsyncBegin(&mut *block, raw_gate, std::ptr::null(), std::ptr::null(), Some(gated_provider)),
+                XAsyncBegin(
+                    &mut *block,
+                    raw_gate,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    Some(gated_provider)
+                ),
                 S_OK
             );
 
@@ -2187,13 +2214,22 @@ mod tests {
 
             release_tx.send(()).unwrap();
             let got = waiter_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-            assert_eq!(got, terminal, "wait=true must observe exact terminal status");
+            assert_eq!(
+                got, terminal,
+                "wait=true must observe exact terminal status"
+            );
             waiter.join().unwrap();
             completer.join().unwrap();
 
             // Immediately reusing the same AsyncBlock address after wait=true returns must succeed.
             assert_eq!(
-                XAsyncBegin(&mut *block, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), Some(noop_provider)),
+                XAsyncBegin(
+                    &mut *block,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    Some(noop_provider)
+                ),
                 S_OK
             );
             XAsyncComplete(&mut *block, S_OK, 0);
@@ -2218,7 +2254,13 @@ mod tests {
                 internal: [0; 4],
             });
             assert_eq!(
-                XAsyncBegin(&mut *block, std::ptr::null_mut(), std::ptr::null(), std::ptr::null(), Some(noop_provider)),
+                XAsyncBegin(
+                    &mut *block,
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    Some(noop_provider)
+                ),
                 S_OK
             );
 
@@ -2232,7 +2274,10 @@ mod tests {
             barrier.wait();
             let hr = XAsyncGetStatus(&mut *block, true);
             completer.join().unwrap();
-            assert_eq!(hr, terminal, "round {round}: wait=true must never return E_PENDING");
+            assert_eq!(
+                hr, terminal,
+                "round {round}: wait=true must never return E_PENDING"
+            );
         }
         XTaskQueueCloseHandle(q);
     }

@@ -76,7 +76,11 @@ static MODE: AtomicU32 = AtomicU32::new(Mode::Rcas as u32);
 
 /// Asks for a strength, 0 (off) to 1; taken at the next dispatch.
 pub fn ask(strength: f64) {
-    let s = if strength.is_finite() { strength.clamp(0.0, 1.0) as f32 } else { 0.0 };
+    let s = if strength.is_finite() {
+        strength.clamp(0.0, 1.0) as f32
+    } else {
+        0.0
+    };
     ASKED.store(s.to_bits(), Relaxed);
 }
 
@@ -115,7 +119,10 @@ fn rcas_tile_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let on = rcas_tile_flag_on(std::env::var_os("VICTORY_SHARPEN_RCAS_TILE").as_deref());
-        tracing::info!(on, "perf: groupshared 10x10-tile linear HDR RCAS (VICTORY_SHARPEN_RCAS_TILE)");
+        tracing::info!(
+            on,
+            "perf: groupshared 10x10-tile linear HDR RCAS (VICTORY_SHARPEN_RCAS_TILE)"
+        );
         on
     })
 }
@@ -146,7 +153,9 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 
 fn give_up(why: String) {
     if GIVEN_UP.set(why.clone()).is_ok() {
-        tracing::warn!("sharpening: DLSS sharpening given up for the run; DLSS's picture is not sharpened: {why}");
+        tracing::warn!(
+            "sharpening: DLSS sharpening given up for the run; DLSS's picture is not sharpened: {why}"
+        );
     }
 }
 
@@ -417,8 +426,12 @@ unsafe impl Sync for Pass {}
 
 fn pass(device: &ID3D12Device) -> Option<&'static Pass> {
     static PASS: OnceLock<Option<Pass>> = OnceLock::new();
-    PASS.get_or_init(|| Pass::new(device).map_err(|e| give_up(format!("its heap or root signature ({e})"))).ok())
-        .as_ref()
+    PASS.get_or_init(|| {
+        Pass::new(device)
+            .map_err(|e| give_up(format!("its heap or root signature ({e})")))
+            .ok()
+    })
+    .as_ref()
 }
 
 impl Pass {
@@ -432,7 +445,10 @@ impl Pass {
             OffsetInDescriptorsFromTableStart: at,
         };
         // t0, then u0.
-        let ranges = [range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0), range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1)];
+        let ranges = [
+            range(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0),
+            range(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1),
+        ];
         let params = [
             crate::host::root_param_constants(0, CONSTANTS),
             D3D12_ROOT_PARAMETER {
@@ -459,14 +475,18 @@ impl Pass {
             let mut blob: Option<windows::Win32::Graphics::Direct3D::ID3DBlob> = None;
             D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None)?;
             let blob = blob.ok_or_else(windows::core::Error::empty)?;
-            let bytes = std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+            let bytes = std::slice::from_raw_parts(
+                blob.GetBufferPointer().cast::<u8>(),
+                blob.GetBufferSize(),
+            );
             let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes)?;
-            let views: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
-                Type: kind,
-                NumDescriptors: VIEWS,
-                Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-                NodeMask: 0,
-            })?;
+            let views: ID3D12DescriptorHeap =
+                device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: kind,
+                    NumDescriptors: VIEWS,
+                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                    NodeMask: 0,
+                })?;
             Ok(Pass {
                 #[cfg(feature = "replay")]
                 signature: bytes.to_vec(),
@@ -476,23 +496,39 @@ impl Pass {
                 views,
                 next: AtomicU32::new(0),
                 root,
-                pipelines: [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()],
+                pipelines: [
+                    OnceLock::new(),
+                    OnceLock::new(),
+                    OnceLock::new(),
+                    OnceLock::new(),
+                ],
                 copy: Mutex::new(None),
             })
         }
     }
 
     /// The pipeline for `(mode, hdr)`.
-    fn pipeline(&self, device: &ID3D12Device, mode: Mode, hdr: bool) -> Option<&ID3D12PipelineState> {
+    fn pipeline(
+        &self,
+        device: &ID3D12Device,
+        mode: Mode,
+        hdr: bool,
+    ) -> Option<&ID3D12PipelineState> {
         self.pipelines[mode.index(hdr)]
             .get_or_init(|| {
                 let made = self.make(device, mode, hdr);
-                made.map_err(|e| give_up(format!("{} pipeline, HDR {hdr} ({e})", mode.label()))).ok()
+                made.map_err(|e| give_up(format!("{} pipeline, HDR {hdr} ({e})", mode.label())))
+                    .ok()
             })
             .as_ref()
     }
 
-    fn make(&self, device: &ID3D12Device, mode: Mode, hdr: bool) -> windows::core::Result<ID3D12PipelineState> {
+    fn make(
+        &self,
+        device: &ID3D12Device,
+        mode: Mode,
+        hdr: bool,
+    ) -> windows::core::Result<ID3D12PipelineState> {
         let tile = mode == Mode::Rcas && hdr && rcas_tile_enabled();
         self.make_with(device, mode, hdr, tile)
     }
@@ -524,14 +560,23 @@ impl Pass {
         unsafe {
             device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                 pRootSignature: std::mem::transmute_copy(&self.root),
-                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                CS: D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: code.as_ptr().cast(),
+                    BytecodeLength: code.len(),
+                },
                 ..Default::default()
             })
         }
     }
 
     /// Our scratch UAV texture matching `desc`'s size and format.
-    fn copy(&self, device: &ID3D12Device, desc: &D3D12_RESOURCE_DESC, mode: Mode, hdr: bool) -> Option<ID3D12Resource> {
+    fn copy(
+        &self,
+        device: &ID3D12Device,
+        desc: &D3D12_RESOURCE_DESC,
+        mode: Mode,
+        hdr: bool,
+    ) -> Option<ID3D12Resource> {
         let mut copy = self.copy.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(c) = copy.as_ref() {
             // SAFETY: a live resource.
@@ -540,12 +585,18 @@ impl Pass {
                 return Some(c.clone());
             }
         }
-        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.DepthOrArraySize != 1 || desc.SampleDesc.Count != 1 {
+        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            || desc.DepthOrArraySize != 1
+            || desc.SampleDesc.Count != 1
+        {
             give_up(format!("the output is no plain 2D texture ({desc:?})"));
             return None;
         }
         if !usable(device, desc.Format) {
-            give_up(format!("the output's format {} cannot be loaded and stored by shaders on this host", desc.Format.0));
+            give_up(format!(
+                "the output's format {} cannot be loaded and stored by shaders on this host",
+                desc.Format.0
+            ));
             return None;
         }
         let made_desc = D3D12_RESOURCE_DESC {
@@ -555,7 +606,10 @@ impl Pass {
             Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
             ..*desc
         };
-        let heap = D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() };
+        let heap = D3D12_HEAP_PROPERTIES {
+            Type: D3D12_HEAP_TYPE_DEFAULT,
+            ..Default::default()
+        };
         let mut made: Option<ID3D12Resource> = None;
         // SAFETY: plain creation of a texture; starts in UAV layout so DLSS can
         // write directly into it before RCAS/CAS sharpens into the title's output.
@@ -572,7 +626,10 @@ impl Pass {
         let made = match (result, made) {
             (Ok(()), Some(t)) => t,
             (result, _) => {
-                give_up(format!("a scratch target ({}x{}, format {}: {result:?})", desc.Width, desc.Height, desc.Format.0));
+                give_up(format!(
+                    "a scratch target ({}x{}, format {}: {result:?})",
+                    desc.Width, desc.Height, desc.Format.0
+                ));
                 return None;
             }
         };
@@ -595,10 +652,17 @@ impl Pass {
 /// Whether shaders on the host can load from `format` and store to it through
 /// a typed unordered access view.
 fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
-    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT { Format: format, ..Default::default() };
+    let mut support = D3D12_FEATURE_DATA_FORMAT_SUPPORT {
+        Format: format,
+        ..Default::default()
+    };
     // SAFETY: a plain query into a struct of its size.
     let asked = unsafe {
-        device.CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, (&raw mut support).cast(), size_of_val(&support) as u32)
+        device.CheckFeatureSupport(
+            D3D12_FEATURE_FORMAT_SUPPORT,
+            (&raw mut support).cast(),
+            size_of_val(&support) as u32,
+        )
     };
     asked.is_ok()
         && support.Support1.0 & D3D12_FORMAT_SUPPORT1_SHADER_LOAD.0 != 0
@@ -611,7 +675,10 @@ fn usable(device: &ID3D12Device, format: DXGI_FORMAT) -> bool {
 /// on the title's output texture. Returns the scratch texture paired with the
 /// captured strength and filter mode so `record_from` always runs with the
 /// exact pipeline validated here.
-pub(crate) fn prepare_dlss_target(output: *mut c_void, hdr: bool) -> Option<(ID3D12Resource, f32, Mode)> {
+pub(crate) fn prepare_dlss_target(
+    output: *mut c_void,
+    hdr: bool,
+) -> Option<(ID3D12Resource, f32, Mode)> {
     LAST_DLSS.store(crate::frame::current().max(1), Relaxed);
     HDR.store(hdr, Relaxed);
     let strength = strength();
@@ -626,7 +693,8 @@ pub(crate) fn prepare_dlss_target(output: *mut c_void, hdr: bool) -> Option<(ID3
     let _pipeline = pass.pipeline(&host.device, mode, hdr)?;
     // SAFETY: a live resource.
     let desc = unsafe { output.GetDesc() };
-    pass.copy(&host.device, &desc, mode, hdr).map(|src| (src, strength, mode))
+    pass.copy(&host.device, &desc, mode, hdr)
+        .map(|src| (src, strength, mode))
 }
 
 /// Runs RCAS or CAS sharpening reading directly from `src` (which DLSS just
@@ -645,14 +713,27 @@ pub(crate) fn record_from(
         return;
     }
     // SAFETY: the host texture of the title's output, alive through this call.
-    let Some(output) = (unsafe { ID3D12Resource::from_raw_borrowed(&output) }) else { return };
-    let Some(host) = crate::host::host() else { return };
-    let Some(pass) = pass(&host.device) else { return };
-    let Some(pipeline) = pass.pipeline(&host.device, mode, hdr) else { return };
+    let Some(output) = (unsafe { ID3D12Resource::from_raw_borrowed(&output) }) else {
+        return;
+    };
+    let Some(host) = crate::host::host() else {
+        return;
+    };
+    let Some(pass) = pass(&host.device) else {
+        return;
+    };
+    let Some(pipeline) = pass.pipeline(&host.device, mode, hdr) else {
+        return;
+    };
     // SAFETY: a live resource.
     let desc = unsafe { output.GetDesc() };
     let (width, height) = (desc.Width as u32, desc.Height);
-    let params = Params { width, height, strength, _pad: 0 };
+    let params = Params {
+        width,
+        height,
+        strength,
+        _pad: 0,
+    };
     let slot = pass.next.fetch_add(1, Relaxed) % (VIEWS / 2) * 2;
     #[cfg(feature = "replay")]
     let live = if mode == Mode::Rcas && hdr && !rcas_tile_enabled() {
@@ -668,14 +749,20 @@ pub(crate) fn record_from(
     } else {
         None
     };
-    let [src_to_srv, src_to_uav] = crate::barriers::around(src, FIRST, LAYOUT_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE);
+    let [src_to_srv, src_to_uav] =
+        crate::barriers::around(src, FIRST, LAYOUT_UNORDERED_ACCESS, ACCESS_SHADER_RESOURCE);
     let zone_name = match mode {
         Mode::Rcas => "layer: AMD RCAS sharpening of DLSS's picture",
         Mode::Cas => "layer: AMD CAS sharpening of DLSS's picture",
     };
     crate::cardzones::own(list, zone_name);
     #[cfg(feature = "diagnostics")]
-    list.note_op(|| format!("{} sharpening (ours): zero-copy sharpen from DLSS scratch into output", mode.label()));
+    list.note_op(|| {
+        format!(
+            "{} sharpening (ours): zero-copy sharpen from DLSS scratch into output",
+            mode.label()
+        )
+    });
     let l = &list.list;
     // SAFETY: an open list; slots of our heap; `src` kept alive on the list and
     // `output` live; our heap, root signature and pipeline live for the process.
@@ -686,7 +773,14 @@ pub(crate) fn record_from(
             crate::cardzones::own(list, label);
         }
         pass.dispatch(
-            &host.device, l, pipeline, src, output, desc.Format, slot, &params,
+            &host.device,
+            l,
+            pipeline,
+            src,
+            output,
+            desc.Format,
+            slot,
+            &params,
             #[cfg(feature = "replay")]
             None,
         );
@@ -731,34 +825,56 @@ impl Pass {
             ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
             Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
             Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+                Texture2D: D3D12_TEX2D_SRV {
+                    MostDetailedMip: 0,
+                    MipLevels: 1,
+                    ..Default::default()
+                },
             },
         };
         let write = D3D12_UNORDERED_ACCESS_VIEW_DESC {
             Format: format,
             ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
             Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 },
+                Texture2D: D3D12_TEX2D_UAV {
+                    MipSlice: 0,
+                    PlaneSlice: 0,
+                },
             },
         };
         // SAFETY: the caller provides the live resources, slots and open list.
         unsafe {
             device.CreateShaderResourceView(src, Some(&read), cpu(0));
-            crate::shows::wrote(cpu(0), Some(src), "as sharpener's view of DLSS's direct scratch output");
+            crate::shows::wrote(
+                cpu(0),
+                Some(src),
+                "as sharpener's view of DLSS's direct scratch output",
+            );
             device.CreateUnorderedAccessView(output, None::<&ID3D12Resource>, Some(&write), cpu(1));
-            crate::shows::wrote(cpu(1), Some(output), "as sharpener's view of the upscaled picture");
+            crate::shows::wrote(
+                cpu(1),
+                Some(output),
+                "as sharpener's view of the upscaled picture",
+            );
             list.SetDescriptorHeaps(&[Some(self.views.clone())]);
             list.SetComputeRootSignature(&self.root);
             list.SetPipelineState(pipeline);
             list.SetComputeRoot32BitConstants(0, CONSTANTS, std::ptr::from_ref(params).cast(), 0);
-            list.SetComputeRootDescriptorTable(1, D3D12_GPU_DESCRIPTOR_HANDLE {
-                ptr: self.gpu + u64::from(slot * self.step),
-            });
+            list.SetComputeRootDescriptorTable(
+                1,
+                D3D12_GPU_DESCRIPTOR_HANDLE {
+                    ptr: self.gpu + u64::from(slot * self.step),
+                },
+            );
             #[cfg(feature = "replay")]
             if let Some(heap) = timestamps {
                 list.EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, 0);
             }
-            list.Dispatch(params.width.div_ceil(GROUP_DIM), params.height.div_ceil(GROUP_DIM), 1);
+            list.Dispatch(
+                params.width.div_ceil(GROUP_DIM),
+                params.height.div_ceil(GROUP_DIM),
+                1,
+            );
             #[cfg(feature = "replay")]
             if let Some(heap) = timestamps {
                 list.EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, 1);
@@ -777,7 +893,11 @@ pub fn status() -> String {
     }
     match crate::dlss::upscaler() {
         crate::dlss::DLSS if LAST_DLSS.load(Relaxed) != 0 => {
-            let space = if HDR.load(Relaxed) { "linear HDR" } else { "SDR" };
+            let space = if HDR.load(Relaxed) {
+                "linear HDR"
+            } else {
+                "SDR"
+            };
             format!("{} on DLSS's picture ({space}).", mode().label())
         }
         crate::dlss::DLSS => format!("{} on DLSS's picture.", mode().label()),
@@ -799,7 +919,9 @@ pub(crate) fn report(frames: f64) {
         PASSES.swap(0, Relaxed) as f64 / frames,
         strength(),
         MADE.load(Relaxed),
-        GIVEN_UP.get().map_or(String::new(), |why| format!("; given up: {why}")),
+        GIVEN_UP
+            .get()
+            .map_or(String::new(), |why| format!("; given up: {why}")),
     );
 }
 
@@ -815,8 +937,17 @@ mod tests {
             for hdr in [false, true] {
                 let hlsl = source(filter, hdr, false);
                 let bytecode = crate::host::compile(&hlsl, s!("main"), s!("cs_5_1"))
-                    .unwrap_or_else(|e| panic!("{} (hdr={hdr}, tiled=false) failed to compile: {e}", filter.label()));
-                assert!(bytecode.len() > 64, "{} (hdr={hdr}) bytecode unexpectedly tiny", filter.label());
+                    .unwrap_or_else(|e| {
+                        panic!(
+                            "{} (hdr={hdr}, tiled=false) failed to compile: {e}",
+                            filter.label()
+                        )
+                    });
+                assert!(
+                    bytecode.len() > 64,
+                    "{} (hdr={hdr}) bytecode unexpectedly tiny",
+                    filter.label()
+                );
             }
         }
 
@@ -824,29 +955,58 @@ mod tests {
         // cleanly and produces distinct shader bytecode from the default.
         let default_hlsl = source(Mode::Rcas, true, false);
         let tiled_hlsl = source(Mode::Rcas, true, true);
-        assert!(default_hlsl.starts_with("#define SHARPEN_HDR 1\n#define SHARPEN_CAS 0\n#define SHARPEN_RCAS_TILE 0\n"));
-        assert!(tiled_hlsl.starts_with("#define SHARPEN_HDR 1\n#define SHARPEN_CAS 0\n#define SHARPEN_RCAS_TILE 1\n"));
+        assert!(default_hlsl.starts_with(
+            "#define SHARPEN_HDR 1\n#define SHARPEN_CAS 0\n#define SHARPEN_RCAS_TILE 0\n"
+        ));
+        assert!(tiled_hlsl.starts_with(
+            "#define SHARPEN_HDR 1\n#define SHARPEN_CAS 0\n#define SHARPEN_RCAS_TILE 1\n"
+        ));
         let default_bc = crate::host::compile(&default_hlsl, s!("main"), s!("cs_5_1"))
             .expect("default linear HDR RCAS must compile");
         let tiled_bc = crate::host::compile(&tiled_hlsl, s!("main"), s!("cs_5_1"))
             .expect("tiled linear HDR RCAS must compile");
-        assert!(tiled_bc.len() > 64, "tiled linear HDR RCAS bytecode unexpectedly tiny");
-        assert_ne!(default_bc, tiled_bc, "tiled opt-in must emit a distinct groupshared shader");
+        assert!(
+            tiled_bc.len() > 64,
+            "tiled linear HDR RCAS bytecode unexpectedly tiny"
+        );
+        assert_ne!(
+            default_bc, tiled_bc,
+            "tiled opt-in must emit a distinct groupshared shader"
+        );
 
         // SDR RCAS and CAS must stay identical even when tile opt-in is passed.
-        assert_eq!(source(Mode::Rcas, false, true), source(Mode::Rcas, false, false));
-        assert_eq!(source(Mode::Cas, false, true), source(Mode::Cas, false, false));
-        assert_eq!(source(Mode::Cas, true, true), source(Mode::Cas, true, false));
+        assert_eq!(
+            source(Mode::Rcas, false, true),
+            source(Mode::Rcas, false, false)
+        );
+        assert_eq!(
+            source(Mode::Cas, false, true),
+            source(Mode::Cas, false, false)
+        );
+        assert_eq!(
+            source(Mode::Cas, true, true),
+            source(Mode::Cas, true, false)
+        );
     }
 
     #[test]
     fn rcas_tile_switch_defaults_off_and_gates_only_linear_hdr_rcas() {
         assert!(!rcas_tile_flag_on(None));
-        for off in ["", " ", "0", "off", "OFF", "Off", "false", "FALSE", "no", "2", " 0 \r\n", "\toff "] {
-            assert!(!rcas_tile_flag_on(Some(OsStr::new(off))), "{off:?} must keep tiled RCAS off");
+        for off in [
+            "", " ", "0", "off", "OFF", "Off", "false", "FALSE", "no", "2", " 0 \r\n", "\toff ",
+        ] {
+            assert!(
+                !rcas_tile_flag_on(Some(OsStr::new(off))),
+                "{off:?} must keep tiled RCAS off"
+            );
         }
-        for on in ["1", "on", "ON", "On", "true", "TRUE", "True", " 1 ", "\ton\r\n", " true "] {
-            assert!(rcas_tile_flag_on(Some(OsStr::new(on))), "{on:?} must enable tiled RCAS");
+        for on in [
+            "1", "on", "ON", "On", "true", "TRUE", "True", " 1 ", "\ton\r\n", " true ",
+        ] {
+            assert!(
+                rcas_tile_flag_on(Some(OsStr::new(on))),
+                "{on:?} must enable tiled RCAS"
+            );
         }
 
         for mode in [Mode::Rcas, Mode::Cas] {
@@ -922,7 +1082,14 @@ mod tests {
         [t[0] * scale, t[1] * scale, t[2] * scale]
     }
 
-    fn hlsl_rcas(b: [f32; 3], d: [f32; 3], e: [f32; 3], f: [f32; 3], h: [f32; 3], s: f32) -> [f32; 3] {
+    fn hlsl_rcas(
+        b: [f32; 3],
+        d: [f32; 3],
+        e: [f32; 3],
+        f: [f32; 3],
+        h: [f32; 3],
+        s: f32,
+    ) -> [f32; 3] {
         let luma = |c: [f32; 3]| 0.25 * c[0] + 0.5 * c[1] + 0.25 * c[2];
         let (bl, dl, el, fl, hl) = (luma(b), luma(d), luma(e), luma(f), luma(h));
         let mut nz = 0.25 * (bl + dl + fl + hl) - el;
@@ -981,7 +1148,11 @@ mod tests {
                 let idx = y * tex_w + x;
                 let rgb = if idx < special.len() {
                     let v = special[idx];
-                    [v, special[(idx + 5) % special.len()], special[(idx + 11) % special.len()]]
+                    [
+                        v,
+                        special[(idx + 5) % special.len()],
+                        special[(idx + 11) % special.len()],
+                    ]
                 } else if (x ^ y) & 1 == 0 && (x + y) % 5 == 0 {
                     // High-contrast 1px specular impulse to exercise RCAS denoise and peak clamp.
                     [250.0, 0.02, 12.0]
@@ -1031,11 +1202,27 @@ mod tests {
                     for x in 0..width {
                         let (ix, iy) = (x as i32, y as i32);
                         let center = load_clamped(ix, iy);
-                        let b_lin = hlsl_sanitize([load_clamped(ix, iy - 1)[0], load_clamped(ix, iy - 1)[1], load_clamped(ix, iy - 1)[2]]);
-                        let d_lin = hlsl_sanitize([load_clamped(ix - 1, iy)[0], load_clamped(ix - 1, iy)[1], load_clamped(ix - 1, iy)[2]]);
+                        let b_lin = hlsl_sanitize([
+                            load_clamped(ix, iy - 1)[0],
+                            load_clamped(ix, iy - 1)[1],
+                            load_clamped(ix, iy - 1)[2],
+                        ]);
+                        let d_lin = hlsl_sanitize([
+                            load_clamped(ix - 1, iy)[0],
+                            load_clamped(ix - 1, iy)[1],
+                            load_clamped(ix - 1, iy)[2],
+                        ]);
                         let e_lin = hlsl_sanitize([center[0], center[1], center[2]]);
-                        let f_lin = hlsl_sanitize([load_clamped(ix + 1, iy)[0], load_clamped(ix + 1, iy)[1], load_clamped(ix + 1, iy)[2]]);
-                        let h_lin = hlsl_sanitize([load_clamped(ix, iy + 1)[0], load_clamped(ix, iy + 1)[1], load_clamped(ix, iy + 1)[2]]);
+                        let f_lin = hlsl_sanitize([
+                            load_clamped(ix + 1, iy)[0],
+                            load_clamped(ix + 1, iy)[1],
+                            load_clamped(ix + 1, iy)[2],
+                        ]);
+                        let h_lin = hlsl_sanitize([
+                            load_clamped(ix, iy + 1)[0],
+                            load_clamped(ix, iy + 1)[1],
+                            load_clamped(ix, iy + 1)[2],
+                        ]);
 
                         let b = hlsl_to_work_hdr_and_max(b_lin);
                         let d = hlsl_to_work_hdr_and_max(d_lin);
@@ -1078,8 +1265,12 @@ mod tests {
                         for gtid_y in 0..8usize {
                             for gtid_x in 0..8usize {
                                 let gi = gtid_y * 8 + gtid_x;
-                                let center = load_clamped(origin_x + gtid_x as i32, origin_y + gtid_y as i32);
-                                let e_tap = hlsl_to_work_hdr_and_max([center[0], center[1], center[2]]);
+                                let center = load_clamped(
+                                    origin_x + gtid_x as i32,
+                                    origin_y + gtid_y as i32,
+                                );
+                                let e_tap =
+                                    hlsl_to_work_hdr_and_max([center[0], center[1], center[2]]);
                                 centers[gi] = center;
                                 e_taps[gi] = e_tap;
                                 tile[gtid_y + 1][gtid_x + 1] = Some(e_tap);
@@ -1090,9 +1281,17 @@ mod tests {
                                     let is_far = (gi >> 3) & 1;
                                     let lane = gi & 7;
                                     let side = is_far * 9;
-                                    let (tx, ty) = if is_vertical != 0 { (side, lane + 1) } else { (lane + 1, side) };
-                                    let halo = load_clamped(origin_x + tx as i32 - 1, origin_y + ty as i32 - 1);
-                                    tile[ty][tx] = Some(hlsl_to_work_hdr_and_max([halo[0], halo[1], halo[2]]));
+                                    let (tx, ty) = if is_vertical != 0 {
+                                        (side, lane + 1)
+                                    } else {
+                                        (lane + 1, side)
+                                    };
+                                    let halo = load_clamped(
+                                        origin_x + tx as i32 - 1,
+                                        origin_y + ty as i32 - 1,
+                                    );
+                                    tile[ty][tx] =
+                                        Some(hlsl_to_work_hdr_and_max([halo[0], halo[1], halo[2]]));
                                     writes[ty][tx] += 1;
                                 }
                                 synced_threads += 1;
@@ -1100,7 +1299,10 @@ mod tests {
                         }
 
                         // Barrier invariants: full 64-thread participation, zero races, 96 cells filled.
-                        assert_eq!(synced_threads, 64, "all 64 threads must reach GroupMemoryBarrierWithGroupSync");
+                        assert_eq!(
+                            synced_threads, 64,
+                            "all 64 threads must reach GroupMemoryBarrierWithGroupSync"
+                        );
                         for ty in 0..10usize {
                             for tx in 0..10usize {
                                 let is_corner = (tx == 0 || tx == 9) && (ty == 0 || ty == 9);
@@ -1121,11 +1323,15 @@ mod tests {
                                     continue;
                                 }
                                 let gi = gtid_y * 8 + gtid_x;
-                                let b_tap = tile[gtid_y][gtid_x + 1].expect("top neighbor written before sync");
-                                let d_tap = tile[gtid_y + 1][gtid_x].expect("left neighbor written before sync");
+                                let b_tap = tile[gtid_y][gtid_x + 1]
+                                    .expect("top neighbor written before sync");
+                                let d_tap = tile[gtid_y + 1][gtid_x]
+                                    .expect("left neighbor written before sync");
                                 let e_tap = e_taps[gi];
-                                let f_tap = tile[gtid_y + 1][gtid_x + 2].expect("right neighbor written before sync");
-                                let h_tap = tile[gtid_y + 2][gtid_x + 1].expect("bottom neighbor written before sync");
+                                let f_tap = tile[gtid_y + 1][gtid_x + 2]
+                                    .expect("right neighbor written before sync");
+                                let h_tap = tile[gtid_y + 2][gtid_x + 1]
+                                    .expect("bottom neighbor written before sync");
 
                                 let max_lin = b_tap[3]
                                     .max(d_tap[3])
@@ -1140,7 +1346,8 @@ mod tests {
                                     s,
                                 );
                                 let lin = hlsl_from_work_hdr(out, max_lin);
-                                dst_tiled[tid_y * tex_w + tid_x] = [lin[0], lin[1], lin[2], centers[gi][3]];
+                                dst_tiled[tid_y * tex_w + tid_x] =
+                                    [lin[0], lin[1], lin[2], centers[gi][3]];
                             }
                         }
                     }
@@ -1179,11 +1386,21 @@ mod tests {
             desc: &D3D12_RESOURCE_DESC,
             state: D3D12_RESOURCE_STATES,
         ) -> ID3D12Resource {
-            let heap = D3D12_HEAP_PROPERTIES { Type: heap_type, ..Default::default() };
+            let heap = D3D12_HEAP_PROPERTIES {
+                Type: heap_type,
+                ..Default::default()
+            };
             let mut out = None;
             // SAFETY: valid heap and resource descriptions; `out` receives the created COM pointer.
             unsafe {
-                device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut out)
+                device.CreateCommittedResource(
+                    &heap,
+                    D3D12_HEAP_FLAG_NONE,
+                    desc,
+                    state,
+                    None,
+                    &mut out,
+                )
             }
             .expect("committed resource");
             out.expect("created resource")
@@ -1201,7 +1418,10 @@ mod tests {
                 Height: 1,
                 DepthOrArraySize: 1,
                 MipLevels: 1,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
                 Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
                 ..Default::default()
             };
@@ -1215,11 +1435,15 @@ mod tests {
             let (kind, location) = match footprint {
                 Some(fp) => (
                     D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                    D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: fp },
+                    D3D12_TEXTURE_COPY_LOCATION_0 {
+                        PlacedFootprint: fp,
+                    },
                 ),
                 None => (
                     D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                    D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+                    D3D12_TEXTURE_COPY_LOCATION_0 {
+                        SubresourceIndex: 0,
+                    },
                 ),
             };
             D3D12_TEXTURE_COPY_LOCATION {
@@ -1230,7 +1454,13 @@ mod tests {
             }
         }
 
-        fn fill_rows(format: DXGI_FORMAT, tex_w: usize, tex_h: usize, row_pitch: usize, seed: u32) -> (Vec<u8>, Vec<u8>) {
+        fn fill_rows(
+            format: DXGI_FORMAT,
+            tex_w: usize,
+            tex_h: usize,
+            row_pitch: usize,
+            seed: u32,
+        ) -> (Vec<u8>, Vec<u8>) {
             let total = row_pitch * tex_h;
             let mut src = vec![0u8; total];
             let mut sentinel = vec![0u8; total];
@@ -1245,7 +1475,8 @@ mod tests {
                                 src[off + c * 4..off + c * 4 + 4].copy_from_slice(&v.to_le_bytes());
                             }
                             for (c, v) in sent_px.iter().enumerate() {
-                                sentinel[off + c * 4..off + c * 4 + 4].copy_from_slice(&v.to_le_bytes());
+                                sentinel[off + c * 4..off + c * 4 + 4]
+                                    .copy_from_slice(&v.to_le_bytes());
                             }
                         }
                     }
@@ -1301,7 +1532,8 @@ mod tests {
                                 src[off + c * 2..off + c * 2 + 2].copy_from_slice(&v.to_le_bytes());
                             }
                             for (c, v) in sent_px.iter().enumerate() {
-                                sentinel[off + c * 2..off + c * 2 + 2].copy_from_slice(&v.to_le_bytes());
+                                sentinel[off + c * 2..off + c * 2 + 2]
+                                    .copy_from_slice(&v.to_le_bytes());
                             }
                         }
                     }
@@ -1352,15 +1584,27 @@ mod tests {
         unsafe {
             // The host enables the debug layer before creating its device.
             // Enabling it here would invalidate devices used by other tests.
-            let device: ID3D12Device = crate::host::host().expect("D3D12 host").device.cast().unwrap();
+            let device: ID3D12Device = crate::host::host()
+                .expect("D3D12 host")
+                .device
+                .cast()
+                .unwrap();
             let messages: Option<ID3D12InfoQueue> = device.cast().ok();
             let mut first = messages.as_ref().map_or(0, |q| q.GetNumStoredMessages());
 
             let pass = Pass::new(&device).expect("sharpen pass");
-            let pso_hdr_ref = pass.make_with(&device, Mode::Rcas, true, false).expect("default HDR RCAS PSO");
-            let pso_hdr_tiled = pass.make_with(&device, Mode::Rcas, true, true).expect("tiled HDR RCAS PSO");
-            let pso_sdr_ref = pass.make_with(&device, Mode::Rcas, false, false).expect("default SDR RCAS PSO");
-            let pso_sdr_opt = pass.make_with(&device, Mode::Rcas, false, true).expect("opt-in SDR RCAS PSO");
+            let pso_hdr_ref = pass
+                .make_with(&device, Mode::Rcas, true, false)
+                .expect("default HDR RCAS PSO");
+            let pso_hdr_tiled = pass
+                .make_with(&device, Mode::Rcas, true, true)
+                .expect("tiled HDR RCAS PSO");
+            let pso_sdr_ref = pass
+                .make_with(&device, Mode::Rcas, false, false)
+                .expect("default SDR RCAS PSO");
+            let pso_sdr_opt = pass
+                .make_with(&device, Mode::Rcas, false, true)
+                .expect("opt-in SDR RCAS PSO");
 
             let queue: ID3D12CommandQueue = device
                 .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
@@ -1385,24 +1629,159 @@ mod tests {
 
             let cases = [
                 // Full 32-bit float parity across odd edges, 1x1, sub-extent clamping, and strength bounds.
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 1, tex_h: 1, width: 1, height: 1, strength: 0.75 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 7, tex_h: 5, width: 7, height: 5, strength: 0.5 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 8, tex_h: 8, width: 8, height: 8, strength: 1.0 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 9, tex_h: 7, width: 9, height: 7, strength: 0.35 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 13, tex_h: 19, width: 13, height: 19, strength: 0.8 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 65, tex_h: 33, width: 65, height: 33, strength: 0.6 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 24, tex_h: 24, width: 13, height: 11, strength: 0.75 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 17, tex_h: 13, width: 17, height: 13, strength: 0.0 },
-                Case { format: DXGI_FORMAT_R32G32B32A32_FLOAT, bpp: 16, hdr: true, tex_w: 17, tex_h: 13, width: 17, height: 13, strength: 1.5 },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 1,
+                    tex_h: 1,
+                    width: 1,
+                    height: 1,
+                    strength: 0.75,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 7,
+                    tex_h: 5,
+                    width: 7,
+                    height: 5,
+                    strength: 0.5,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 8,
+                    tex_h: 8,
+                    width: 8,
+                    height: 8,
+                    strength: 1.0,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 9,
+                    tex_h: 7,
+                    width: 9,
+                    height: 7,
+                    strength: 0.35,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 13,
+                    tex_h: 19,
+                    width: 13,
+                    height: 19,
+                    strength: 0.8,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 65,
+                    tex_h: 33,
+                    width: 65,
+                    height: 33,
+                    strength: 0.6,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 24,
+                    tex_h: 24,
+                    width: 13,
+                    height: 11,
+                    strength: 0.75,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 17,
+                    tex_h: 13,
+                    width: 17,
+                    height: 13,
+                    strength: 0.0,
+                },
+                Case {
+                    format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+                    bpp: 16,
+                    hdr: true,
+                    tex_w: 17,
+                    tex_h: 13,
+                    width: 17,
+                    height: 13,
+                    strength: 1.5,
+                },
                 // Primary runtime HDR output format (R16G16B16A16_FLOAT).
-                Case { format: DXGI_FORMAT_R16G16B16A16_FLOAT, bpp: 8, hdr: true, tex_w: 1, tex_h: 1, width: 1, height: 1, strength: 0.75 },
-                Case { format: DXGI_FORMAT_R16G16B16A16_FLOAT, bpp: 8, hdr: true, tex_w: 9, tex_h: 7, width: 9, height: 7, strength: 0.5 },
-                Case { format: DXGI_FORMAT_R16G16B16A16_FLOAT, bpp: 8, hdr: true, tex_w: 24, tex_h: 24, width: 13, height: 11, strength: 0.85 },
-                Case { format: DXGI_FORMAT_R16G16B16A16_FLOAT, bpp: 8, hdr: true, tex_w: 65, tex_h: 33, width: 65, height: 33, strength: 1.0 },
+                Case {
+                    format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    bpp: 8,
+                    hdr: true,
+                    tex_w: 1,
+                    tex_h: 1,
+                    width: 1,
+                    height: 1,
+                    strength: 0.75,
+                },
+                Case {
+                    format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    bpp: 8,
+                    hdr: true,
+                    tex_w: 9,
+                    tex_h: 7,
+                    width: 9,
+                    height: 7,
+                    strength: 0.5,
+                },
+                Case {
+                    format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    bpp: 8,
+                    hdr: true,
+                    tex_w: 24,
+                    tex_h: 24,
+                    width: 13,
+                    height: 11,
+                    strength: 0.85,
+                },
+                Case {
+                    format: DXGI_FORMAT_R16G16B16A16_FLOAT,
+                    bpp: 8,
+                    hdr: true,
+                    tex_w: 65,
+                    tex_h: 33,
+                    width: 65,
+                    height: 33,
+                    strength: 1.0,
+                },
                 // Packed HDR format (R11G11B10_FLOAT).
-                Case { format: DXGI_FORMAT_R11G11B10_FLOAT, bpp: 4, hdr: true, tex_w: 24, tex_h: 24, width: 15, height: 9, strength: 0.9 },
+                Case {
+                    format: DXGI_FORMAT_R11G11B10_FLOAT,
+                    bpp: 4,
+                    hdr: true,
+                    tex_w: 24,
+                    tex_h: 24,
+                    width: 15,
+                    height: 9,
+                    strength: 0.9,
+                },
                 // SDR RCAS parity when tile opt-in is requested.
-                Case { format: DXGI_FORMAT_R8G8B8A8_UNORM, bpp: 4, hdr: false, tex_w: 24, tex_h: 24, width: 13, height: 11, strength: 0.65 },
+                Case {
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    bpp: 4,
+                    hdr: false,
+                    tex_w: 24,
+                    tex_h: 24,
+                    width: 13,
+                    height: 11,
+                    strength: 0.65,
+                },
             ];
 
             let mut ran_hdr_f32 = false;
@@ -1426,59 +1805,145 @@ mod tests {
                     DepthOrArraySize: 1,
                     MipLevels: 1,
                     Format: c.format,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
                     Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
                     Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
                     ..Default::default()
                 };
                 let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
                 let mut total_bytes = 0u64;
-                device.GetCopyableFootprints(&tex_desc, 0, 1, 0, Some(&mut footprint), None, None, Some(&mut total_bytes));
+                device.GetCopyableFootprints(
+                    &tex_desc,
+                    0,
+                    1,
+                    0,
+                    Some(&mut footprint),
+                    None,
+                    None,
+                    Some(&mut total_bytes),
+                );
                 let row_pitch = footprint.Footprint.RowPitch as usize;
                 let row_bytes = c.tex_w as usize * c.bpp;
                 let buf_bytes = (row_pitch * c.tex_h as usize).max(total_bytes as usize);
 
-                let (src_bytes, sentinel_bytes) = fill_rows(c.format, c.tex_w as usize, c.tex_h as usize, row_pitch, (case_i as u32) + 1);
+                let (src_bytes, sentinel_bytes) = fill_rows(
+                    c.format,
+                    c.tex_w as usize,
+                    c.tex_h as usize,
+                    row_pitch,
+                    (case_i as u32) + 1,
+                );
 
-                let src_tex = make_resource(&device, D3D12_HEAP_TYPE_DEFAULT, &tex_desc, D3D12_RESOURCE_STATE_COPY_DEST);
-                let dst_ref = make_resource(&device, D3D12_HEAP_TYPE_DEFAULT, &tex_desc, D3D12_RESOURCE_STATE_COPY_DEST);
-                let dst_tiled = make_resource(&device, D3D12_HEAP_TYPE_DEFAULT, &tex_desc, D3D12_RESOURCE_STATE_COPY_DEST);
-                let upload_src = make_buffer(&device, D3D12_HEAP_TYPE_UPLOAD, buf_bytes as u64, D3D12_RESOURCE_STATE_GENERIC_READ);
-                let upload_sent = make_buffer(&device, D3D12_HEAP_TYPE_UPLOAD, buf_bytes as u64, D3D12_RESOURCE_STATE_GENERIC_READ);
-                let readback_ref = make_buffer(&device, D3D12_HEAP_TYPE_READBACK, buf_bytes as u64, D3D12_RESOURCE_STATE_COPY_DEST);
-                let readback_tiled = make_buffer(&device, D3D12_HEAP_TYPE_READBACK, buf_bytes as u64, D3D12_RESOURCE_STATE_COPY_DEST);
+                let src_tex = make_resource(
+                    &device,
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    &tex_desc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                );
+                let dst_ref = make_resource(
+                    &device,
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    &tex_desc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                );
+                let dst_tiled = make_resource(
+                    &device,
+                    D3D12_HEAP_TYPE_DEFAULT,
+                    &tex_desc,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                );
+                let upload_src = make_buffer(
+                    &device,
+                    D3D12_HEAP_TYPE_UPLOAD,
+                    buf_bytes as u64,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                );
+                let upload_sent = make_buffer(
+                    &device,
+                    D3D12_HEAP_TYPE_UPLOAD,
+                    buf_bytes as u64,
+                    D3D12_RESOURCE_STATE_GENERIC_READ,
+                );
+                let readback_ref = make_buffer(
+                    &device,
+                    D3D12_HEAP_TYPE_READBACK,
+                    buf_bytes as u64,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                );
+                let readback_tiled = make_buffer(
+                    &device,
+                    D3D12_HEAP_TYPE_READBACK,
+                    buf_bytes as u64,
+                    D3D12_RESOURCE_STATE_COPY_DEST,
+                );
 
                 let mut ptr = std::ptr::null_mut();
-                upload_src.Map(0, None, Some(&mut ptr)).expect("map src upload");
-                std::ptr::copy_nonoverlapping(src_bytes.as_ptr(), ptr.cast::<u8>(), src_bytes.len());
+                upload_src
+                    .Map(0, None, Some(&mut ptr))
+                    .expect("map src upload");
+                std::ptr::copy_nonoverlapping(
+                    src_bytes.as_ptr(),
+                    ptr.cast::<u8>(),
+                    src_bytes.len(),
+                );
                 upload_src.Unmap(0, None);
 
                 let mut ptr = std::ptr::null_mut();
-                upload_sent.Map(0, None, Some(&mut ptr)).expect("map sentinel upload");
-                std::ptr::copy_nonoverlapping(sentinel_bytes.as_ptr(), ptr.cast::<u8>(), sentinel_bytes.len());
+                upload_sent
+                    .Map(0, None, Some(&mut ptr))
+                    .expect("map sentinel upload");
+                std::ptr::copy_nonoverlapping(
+                    sentinel_bytes.as_ptr(),
+                    ptr.cast::<u8>(),
+                    sentinel_bytes.len(),
+                );
                 upload_sent.Unmap(0, None);
 
-                let cpu = |slot: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: pass.cpu + (slot * pass.step) as usize };
-                let gpu = |slot: u32| D3D12_GPU_DESCRIPTOR_HANDLE { ptr: pass.gpu + u64::from(slot * pass.step) };
+                let cpu = |slot: u32| D3D12_CPU_DESCRIPTOR_HANDLE {
+                    ptr: pass.cpu + (slot * pass.step) as usize,
+                };
+                let gpu = |slot: u32| D3D12_GPU_DESCRIPTOR_HANDLE {
+                    ptr: pass.gpu + u64::from(slot * pass.step),
+                };
                 let srv_desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
                     Format: c.format,
                     ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
                     Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                     Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                        Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, ..Default::default() },
+                        Texture2D: D3D12_TEX2D_SRV {
+                            MostDetailedMip: 0,
+                            MipLevels: 1,
+                            ..Default::default()
+                        },
                     },
                 };
                 let uav_desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                     Format: c.format,
                     ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
                     Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
-                        Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 },
+                        Texture2D: D3D12_TEX2D_UAV {
+                            MipSlice: 0,
+                            PlaneSlice: 0,
+                        },
                     },
                 };
                 device.CreateShaderResourceView(&src_tex, Some(&srv_desc), cpu(0));
-                device.CreateUnorderedAccessView(&dst_ref, None::<&ID3D12Resource>, Some(&uav_desc), cpu(1));
+                device.CreateUnorderedAccessView(
+                    &dst_ref,
+                    None::<&ID3D12Resource>,
+                    Some(&uav_desc),
+                    cpu(1),
+                );
                 device.CreateShaderResourceView(&src_tex, Some(&srv_desc), cpu(2));
-                device.CreateUnorderedAccessView(&dst_tiled, None::<&ID3D12Resource>, Some(&uav_desc), cpu(3));
+                device.CreateUnorderedAccessView(
+                    &dst_tiled,
+                    None::<&ID3D12Resource>,
+                    Some(&uav_desc),
+                    cpu(3),
+                );
 
                 let alloc: ID3D12CommandAllocator = device
                     .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)
@@ -1487,17 +1952,59 @@ mod tests {
                     .CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &alloc, None)
                     .expect("command list");
 
-                list.CopyTextureRegion(&copy_loc(&src_tex, None), 0, 0, 0, &copy_loc(&upload_src, Some(footprint)), None);
-                list.CopyTextureRegion(&copy_loc(&dst_ref, None), 0, 0, 0, &copy_loc(&upload_sent, Some(footprint)), None);
-                list.CopyTextureRegion(&copy_loc(&dst_tiled, None), 0, 0, 0, &copy_loc(&upload_sent, Some(footprint)), None);
+                list.CopyTextureRegion(
+                    &copy_loc(&src_tex, None),
+                    0,
+                    0,
+                    0,
+                    &copy_loc(&upload_src, Some(footprint)),
+                    None,
+                );
+                list.CopyTextureRegion(
+                    &copy_loc(&dst_ref, None),
+                    0,
+                    0,
+                    0,
+                    &copy_loc(&upload_sent, Some(footprint)),
+                    None,
+                );
+                list.CopyTextureRegion(
+                    &copy_loc(&dst_tiled, None),
+                    0,
+                    0,
+                    0,
+                    &copy_loc(&upload_sent, Some(footprint)),
+                    None,
+                );
                 list.ResourceBarrier(&[
-                    crate::host::transition(&src_tex, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE),
-                    crate::host::transition(&dst_ref, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
-                    crate::host::transition(&dst_tiled, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                    crate::host::transition(
+                        &src_tex,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                    ),
+                    crate::host::transition(
+                        &dst_ref,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    ),
+                    crate::host::transition(
+                        &dst_tiled,
+                        D3D12_RESOURCE_STATE_COPY_DEST,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    ),
                 ]);
 
-                let params = Params { width: c.width, height: c.height, strength: c.strength, _pad: 0 };
-                let (pso_a, pso_b) = if c.hdr { (&pso_hdr_ref, &pso_hdr_tiled) } else { (&pso_sdr_ref, &pso_sdr_opt) };
+                let params = Params {
+                    width: c.width,
+                    height: c.height,
+                    strength: c.strength,
+                    _pad: 0,
+                };
+                let (pso_a, pso_b) = if c.hdr {
+                    (&pso_hdr_ref, &pso_hdr_tiled)
+                } else {
+                    (&pso_sdr_ref, &pso_sdr_opt)
+                };
                 list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
                 list.SetComputeRootSignature(&pass.root);
                 list.SetComputeRoot32BitConstants(0, CONSTANTS, (&raw const params).cast(), 0);
@@ -1511,23 +2018,51 @@ mod tests {
                 list.Dispatch(c.width.div_ceil(GROUP_DIM), c.height.div_ceil(GROUP_DIM), 1);
 
                 list.ResourceBarrier(&[
-                    crate::host::transition(&dst_ref, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
-                    crate::host::transition(&dst_tiled, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE),
+                    crate::host::transition(
+                        &dst_ref,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    ),
+                    crate::host::transition(
+                        &dst_tiled,
+                        D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                        D3D12_RESOURCE_STATE_COPY_SOURCE,
+                    ),
                 ]);
-                list.CopyTextureRegion(&copy_loc(&readback_ref, Some(footprint)), 0, 0, 0, &copy_loc(&dst_ref, None), None);
-                list.CopyTextureRegion(&copy_loc(&readback_tiled, Some(footprint)), 0, 0, 0, &copy_loc(&dst_tiled, None), None);
+                list.CopyTextureRegion(
+                    &copy_loc(&readback_ref, Some(footprint)),
+                    0,
+                    0,
+                    0,
+                    &copy_loc(&dst_ref, None),
+                    None,
+                );
+                list.CopyTextureRegion(
+                    &copy_loc(&readback_tiled, Some(footprint)),
+                    0,
+                    0,
+                    0,
+                    &copy_loc(&dst_tiled, None),
+                    None,
+                );
                 list.Close().expect("close list");
 
                 queue.ExecuteCommandLists(&[Some(list.cast().expect("command list"))]);
                 fence_value += 1;
                 queue.Signal(&fence, fence_value).expect("signal fence");
-                fence.SetEventOnCompletion(fence_value, event).expect("set fence event");
+                fence
+                    .SetEventOnCompletion(fence_value, event)
+                    .expect("set fence event");
                 let _ = WaitForSingleObject(event, INFINITE);
 
                 let mut ref_ptr = std::ptr::null_mut();
                 let mut tiled_ptr = std::ptr::null_mut();
-                readback_ref.Map(0, None, Some(&mut ref_ptr)).expect("map ref readback");
-                readback_tiled.Map(0, None, Some(&mut tiled_ptr)).expect("map tiled readback");
+                readback_ref
+                    .Map(0, None, Some(&mut ref_ptr))
+                    .expect("map ref readback");
+                readback_tiled
+                    .Map(0, None, Some(&mut tiled_ptr))
+                    .expect("map tiled readback");
                 let ref_bytes = std::slice::from_raw_parts(ref_ptr.cast::<u8>(), buf_bytes);
                 let tiled_bytes = std::slice::from_raw_parts(tiled_ptr.cast::<u8>(), buf_bytes);
 
@@ -1605,7 +2140,10 @@ mod tests {
             }
 
             let _ = CloseHandle(event);
-            assert!(ran_hdr_f32 && ran_hdr_f16, "mandatory HDR float formats must be tested on D3D12");
+            assert!(
+                ran_hdr_f32 && ran_hdr_f16,
+                "mandatory HDR float formats must be tested on D3D12"
+            );
         }
     }
 }

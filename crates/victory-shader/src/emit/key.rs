@@ -166,7 +166,9 @@ impl EffectiveSettings {
             || self.switches.iter().any(|(_, v)| v.is_some())
             || !self.later.is_empty()
             || self.profile_file.is_some()
-            || EMULATION.iter().any(|name| std::env::var_os(name).is_some())
+            || EMULATION
+                .iter()
+                .any(|name| std::env::var_os(name).is_some())
     }
     pub fn encode(&self) -> Vec<u8> {
         let Self {
@@ -295,7 +297,11 @@ mod tests {
         settings.no_live_quads = true;
         let all = signature_of(&settings);
         let keys = [none, a, b, all];
-        assert!(keys.iter().enumerate().all(|(i, key)| !keys[i + 1..].contains(key)));
+        assert!(
+            keys.iter()
+                .enumerate()
+                .all(|(i, key)| !keys[i + 1..].contains(key))
+        );
     }
 
     #[test]

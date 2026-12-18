@@ -82,13 +82,16 @@ use std::sync::atomic::{
 use std::sync::{Arc, Mutex};
 
 use windows::Win32::Graphics::Direct3D12::{
-    D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS, D3D12_HEAP_DESC, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
-    D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_NONE,
-    D3D12_HEAP_FLAGS, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESIDENCY_PRIORITY_HIGH, D3D12_RESOURCE_DESC,
-    D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_RESOURCE_DIMENSION_TEXTURE3D, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,
-    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_HEAP_TIER_2, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE,
+    D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS, D3D12_HEAP_DESC,
+    D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
+    D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_NONE, D3D12_HEAP_FLAGS,
+    D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESIDENCY_PRIORITY_HIGH,
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER, D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+    D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+    D3D12_RESOURCE_HEAP_TIER_2, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE,
     D3D12_TILE_MAPPING_FLAG_NONE, D3D12_TILE_REGION_SIZE, D3D12_TILED_RESOURCE_COORDINATE,
-    D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Device1, ID3D12Heap, ID3D12Pageable, ID3D12Resource,
+    D3D12_TILED_RESOURCES_TIER_2, D3D12_TILED_RESOURCES_TIER_3, ID3D12Device1, ID3D12Heap,
+    ID3D12Pageable, ID3D12Resource,
 };
 use windows::core::Interface;
 
@@ -177,7 +180,8 @@ fn let_go() -> bool {
 impl State {
     fn add_member(&mut self, address: usize, member: Member, track: bool) {
         if let Some(old) = self.members.insert(address, member)
-            && track && let Some(id) = old.layout
+            && track
+            && let Some(id) = old.layout
         {
             self.late.insert((old.object, address), id);
         }
@@ -212,9 +216,15 @@ impl State {
     }
 
     fn prune(
-        &mut self, placement: u64, ranges: &[(usize, usize)], frame: u64, track: bool, retired: &mut Vec<Layout>,
+        &mut self,
+        placement: u64,
+        ranges: &[(usize, usize)],
+        frame: u64,
+        track: bool,
+        retired: &mut Vec<Layout>,
     ) {
-        self.refused.retain(|r| r.2 == placement && ranges.contains(&(r.0, r.1)));
+        self.refused
+            .retain(|r| r.2 == placement && ranges.contains(&(r.0, r.1)));
         for i in (0..self.layouts.len()).rev() {
             let layout = &self.layouts[i];
             if layout_live(layout.placement, layout.range, placement, ranges) {
@@ -222,7 +232,11 @@ impl State {
             }
             let mut layout = self.layouts.swap_remove(i);
             for &address in layout.places.keys() {
-                if self.members.get(&address).is_some_and(|m| m.layout == Some(layout.id)) {
+                if self
+                    .members
+                    .get(&address)
+                    .is_some_and(|m| m.layout == Some(layout.id))
+                {
                     let old = self.members.remove(&address).unwrap();
                     if track {
                         self.late.insert((old.object, address), layout.id);
@@ -278,7 +292,10 @@ pub(crate) fn reset_due() -> bool {
 /// extended the wait since reset_due, so recheck while taking the keys.
 pub(crate) fn reset_views() -> Option<HashSet<u64>> {
     let mut g = state();
-    let keys = g.as_mut()?.reset.take(crate::frame::current(), crate::host::submissions())?;
+    let keys = g
+        .as_mut()?
+        .reset
+        .take(crate::frame::current(), crate::host::submissions())?;
     RESET_AFTER.store(0, Release);
     Some(keys)
 }
@@ -304,7 +321,13 @@ pub(crate) fn trim_layouts() {
         return;
     }
     let (placement, ranges) = crate::regions::pool_snapshot();
-    s.prune(placement, &ranges, crate::frame::current(), let_go(), &mut retired);
+    s.prune(
+        placement,
+        &ranges,
+        crate::frame::current(),
+        let_go(),
+        &mut retired,
+    );
     RESET_AFTER.store(s.reset.after, Release);
     drop(g);
     drop(retired);
@@ -336,32 +359,60 @@ static LAST: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 /// end)` (a buffer's: its bytes on 64 KiB): a member, if the address is in
 /// the pool.
 /// `casts`: the formats a texture's host copy is made castable to.
-pub(crate) fn member(object: usize, address: usize, end: usize, desc: D3D12_RESOURCE_DESC, casts: Box<[u32]>) {
-    let Some((placement, range)) = crate::regions::pool_at(address) else { return };
+pub(crate) fn member(
+    object: usize,
+    address: usize,
+    end: usize,
+    desc: D3D12_RESOURCE_DESC,
+    casts: Box<[u32]>,
+) {
+    let Some((placement, range)) = crate::regions::pool_at(address) else {
+        return;
+    };
     let mut g = state();
-    if end <= address || end > range.1 || crate::regions::pool_at(address) != Some((placement, range)) {
+    if end <= address
+        || end > range.1
+        || crate::regions::pool_at(address) != Some((placement, range))
+    {
         return;
     }
-    let member = Member { object, placement, layout: None, end, desc, casts };
-    g.get_or_insert_with(State::default).add_member(address, member, let_go());
+    let member = Member {
+        object,
+        placement,
+        layout: None,
+        end,
+        desc,
+        casts,
+    };
+    g.get_or_insert_with(State::default)
+        .add_member(address, member, let_go());
 }
 
 /// Resource::drop calls us before descriptor::forget invalidates the views.
 pub(crate) fn gone(object: usize, address: usize) {
-    let id = state().as_mut().and_then(|s| s.remove_member(object, address));
+    let id = state()
+        .as_mut()
+        .and_then(|s| s.remove_member(object, address));
     let Some(id) = id else { return };
     // Disabling view retirement must not hold empty layouts. Never take the
     // view table lock under STATE.
-    let keys = if let_go() { crate::descriptor::pool_view_keys(object) } else { Vec::new() };
+    let keys = if let_go() {
+        crate::descriptor::pool_view_keys(object)
+    } else {
+        Vec::new()
+    };
     let mut retired = None;
     if let Some(s) = state().as_mut() {
         s.release_views(id, keys, crate::frame::current());
         if let Some(at) = s.layouts.iter().position(|layout| {
-            layout.id == id && s.members.range(layout.range.0..layout.range.1)
-                .all(|(_, member)| member.placement != layout.placement)
+            layout.id == id
+                && s.members
+                    .range(layout.range.0..layout.range.1)
+                    .all(|(_, member)| member.placement != layout.placement)
         }) {
             let mut layout = s.layouts.swap_remove(at);
-            s.reset.enqueue(layout.released.drain(), crate::frame::current());
+            s.reset
+                .enqueue(layout.released.drain(), crate::frame::current());
             retired = Some(layout);
         }
         RESET_AFTER.store(s.reset.after, Release);
@@ -407,7 +458,13 @@ pub(crate) fn holds_alias_heap(resource: &ID3D12Resource) -> bool {
     // SAFETY: both outputs are live and the private GUID stores an interface
     // pointer. A successful GetPrivateData returns an owned COM reference.
     unsafe {
-        if resource.GetPrivateData(&HELD_HEAP, &mut size, Some(std::ptr::from_mut(&mut ptr).cast())).is_err()
+        if resource
+            .GetPrivateData(
+                &HELD_HEAP,
+                &mut size,
+                Some(std::ptr::from_mut(&mut ptr).cast()),
+            )
+            .is_err()
             || ptr.is_null()
         {
             return false;
@@ -436,7 +493,9 @@ pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
 /// The description of a host buffer of `size` bytes, as
 /// `Host::uav_buffer_from` makes it.
 pub(crate) fn buffer_desc(size: u64) -> D3D12_RESOURCE_DESC {
-    use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+    };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
     D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
@@ -444,7 +503,10 @@ pub(crate) fn buffer_desc(size: u64) -> D3D12_RESOURCE_DESC {
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         ..Default::default()
@@ -452,12 +514,40 @@ pub(crate) fn buffer_desc(size: u64) -> D3D12_RESOURCE_DESC {
 }
 
 fn same(a: &D3D12_RESOURCE_DESC, b: &D3D12_RESOURCE_DESC) -> bool {
-    (a.Dimension, a.Width, a.Height, a.DepthOrArraySize, a.MipLevels, a.Format, a.SampleDesc.Count, a.SampleDesc.Quality, a.Flags)
-        == (b.Dimension, b.Width, b.Height, b.DepthOrArraySize, b.MipLevels, b.Format, b.SampleDesc.Count, b.SampleDesc.Quality, b.Flags)
+    (
+        a.Dimension,
+        a.Width,
+        a.Height,
+        a.DepthOrArraySize,
+        a.MipLevels,
+        a.Format,
+        a.SampleDesc.Count,
+        a.SampleDesc.Quality,
+        a.Flags,
+    ) == (
+        b.Dimension,
+        b.Width,
+        b.Height,
+        b.DepthOrArraySize,
+        b.MipLevels,
+        b.Format,
+        b.SampleDesc.Count,
+        b.SampleDesc.Quality,
+        b.Flags,
+    )
 }
 
-fn member_live(placement: u64, range: (usize, usize), current: u64, live: &[(usize, usize)]) -> bool {
-    placement == current && range.0 < range.1 && live.iter().any(|&(base, end)| base <= range.0 && range.1 <= end)
+fn member_live(
+    placement: u64,
+    range: (usize, usize),
+    current: u64,
+    live: &[(usize, usize)],
+) -> bool {
+    placement == current
+        && range.0 < range.1
+        && live
+            .iter()
+            .any(|&(base, end)| base <= range.0 && range.1 <= end)
 }
 
 #[test]
@@ -469,7 +559,12 @@ fn obsolete_members_cannot_enter_a_reused_alias_pool() {
     assert!(!member_live(2, (0x3000, 0x3000), 2, &live));
 }
 
-fn layout_live(placement: u64, range: (usize, usize), current: u64, live: &[(usize, usize)]) -> bool {
+fn layout_live(
+    placement: u64,
+    range: (usize, usize),
+    current: u64,
+    live: &[(usize, usize)],
+) -> bool {
     placement == current && live.contains(&range)
 }
 
@@ -487,9 +582,13 @@ pub(crate) fn prune_layouts() {
 
 pub(crate) fn live_counts() -> (u64, u64, u64) {
     let g = state();
-    g.as_ref().map_or((0, 0, 0), |s| (
-        s.layouts.len() as u64, s.members.len() as u64, s.layouts.iter().map(|l| l.bytes).sum(),
-    ))
+    g.as_ref().map_or((0, 0, 0), |s| {
+        (
+            s.layouts.len() as u64,
+            s.members.len() as u64,
+            s.layouts.iter().map(|l| l.bytes).sum(),
+        )
+    })
 }
 
 fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
@@ -504,7 +603,8 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
     let s = loop {
         let s = g.as_mut()?;
         let member = s.members.get(&address)?;
-        if member.object != object || !member.fits(placement, range.1)
+        if member.object != object
+            || !member.fits(placement, range.1)
             || crate::regions::pool_at(address) != Some((placement, range))
         {
             return None;
@@ -513,14 +613,23 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
             COUNT[UNLIKE].fetch_add(1, Relaxed);
             return None;
         }
-        if s.layouts.iter().any(|l| l.range == range && l.placement == placement) {
+        if s.layouts
+            .iter()
+            .any(|l| l.range == range && l.placement == placement)
+        {
             break s;
         }
         let (now, live) = crate::regions::pool_snapshot();
         if now != placement || !live.contains(&range) {
             return None;
         }
-        s.prune(placement, &live, crate::frame::current(), let_go(), &mut retired);
+        s.prune(
+            placement,
+            &live,
+            crate::frame::current(),
+            let_go(),
+            &mut retired,
+        );
         RESET_AFTER.store(s.reset.after, Release);
         if !retired.is_empty() {
             // Release the old heaps before budgeting a new layout. Recheck
@@ -552,7 +661,10 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<Where> {
         }
         break s;
     };
-    let layout = s.layouts.iter().find(|l| l.range == range && l.placement == placement)?;
+    let layout = s
+        .layouts
+        .iter()
+        .find(|l| l.range == range && l.placement == placement)?;
     let Some(place) = layout.places.get(&address) else {
         COUNT[LATE].fetch_add(1, Relaxed);
         return None;
@@ -625,17 +737,37 @@ fn ranges(tiles: &[u32]) -> Vec<(u32, u32)> {
 /// where it has more tiles than laid out, or cannot hold the heap: the
 /// caller lets it go and makes the copy on its own.
 pub(crate) fn map(resource: &ID3D12Resource, heap: &ID3D12Heap, tiles: &[u32]) -> bool {
-    let Some(host) = crate::host::host() else { return false };
+    let Some(host) = crate::host::host() else {
+        return false;
+    };
     let mut count = 0u32;
     // SAFETY: a plain query on a live reserved resource; only the count is
     // asked for.
-    unsafe { host.device.GetResourceTiling(resource, Some(&mut count), None, None, None, 0, std::ptr::null_mut()) };
+    unsafe {
+        host.device.GetResourceTiling(
+            resource,
+            Some(&mut count),
+            None,
+            None,
+            None,
+            0,
+            std::ptr::null_mut(),
+        )
+    };
     if count == 0 || count as usize > tiles.len() || !hold(resource, heap) {
         COUNT[MORE_TILES].fetch_add(1, Relaxed);
         return false;
     }
-    let mapping = Mapping { resource: resource.clone(), heap: heap.clone(), ranges: ranges(&tiles[..count as usize]), tiles: count };
-    MAPPINGS.lock().unwrap_or_else(|e| e.into_inner()).push(mapping);
+    let mapping = Mapping {
+        resource: resource.clone(),
+        heap: heap.clone(),
+        ranges: ranges(&tiles[..count as usize]),
+        tiles: count,
+    };
+    MAPPINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(mapping);
     MAPPINGS_DUE.store(true, Release);
     true
 }
@@ -654,7 +786,11 @@ pub(crate) fn send(host: &crate::host::Host) {
     host.tiles_send(false, |queue| {
         for m in &mappings {
             let first = [D3D12_TILED_RESOURCE_COORDINATE::default()];
-            let size = [D3D12_TILE_REGION_SIZE { NumTiles: m.tiles, UseBox: false.into(), ..Default::default() }];
+            let size = [D3D12_TILE_REGION_SIZE {
+                NumTiles: m.tiles,
+                UseBox: false.into(),
+                ..Default::default()
+            }];
             let starts: Vec<u32> = m.ranges.iter().map(|r| r.0).collect();
             let counts: Vec<u32> = m.ranges.iter().map(|r| r.1).collect();
             // SAFETY: our queue, a live reserved resource and heap; one
@@ -705,7 +841,9 @@ impl AliasPolicy {
     fn new(own: Option<&str>, whole: Option<&str>, min: Option<&str>) -> Self {
         use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R11G11B10_FLOAT;
         let formats = |text: &str| {
-            text.split(|c: char| c == ',' || c.is_whitespace()).filter_map(|v| v.parse::<i32>().ok()).collect()
+            text.split(|c: char| c == ',' || c.is_whitespace())
+                .filter_map(|v| v.parse::<i32>().ok())
+                .collect()
         };
         Self {
             // Explicitly empty disables just this rule, leaving the older safeguards intact.
@@ -713,7 +851,11 @@ impl AliasPolicy {
             whole: whole.map_or_else(Vec::new, formats),
             // VODKA already gives each member its own memory on roomy cards.
             // Do not raise the global overlap threshold on tight budgets.
-            min: min.and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1.0),
+            min: min
+                .and_then(|v| v.trim().parse::<f64>().ok())
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0)
+                .clamp(0.0, 1.0),
             automatic: own.is_none(),
         }
     }
@@ -777,7 +919,11 @@ impl AliasPolicy {
                 if own[j] || counts[j] == 0 {
                     continue;
                 }
-                let smaller = if pages[i].len() <= pages[j].len() { i } else { j };
+                let smaller = if pages[i].len() <= pages[j].len() {
+                    i
+                } else {
+                    j
+                };
                 let fraction = counts[j] as f64 / pages[smaller].len() as f64;
                 let min = if whole[i] || whole[j] { 1.0 } else { self.min };
                 if fraction >= min {
@@ -799,9 +945,13 @@ impl AliasPolicy {
     }
 
     fn fits(&self, memory: Option<crate::cardmem::Figures>, bytes: u64) -> bool {
-        !self.automatic || memory.is_some_and(|f| {
-            bytes <= f.target().saturating_sub(f.used).saturating_sub(f.reserve())
-        })
+        !self.automatic
+            || memory.is_some_and(|f| {
+                bytes
+                    <= f.target()
+                        .saturating_sub(f.used)
+                        .saturating_sub(f.reserve())
+            })
     }
 }
 
@@ -810,7 +960,11 @@ impl AliasPolicy {
 fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
     if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
         2
-    } else if (desc.Flags & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)).0 != 0 {
+    } else if (desc.Flags
+        & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL))
+        .0
+        != 0
+    {
         0
     } else {
         1
@@ -819,17 +973,27 @@ fn kind(desc: &D3D12_RESOURCE_DESC) -> usize {
 
 /// The layout of reservation `range`, the pool's `placement`th, for
 /// `members` (module comment).
-fn lay_out(members: &BTreeMap<usize, Member>, range: (usize, usize), placement: u64) -> Result<Layout, Why> {
+fn lay_out(
+    members: &BTreeMap<usize, Member>,
+    range: (usize, usize),
+    placement: u64,
+) -> Result<Layout, Why> {
     let policy = AliasPolicy::current();
     match try_layout(members, range, placement, policy) {
-        Err(Why::NoHeap) if policy.automatic
-            && members.range(range.0..range.1)
-                .any(|(_, m)| m.fits(placement, range.1) && policy.own.contains(&m.desc.Format.0)) =>
+        Err(Why::NoHeap)
+            if policy.automatic
+                && members.range(range.0..range.1).any(|(_, m)| {
+                    m.fits(placement, range.1) && policy.own.contains(&m.desc.Format.0)
+                }) =>
         {
             // Retry before publishing any places. Never fall straight to
             // a committed allocation for *every* member on an 8 GiB card.
             tracing::warn!("alias pool: retrying without automatic R11G11B10 isolation");
-            let fallback = AliasPolicy { own: Vec::new(), automatic: false, ..policy.clone() };
+            let fallback = AliasPolicy {
+                own: Vec::new(),
+                automatic: false,
+                ..policy.clone()
+            };
             try_layout(members, range, placement, &fallback)
         }
         result => result,
@@ -847,7 +1011,10 @@ fn try_layout(
     // (The pages come in address order.)
     let under = |from: usize, to: usize| {
         let first = pages.partition_point(|p| p.0 < from & !(PAGE - 1));
-        pages[first..].iter().take_while(move |p| p.0 < to).map(|p| p.1)
+        pages[first..]
+            .iter()
+            .take_while(move |p| p.0 < to)
+            .map(|p| p.1)
     };
     struct One {
         address: usize,
@@ -873,7 +1040,8 @@ fn try_layout(
     // Tiles (module comment, "Tiled"): one heap of any resource, every tile
     // of a reserved texture mapped (3D textures need the third tier).
     let tier = options.TiledResourcesTier.0;
-    let tiled = !crate::barriers::legacy::enabled() && alias_tiled(crate::vendor::policy().tiled_alias_allowed, one_heap, tier);
+    let tiled = !crate::barriers::legacy::enabled()
+        && alias_tiled(crate::vendor::policy().tiled_alias_allowed, one_heap, tier);
     let mut ones: Vec<One> = Vec::new();
     let mut by_page: HashMap<[usize; 2], Vec<usize>> = HashMap::new();
     // Each member's pages, in address order, each once.
@@ -905,8 +1073,12 @@ fn try_layout(
             let castable = castable_info(host, &m.desc, &m.casts);
             let in_tiles = tiled.then(|| tiled_size(host, &m.desc)).flatten();
             (
-                info.SizeInBytes.max(castable.map_or(0, |c| c.0)).max(in_tiles.unwrap_or(0)),
-                info.Alignment.max(castable.map_or(0, |c| c.1)).max(PAGE as u64),
+                info.SizeInBytes
+                    .max(castable.map_or(0, |c| c.0))
+                    .max(in_tiles.unwrap_or(0)),
+                info.Alignment
+                    .max(castable.map_or(0, |c| c.1))
+                    .max(PAGE as u64),
             )
         };
         for &page in &its {
@@ -963,23 +1135,30 @@ fn try_layout(
             let a = &ones[i];
             let b = &ones[j];
             let incompatible = if tiled {
-                incompatible_tiled_2d_pair((&a.desc, a.bytes), (&b.desc, b.bytes), || common_bytes(a, b))
+                incompatible_tiled_2d_pair((&a.desc, a.bytes), (&b.desc, b.bytes), || {
+                    common_bytes(a, b)
+                })
             } else {
-                is_shoreline_float_pair(&a.desc, &b.desc) && incompatible_float_alias((&a.desc, a.bytes), (&b.desc, b.bytes), common_bytes(a, b))
+                is_shoreline_float_pair(&a.desc, &b.desc)
+                    && incompatible_float_alias(
+                        (&a.desc, a.bytes),
+                        (&b.desc, b.bytes),
+                        common_bytes(a, b),
+                    )
             };
             if incompatible {
-                    shares[i][j] = false;
-                    shares[j][i] = false;
-                    if tiled {
-                        // Detach the smaller member from shared guest page indices so
-                        // `tile_layout` allocates tiles using `shares` and never maps
-                        // it onto any tile occupied by its incompatible partner.
-                        let smaller = if ones[i].size <= ones[j].size { i } else { j };
-                        if !isolate_tiled.contains(&smaller) {
-                            isolate_tiled.push(smaller);
-                        }
+                shares[i][j] = false;
+                shares[j][i] = false;
+                if tiled {
+                    // Detach the smaller member from shared guest page indices so
+                    // `tile_layout` allocates tiles using `shares` and never maps
+                    // it onto any tile occupied by its incompatible partner.
+                    let smaller = if ones[i].size <= ones[j].size { i } else { j };
+                    if !isolate_tiled.contains(&smaller) {
+                        isolate_tiled.push(smaller);
                     }
                 }
+            }
         }
     }
     for i in isolate_tiled {
@@ -1008,103 +1187,141 @@ fn try_layout(
     };
     let heaps_n = if one_heap { 1 } else { 3 };
     let mut tile_maps: Vec<Option<Arc<[u32]>>> = vec![None; ones.len()];
-    let (offsets, placed) = if tiled {
-        // Tiles (module comment, "Tiled"): what cannot be reserved (depth
-        // and stencil, which the host refuses in tiles; a 3D texture under
-        // the third tier) is placed whole in the same heap
-        // (larpcity/larp#5693).
-        let whole: Vec<bool> = ones
-            .iter()
-            .map(|o| {
-                (o.desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL).0 != 0
-                    || (o.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D && tier < D3D12_TILED_RESOURCES_TIER_3.0)
-            })
-            .collect();
-        let sizes: Vec<(u64, u64)> = ones.iter().map(|o| (o.size, o.alignment)).collect();
-        let (offsets, maps, top) = tile_layout(&sizes, &whole, &pages_of, &shares);
-        let mut placed: Vec<(u64, u64, usize)> =
-            (0..ones.len()).filter(|&i| whole[i]).map(|i| (offsets[i], offsets[i] + ones[i].size, i)).collect();
-        for (i, map) in maps.into_iter().enumerate() {
-            tile_maps[i] = map.map(Into::into);
-        }
-        placed.push((0, top * PAGE as u64, usize::MAX));
-        (offsets, vec![placed])
-    } else if limit_overlap {
-        // Largest first, each at the lowest offset (0, or the end of one
-        // placed) where everything placed that it would overlap shares a page
-        // with it, by no more than the common-byte limit above.
-        let allow = |i: usize, j: usize| -> u64 {
-            let (a, b) = (&ones[i], &ones[j]);
-            let common = common[i][j];
-            if incompatible_float_alias((&a.desc, a.bytes), (&b.desc, b.bytes), common) {
-                return 0;
-            }
-            allowed_overlap(common, a.bytes, a.size, b.bytes, b.size)
-        };
-        let mut order: Vec<usize> = (0..ones.len()).collect();
-        order.sort_by_key(|&i| (std::cmp::Reverse(ones[i].size), ones[i].address));
-        let mut placed: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
-        let mut ends: Vec<Vec<u64>> = vec![vec![0]; heaps_n];
-        let mut offsets = vec![0u64; ones.len()];
-        for &i in &order {
-            let one = &ones[i];
-            let there = &mut placed[one.heap];
-            let at = ends[one.heap]
+    let (offsets, placed) =
+        if tiled {
+            // Tiles (module comment, "Tiled"): what cannot be reserved (depth
+            // and stencil, which the host refuses in tiles; a 3D texture under
+            // the third tier) is placed whole in the same heap
+            // (larpcity/larp#5693).
+            let whole: Vec<bool> = ones
                 .iter()
-                .map(|&end| end.next_multiple_of(one.alignment))
-                .find(|&at| {
-                    there.iter().all(|&(from, to, j)| {
-                        to <= at
-                            || from >= at + one.size
-                            || (shares[i][j] && to.min(at + one.size) - from.max(at) <= allow(i, j))
-                    })
+                .map(|o| {
+                    (o.desc.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL).0 != 0
+                        || (o.desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D
+                            && tier < D3D12_TILED_RESOURCES_TIER_3.0)
                 })
-                .unwrap_or(0);
-            offsets[i] = at;
-            there.push((at, at + one.size, i));
-            let end = at + one.size;
-            let ends = &mut ends[one.heap];
-            if let Err(spot) = ends.binary_search(&end) {
-                ends.insert(spot, end);
+                .collect();
+            let sizes: Vec<(u64, u64)> = ones.iter().map(|o| (o.size, o.alignment)).collect();
+            let (offsets, maps, top) = tile_layout(&sizes, &whole, &pages_of, &shares);
+            let mut placed: Vec<(u64, u64, usize)> = (0..ones.len())
+                .filter(|&i| whole[i])
+                .map(|i| (offsets[i], offsets[i] + ones[i].size, i))
+                .collect();
+            for (i, map) in maps.into_iter().enumerate() {
+                tile_maps[i] = map.map(Into::into);
             }
-        }
-        let packed: Vec<Packed> = ones
-            .iter()
-            .map(|o| Packed { size: o.size, alignment: o.alignment, heap: o.heap, address: o.address })
-            .collect();
-        let candidate_bytes = bounded_candidate_bytes(&packed, heaps_n, |i, j| if shares[i][j] { allow(i, j) } else { 0 });
-        let current_bytes = placed_heap_bytes(&packed, &placed);
-        tracing::info!(
-            current_mb = current_bytes >> 20,
-            candidate_mb = candidate_bytes >> 20,
-            potential_mb = current_bytes.saturating_sub(candidate_bytes) >> 20,
-            "alias pool: bounded placement packing estimate (diagnostic only)"
-        );
-        (offsets, placed)
-    } else {
-        let packed: Vec<Packed> = ones
-            .iter()
-            .map(|o| Packed { size: o.size, alignment: o.alignment, heap: o.heap, address: o.address })
-            .collect();
-        pack(&packed, &shares, heaps_n)
-    };
+            placed.push((0, top * PAGE as u64, usize::MAX));
+            (offsets, vec![placed])
+        } else if limit_overlap {
+            // Largest first, each at the lowest offset (0, or the end of one
+            // placed) where everything placed that it would overlap shares a page
+            // with it, by no more than the common-byte limit above.
+            let allow = |i: usize, j: usize| -> u64 {
+                let (a, b) = (&ones[i], &ones[j]);
+                let common = common[i][j];
+                if incompatible_float_alias((&a.desc, a.bytes), (&b.desc, b.bytes), common) {
+                    return 0;
+                }
+                allowed_overlap(common, a.bytes, a.size, b.bytes, b.size)
+            };
+            let mut order: Vec<usize> = (0..ones.len()).collect();
+            order.sort_by_key(|&i| (std::cmp::Reverse(ones[i].size), ones[i].address));
+            let mut placed: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
+            let mut ends: Vec<Vec<u64>> = vec![vec![0]; heaps_n];
+            let mut offsets = vec![0u64; ones.len()];
+            for &i in &order {
+                let one = &ones[i];
+                let there = &mut placed[one.heap];
+                let at = ends[one.heap]
+                    .iter()
+                    .map(|&end| end.next_multiple_of(one.alignment))
+                    .find(|&at| {
+                        there.iter().all(|&(from, to, j)| {
+                            to <= at
+                                || from >= at + one.size
+                                || (shares[i][j]
+                                    && to.min(at + one.size) - from.max(at) <= allow(i, j))
+                        })
+                    })
+                    .unwrap_or(0);
+                offsets[i] = at;
+                there.push((at, at + one.size, i));
+                let end = at + one.size;
+                let ends = &mut ends[one.heap];
+                if let Err(spot) = ends.binary_search(&end) {
+                    ends.insert(spot, end);
+                }
+            }
+            let packed: Vec<Packed> = ones
+                .iter()
+                .map(|o| Packed {
+                    size: o.size,
+                    alignment: o.alignment,
+                    heap: o.heap,
+                    address: o.address,
+                })
+                .collect();
+            let candidate_bytes = bounded_candidate_bytes(&packed, heaps_n, |i, j| {
+                if shares[i][j] { allow(i, j) } else { 0 }
+            });
+            let current_bytes = placed_heap_bytes(&packed, &placed);
+            tracing::info!(
+                current_mb = current_bytes >> 20,
+                candidate_mb = candidate_bytes >> 20,
+                potential_mb = current_bytes.saturating_sub(candidate_bytes) >> 20,
+                "alias pool: bounded placement packing estimate (diagnostic only)"
+            );
+            (offsets, placed)
+        } else {
+            let packed: Vec<Packed> = ones
+                .iter()
+                .map(|o| Packed {
+                    size: o.size,
+                    alignment: o.alignment,
+                    heap: o.heap,
+                    address: o.address,
+                })
+                .collect();
+            pack(&packed, &shares, heaps_n)
+        };
     let flags: [D3D12_HEAP_FLAGS; 3] = if one_heap {
         [D3D12_HEAP_FLAG_NONE; 3]
     } else {
-        [D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES, D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS]
+        [
+            D3D12_HEAP_FLAG_ALLOW_ONLY_RT_DS_TEXTURES,
+            D3D12_HEAP_FLAG_ALLOW_ONLY_NON_RT_DS_TEXTURES,
+            D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
+        ]
     };
     let heap_size = |there: &[(u64, u64, usize)]| {
-        let top = there.iter().map(|p| p.1).max().unwrap_or(0).max(PAGE as u64).next_multiple_of(PAGE as u64);
-        let alignment =
-            there.iter().map(|p| ones.get(p.2).map_or(PAGE as u64, |o| o.alignment)).max().unwrap_or(PAGE as u64);
+        let top = there
+            .iter()
+            .map(|p| p.1)
+            .max()
+            .unwrap_or(0)
+            .max(PAGE as u64)
+            .next_multiple_of(PAGE as u64);
+        let alignment = there
+            .iter()
+            .map(|p| ones.get(p.2).map_or(PAGE as u64, |o| o.alignment))
+            .max()
+            .unwrap_or(PAGE as u64);
         (top.next_multiple_of(alignment), alignment)
     };
-    let protected_bytes = ones.iter().filter(|o| policy.own.contains(&o.desc.Format.0)).map(|o| o.size).sum::<u64>();
+    let protected_bytes = ones
+        .iter()
+        .filter(|o| policy.own.contains(&o.desc.Format.0))
+        .map(|o| o.size)
+        .sum::<u64>();
     if protected_bytes != 0 && policy.automatic {
         let bytes = placed.iter().map(|there| heap_size(there).0).sum::<u64>();
         let memory = crate::cardmem::fresh_figures();
         if !policy.fits(memory, bytes) {
-            tracing::info!(bytes, ?memory, "alias pool: isolated layout cannot confirm streaming headroom");
+            tracing::info!(
+                bytes,
+                ?memory,
+                "alias pool: isolated layout cannot confirm streaming headroom"
+            );
             return Err(Why::NoHeap);
         }
     }
@@ -1114,7 +1331,10 @@ fn try_layout(
         let (size, alignment) = heap_size(there);
         let desc = D3D12_HEAP_DESC {
             SizeInBytes: size,
-            Properties: D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() },
+            Properties: D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_DEFAULT,
+                ..Default::default()
+            },
             Alignment: alignment,
             Flags: flags[n],
         };
@@ -1138,7 +1358,13 @@ fn try_layout(
         if crate::residency::alias_pool() {
             crate::residency::set_heap(&host.device, &heap, crate::residency::Priority::Critical);
         }
-        crate::host::name(&heap, || format!("the alias pool {:#x}+{:#x}, heap {n}", range.0, range.1 - range.0));
+        crate::host::name(&heap, || {
+            format!(
+                "the alias pool {:#x}+{:#x}, heap {n}",
+                range.0,
+                range.1 - range.0
+            )
+        });
         // larpcity #3789 / #4650: the pool's members are the title's render targets and
         // depth buffers. Left at WDDM's default priority on cards under 10 GiB, this heap
         // (about 0.5 GiB) is the first thing the system moves to PC memory when a new heap
@@ -1183,11 +1409,31 @@ fn try_layout(
         .iter()
         .zip(tile_maps)
         .enumerate()
-        .map(|(i, (o, tiles))| (o.address, Place { heap: o.heap, offset: offsets[i], desc: o.desc, tiles }))
+        .map(|(i, (o, tiles))| {
+            (
+                o.address,
+                Place {
+                    heap: o.heap,
+                    offset: offsets[i],
+                    desc: o.desc,
+                    tiles,
+                },
+            )
+        })
         .collect();
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-    let id = NEXT_ID.fetch_update(Relaxed, Relaxed, |n| n.checked_add(1)).expect("layout IDs exhausted");
-    Ok(Layout { id, range, placement, heaps, bytes: held, places, released: HashSet::new() })
+    let id = NEXT_ID
+        .fetch_update(Relaxed, Relaxed, |n| n.checked_add(1))
+        .expect("layout IDs exhausted");
+    Ok(Layout {
+        id,
+        range,
+        placement,
+        heaps,
+        bytes: held,
+        places,
+        released: HashSet::new(),
+    })
 }
 
 /// The layout of a heap of tiles for members of `sizes` (bytes, alignment),
@@ -1244,7 +1490,10 @@ fn tile_layout(
                 let fresh = pages.get(k).filter(|p| !index.contains_key(*p));
                 fits(there, i)
                     && fresh.is_none_or(|p| {
-                        over.get(p).unwrap_or(&empty).iter().all(|&m| !there.contains(&m) && fits(there, m))
+                        over.get(p)
+                            .unwrap_or(&empty)
+                            .iter()
+                            .all(|&m| !there.contains(&m) && fits(there, m))
                     })
             })
         };
@@ -1269,14 +1518,22 @@ fn tile_layout(
     // Every other page, in the order of their names, on the first tile
     // whose members all share a page with every member over it (a whole
     // one's past its own pages, mostly), else on a new tile.
-    let mut rest: Vec<[usize; 2]> = over.keys().filter(|p| !index.contains_key(*p)).copied().collect();
+    let mut rest: Vec<[usize; 2]> = over
+        .keys()
+        .filter(|p| !index.contains_key(*p))
+        .copied()
+        .collect();
     rest.sort_unstable();
     let whole_tiles = on.len();
     for page in rest {
         let members = &over[&page];
         // (Never a tile a member over it is on already: two of its own
         // tiles would be one.)
-        let at = (0..whole_tiles).find(|&t| members.iter().all(|&m| !on[t].contains(&m) && fits(&on[t], m)));
+        let at = (0..whole_tiles).find(|&t| {
+            members
+                .iter()
+                .all(|&m| !on[t].contains(&m) && fits(&on[t], m))
+        });
         let at = at.unwrap_or_else(|| {
             on.push(Vec::new());
             on.len() - 1
@@ -1287,11 +1544,20 @@ fn tile_layout(
     // The tiles of members in tiles over their pages.
     let mut maps: Vec<Option<Vec<u32>>> = vec![None; n];
     for i in (0..n).filter(|&i| !whole[i]) {
-        maps[i] = Some(pages_of[i].iter().take(tiles_of(i)).map(|p| index[p]).collect());
+        maps[i] = Some(
+            pages_of[i]
+                .iter()
+                .take(tiles_of(i))
+                .map(|p| index[p])
+                .collect(),
+        );
     }
-    let takes = |on: &[Vec<usize>], t: usize, i: usize| on.get(t).is_none_or(|there| fits(there, i));
+    let takes =
+        |on: &[Vec<usize>], t: usize, i: usize| on.get(t).is_none_or(|there| fits(there, i));
     for i in 0..n {
-        let Some(map) = maps[i].as_mut() else { continue };
+        let Some(map) = maps[i].as_mut() else {
+            continue;
+        };
         let mut t = 0;
         while map.len() < tiles_of(i) {
             if t == on.len() {
@@ -1321,7 +1587,10 @@ fn first_bounded_offset(size: u64, alignment: u64, constraints: &[(u64, u64, u64
         if limit >= size.min(to - from) {
             continue;
         }
-        let lo = from.saturating_add(limit).saturating_add(1).saturating_sub(size);
+        let lo = from
+            .saturating_add(limit)
+            .saturating_add(1)
+            .saturating_sub(size);
         let hi = to - limit;
         if lo < hi {
             forbidden.push((lo, hi));
@@ -1341,21 +1610,41 @@ fn first_bounded_offset(size: u64, alignment: u64, constraints: &[(u64, u64, u64
 }
 
 fn placed_heap_bytes(ones: &[Packed], placed: &[Vec<(u64, u64, usize)>]) -> u64 {
-    placed.iter().map(|there| {
-        let top = there.iter().map(|p| p.1).max().unwrap_or(0).max(PAGE as u64).next_multiple_of(PAGE as u64);
-        let alignment = there.iter().map(|p| ones[p.2].alignment).max().unwrap_or(PAGE as u64);
-        top.next_multiple_of(alignment)
-    }).sum()
+    placed
+        .iter()
+        .map(|there| {
+            let top = there
+                .iter()
+                .map(|p| p.1)
+                .max()
+                .unwrap_or(0)
+                .max(PAGE as u64)
+                .next_multiple_of(PAGE as u64);
+            let alignment = there
+                .iter()
+                .map(|p| ones[p.2].alignment)
+                .max()
+                .unwrap_or(PAGE as u64);
+            top.next_multiple_of(alignment)
+        })
+        .sum()
 }
 
-fn bounded_candidate_bytes(ones: &[Packed], heaps_n: usize, allow: impl Fn(usize, usize) -> u64) -> u64 {
+fn bounded_candidate_bytes(
+    ones: &[Packed],
+    heaps_n: usize,
+    allow: impl Fn(usize, usize) -> u64,
+) -> u64 {
     let mut order: Vec<usize> = (0..ones.len()).filter(|&i| ones[i].size > 0).collect();
     order.sort_by_key(|&i| (std::cmp::Reverse(ones[i].size), ones[i].address));
     let mut placed: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
     for i in order {
         let one = &ones[i];
         let there = &mut placed[one.heap];
-        let constraints: Vec<_> = there.iter().map(|&(from, to, j)| (from, to, allow(i, j))).collect();
+        let constraints: Vec<_> = there
+            .iter()
+            .map(|&(from, to, j)| (from, to, allow(i, j)))
+            .collect();
         let at = first_bounded_offset(one.size, one.alignment, &constraints);
         there.push((at, at + one.size, i));
     }
@@ -1366,7 +1655,11 @@ fn bounded_candidate_bytes(ones: &[Packed], heaps_n: usize, allow: impl Fn(usize
 /// to, member): largest first, each at the lowest offset (0, or the end of
 /// one placed) where everything placed that it would overlap shares a page
 /// with it (`shares`). Those of no bytes are left at 0, in no heap.
-fn pack(ones: &[Packed], shares: &[Vec<bool>], heaps_n: usize) -> (Vec<u64>, Vec<Vec<(u64, u64, usize)>>) {
+fn pack(
+    ones: &[Packed],
+    shares: &[Vec<bool>],
+    heaps_n: usize,
+) -> (Vec<u64>, Vec<Vec<(u64, u64, usize)>>) {
     let mut order: Vec<usize> = (0..ones.len()).filter(|&i| ones[i].size > 0).collect();
     order.sort_by_key(|&i| (std::cmp::Reverse(ones[i].size), ones[i].address));
     let mut placed: Vec<Vec<(u64, u64, usize)>> = vec![Vec::new(); heaps_n];
@@ -1378,7 +1671,11 @@ fn pack(ones: &[Packed], shares: &[Vec<bool>], heaps_n: usize) -> (Vec<u64>, Vec
         let at = ends[one.heap]
             .iter()
             .map(|&end| end.next_multiple_of(one.alignment))
-            .find(|&at| there.iter().all(|&(from, to, j)| to <= at || from >= at + one.size || shares[i][j]))
+            .find(|&at| {
+                there
+                    .iter()
+                    .all(|&(from, to, j)| to <= at || from >= at + one.size || shares[i][j])
+            })
             .unwrap_or(0);
         offsets[i] = at;
         there.push((at, at + one.size, i));
@@ -1393,8 +1690,14 @@ fn pack(ones: &[Packed], shares: &[Vec<bool>], heaps_n: usize) -> (Vec<u64>, Vec
 
 /// The size and alignment of a texture of `desc` made castable to `casts`,
 /// where there are any and the host has the call that says.
-fn castable_info(host: &crate::host::Host, desc: &D3D12_RESOURCE_DESC, casts: &[u32]) -> Option<(u64, u64)> {
-    use windows::Win32::Graphics::Direct3D12::{D3D12_MIP_REGION, D3D12_RESOURCE_DESC1, ID3D12Device12};
+fn castable_info(
+    host: &crate::host::Host,
+    desc: &D3D12_RESOURCE_DESC,
+    casts: &[u32],
+) -> Option<(u64, u64)> {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_MIP_REGION, D3D12_RESOURCE_DESC1, ID3D12Device12,
+    };
     use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT;
     use windows::core::Interface;
     if casts.is_empty() {
@@ -1417,8 +1720,10 @@ fn castable_info(host: &crate::host::Host, desc: &D3D12_RESOURCE_DESC, casts: &[
     let formats: Vec<DXGI_FORMAT> = casts.iter().map(|&f| DXGI_FORMAT(f as i32)).collect();
     let (count, list) = (formats.len() as u32, formats.as_ptr());
     // SAFETY: one description, its one list of `count` formats.
-    let info = unsafe { device.GetResourceAllocationInfo3(0, 1, &desc1, Some(&count), Some(&list), None) };
-    (info.SizeInBytes != u64::MAX && info.Alignment != 0).then_some((info.SizeInBytes, info.Alignment))
+    let info =
+        unsafe { device.GetResourceAllocationInfo3(0, 1, &desc1, Some(&count), Some(&list), None) };
+    (info.SizeInBytes != u64::MAX && info.Alignment != 0)
+        .then_some((info.SizeInBytes, info.Alignment))
 }
 
 /// The diagnostics report's line.
@@ -1460,7 +1765,10 @@ fn alias_pool_high() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("VICTORY_RESIDENCY_ALIAS_POOL")
             .is_none_or(|v| v.to_str().map(str::trim) != Some("0"));
-        tracing::info!(on, "alias pool: heaps at HIGH residency priority (VICTORY_RESIDENCY_ALIAS_POOL)");
+        tracing::info!(
+            on,
+            "alias pool: heaps at HIGH residency priority (VICTORY_RESIDENCY_ALIAS_POOL)"
+        );
         on
     })
 }
@@ -1472,7 +1780,10 @@ fn alias_overlap_limit() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("VICTORY_ALIAS_OVERLAP_LIMIT")
             .is_none_or(|v| v.to_str().map(str::trim) != Some("0"));
-        tracing::info!(on, "alias pool: common-byte overlap limit (VICTORY_ALIAS_OVERLAP_LIMIT)");
+        tracing::info!(
+            on,
+            "alias pool: common-byte overlap limit (VICTORY_ALIAS_OVERLAP_LIMIT)"
+        );
         on
     })
 }
@@ -1526,7 +1837,9 @@ fn incompatible_tiled_2d_pair(
     use windows::Win32::Graphics::Dxgi::Common::{
         DXGI_FORMAT_R11G11B10_FLOAT, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT,
     };
-    if a.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || b.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D {
+    if a.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || b.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+    {
         return false;
     }
     if a.Format == b.Format {
@@ -1599,14 +1912,25 @@ mod alias_policy_tests {
         assert!(placed.iter().all(|row| !row[0]));
         assert!(placed[1][2] && placed[2][1]);
         let sizes = [(2 * p, p), (2 * p, p), (2 * p, p), (p, p)];
-        let packed: Vec<_> = sizes.iter().enumerate().map(|(address, &(size, alignment))| {
-            Packed { size, alignment, heap: 0, address }
-        }).collect();
+        let packed: Vec<_> = sizes
+            .iter()
+            .enumerate()
+            .map(|(address, &(size, alignment))| Packed {
+                size,
+                alignment,
+                heap: 0,
+                address,
+            })
+            .collect();
         let (offsets, _) = pack(&packed, &placed, 1);
         assert_eq!(offsets, [0, 2 * p, 2 * p, 4 * p]);
         let (pages, tiled) = fixture(policy, true);
         assert_eq!(tiled, placed);
-        for whole in [[false; 4], [false, true, false, false], [true, false, false, false]] {
+        for whole in [
+            [false; 4],
+            [false, true, false, false],
+            [true, false, false, false],
+        ] {
             let (offsets, maps, _) = tile_layout(&sizes, &whole, &pages, &tiled);
             let tiles = |i: usize| {
                 maps[i].clone().unwrap_or_else(|| {
@@ -1640,7 +1964,13 @@ mod alias_policy_tests {
         let (pages, shares) = fixture(AliasPolicy::new(Some(""), Some("26"), None), true);
         assert!(shares[0][1] && !shares[0][2] && shares[1][2]);
         assert!(pages[0].is_empty() || pages[2].is_empty());
-        for (setting, partial) in [("0.5", true), ("0.51", false), ("2", false), ("-1", true), ("NaN", true)] {
+        for (setting, partial) in [
+            ("0.5", true),
+            ("0.51", false),
+            ("2", false),
+            ("-1", true),
+            ("NaN", true),
+        ] {
             let (_, shares) = fixture(AliasPolicy::new(Some(""), None, Some(setting)), true);
             assert!(shares[0][1]);
             assert_eq!(shares[0][2], partial);
@@ -1652,11 +1982,21 @@ mod alias_policy_tests {
     #[test]
     fn automatic_isolation_keeps_streaming_reserve_on_an_eight_gib_card() {
         let auto = AliasPolicy::new(None, None, None);
-        let memory = Figures { system: 8 << 30, budget: 7 << 30, used: 5 << 30 };
+        let memory = Figures {
+            system: 8 << 30,
+            budget: 7 << 30,
+            used: 5 << 30,
+        };
         let room = memory.target() - memory.used - memory.reserve();
         assert!(auto.fits(Some(memory), room));
         assert!(!auto.fits(Some(memory), room + 1));
-        assert!(!auto.fits(Some(Figures { used: 8 << 30, ..memory }), 1));
+        assert!(!auto.fits(
+            Some(Figures {
+                used: 8 << 30,
+                ..memory
+            }),
+            1
+        ));
         assert!(!auto.fits(None, 1));
         let forced = AliasPolicy::new(Some("26"), None, None);
         assert!(forced.fits(None, 1));
@@ -1668,17 +2008,31 @@ mod reset_tests {
     use super::*;
 
     fn layout(id: u64, placement: u64) -> Layout {
-        let place = Place { heap: 0, offset: 0, desc: buffer_desc(PAGE as u64), tiles: None };
+        let place = Place {
+            heap: 0,
+            offset: 0,
+            desc: buffer_desc(PAGE as u64),
+            tiles: None,
+        };
         Layout {
-            id, placement, range: (0, PAGE), heaps: Vec::new(), bytes: 0,
-            places: HashMap::from([(0, place)]), released: HashSet::new(),
+            id,
+            placement,
+            range: (0, PAGE),
+            heaps: Vec::new(),
+            bytes: 0,
+            places: HashMap::from([(0, place)]),
+            released: HashSet::new(),
         }
     }
 
     fn member_of(object: usize, id: u64) -> Member {
         Member {
-            object, placement: 1, layout: Some(id), end: PAGE,
-            desc: buffer_desc(PAGE as u64), casts: Box::default(),
+            object,
+            placement: 1,
+            layout: Some(id),
+            end: PAGE,
+            desc: buffer_desc(PAGE as u64),
+            casts: Box::default(),
         }
     }
 
@@ -1779,20 +2133,33 @@ mod reset_tests {
 #[cfg(test)]
 mod overlap_tests {
 
-
-
-    use super::{allowed_overlap, incompatible_float_alias, incompatible_tiled_2d_pair, tile_layout, PAGE};
+    use super::{
+        PAGE, allowed_overlap, incompatible_float_alias, incompatible_tiled_2d_pair, tile_layout,
+    };
 
     #[test]
     fn diagnostic_candidate_finds_aligned_partial_overlap_without_exceeding_the_limit() {
-        use super::{first_bounded_offset, bounded_candidate_bytes, Packed};
+        use super::{Packed, bounded_candidate_bytes, first_bounded_offset};
         let k = PAGE as u64;
         assert_eq!(first_bounded_offset(8 * k, k, &[(0, 8 * k, 4 * k)]), 4 * k);
         assert_eq!(first_bounded_offset(8 * k, k, &[(0, 8 * k, 0)]), 8 * k);
-        assert_eq!(first_bounded_offset(8 * k, 4 * k, &[(0, 8 * k, 3 * k)]), 8 * k);
+        assert_eq!(
+            first_bounded_offset(8 * k, 4 * k, &[(0, 8 * k, 3 * k)]),
+            8 * k
+        );
         let ones = [
-            Packed { size: 8 * k, alignment: k, heap: 0, address: 0 },
-            Packed { size: 8 * k, alignment: k, heap: 0, address: 1 },
+            Packed {
+                size: 8 * k,
+                alignment: k,
+                heap: 0,
+                address: 0,
+            },
+            Packed {
+                size: 8 * k,
+                alignment: k,
+                heap: 0,
+                address: 1,
+            },
         ];
         assert_eq!(bounded_candidate_bytes(&ones, 1, |_, _| 4 * k), 12 * k);
         assert_eq!(bounded_candidate_bytes(&ones, 1, |_, _| 0), 16 * k);
@@ -1809,11 +2176,23 @@ mod overlap_tests {
                             for size_b in 1..=5 {
                                 for limit_a in 0..=size.min(size_a) {
                                     for limit_b in 0..=size.min(size_b) {
-                                        let constraints = [(from_a, from_a + size_a, limit_a), (from_b, from_b + size_b, limit_b)];
-                                        let expected = (0u64..=16).step_by(alignment as usize).find(|&at| {
-                                            constraints.iter().all(|&(from, to, limit)| (at + size).min(to).saturating_sub(at.max(from)) <= limit)
-                                        }).unwrap();
-                                        assert_eq!(first_bounded_offset(size, alignment, &constraints), expected);
+                                        let constraints = [
+                                            (from_a, from_a + size_a, limit_a),
+                                            (from_b, from_b + size_b, limit_b),
+                                        ];
+                                        let expected = (0u64..=16)
+                                            .step_by(alignment as usize)
+                                            .find(|&at| {
+                                                constraints.iter().all(|&(from, to, limit)| {
+                                                    (at + size).min(to).saturating_sub(at.max(from))
+                                                        <= limit
+                                                })
+                                            })
+                                            .unwrap();
+                                        assert_eq!(
+                                            first_bounded_offset(size, alignment, &constraints),
+                                            expected
+                                        );
                                     }
                                 }
                             }
@@ -1823,7 +2202,6 @@ mod overlap_tests {
             }
         }
     }
-
 
     #[test]
     fn shoreline_float_views_cannot_share_a_partial_allocation() {
@@ -1842,15 +2220,49 @@ mod overlap_tests {
         };
         let full = 4 << 20;
         let part = 960 << 10;
-        assert!(incompatible_float_alias((&storage, full), (&target, part), part));
-        assert!(incompatible_float_alias((&target, part), (&storage, full), part));
-        assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
-        assert!(incompatible_tiled_2d_pair((&storage, full), (&target, part), || part));
-        assert!(!incompatible_tiled_2d_pair((&storage, full), (&target, full), || full));
-        let mask = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8_UNORM, ..target };
-        assert!(!incompatible_float_alias((&storage, full), (&mask, part), part));
-        let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..target };
-        assert!(!incompatible_float_alias((&storage, full), (&sampled, part), part));
+        assert!(incompatible_float_alias(
+            (&storage, full),
+            (&target, part),
+            part
+        ));
+        assert!(incompatible_float_alias(
+            (&target, part),
+            (&storage, full),
+            part
+        ));
+        assert!(!incompatible_float_alias(
+            (&storage, full),
+            (&target, full),
+            full
+        ));
+        assert!(incompatible_tiled_2d_pair(
+            (&storage, full),
+            (&target, part),
+            || part
+        ));
+        assert!(!incompatible_tiled_2d_pair(
+            (&storage, full),
+            (&target, full),
+            || full
+        ));
+        let mask = D3D12_RESOURCE_DESC {
+            Format: DXGI_FORMAT_R8_UNORM,
+            ..target
+        };
+        assert!(!incompatible_float_alias(
+            (&storage, full),
+            (&mask, part),
+            part
+        ));
+        let sampled = D3D12_RESOURCE_DESC {
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+            ..target
+        };
+        assert!(!incompatible_float_alias(
+            (&storage, full),
+            (&sampled, part),
+            part
+        ));
     }
 
     #[test]
@@ -1860,28 +2272,66 @@ mod overlap_tests {
         let storage = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
             Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
             ..Default::default()
         };
         let target = D3D12_RESOURCE_DESC {
             Format: DXGI_FORMAT_R11G11B10_FLOAT,
-            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                 | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
             ..storage
         };
         let full = 4 << 20;
         let part = 1 << 20;
-        assert!(incompatible_float_alias((&storage, full), (&target, part), part));
-        assert!(incompatible_float_alias((&target, part), (&storage, full), part));
-        assert!(!incompatible_float_alias((&storage, full), (&target, full), full));
-        for missing in [D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS] {
-            let other = D3D12_RESOURCE_DESC { Flags: missing | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, ..target };
-            assert!(!incompatible_float_alias((&storage, full), (&other, part), part));
+        assert!(incompatible_float_alias(
+            (&storage, full),
+            (&target, part),
+            part
+        ));
+        assert!(incompatible_float_alias(
+            (&target, part),
+            (&storage, full),
+            part
+        ));
+        assert!(!incompatible_float_alias(
+            (&storage, full),
+            (&target, full),
+            full
+        ));
+        for missing in [
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        ] {
+            let other = D3D12_RESOURCE_DESC {
+                Flags: missing | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+                ..target
+            };
+            assert!(!incompatible_float_alias(
+                (&storage, full),
+                (&other, part),
+                part
+            ));
         }
-        let not_uav = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, ..storage };
-        assert!(!incompatible_float_alias((&not_uav, full), (&target, part), part));
-        let volume = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, ..storage };
-        assert!(!incompatible_float_alias((&volume, full), (&target, part), part));
+        let not_uav = D3D12_RESOURCE_DESC {
+            Flags: D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+            ..storage
+        };
+        assert!(!incompatible_float_alias(
+            (&not_uav, full),
+            (&target, part),
+            part
+        ));
+        let volume = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+            ..storage
+        };
+        assert!(!incompatible_float_alias(
+            (&volume, full),
+            (&target, part),
+            part
+        ));
     }
 
     #[test]
@@ -1906,22 +2356,63 @@ mod overlap_tests {
         };
         let full = 4 << 20;
         let part = 1 << 20;
-        assert!(incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, part), || panic!("unequal sizes")));
-        assert!(incompatible_tiled_2d_pair((&hdr11, part), (&hdr16, full), || part));
-        assert!(incompatible_tiled_2d_pair((&hdr32, full), (&hdr16, part), || part));
-        assert!(incompatible_tiled_2d_pair((&hdr32, full), (&hdr11, full), || part));
+        assert!(incompatible_tiled_2d_pair(
+            (&hdr16, full),
+            (&hdr11, part),
+            || panic!("unequal sizes")
+        ));
+        assert!(incompatible_tiled_2d_pair(
+            (&hdr11, part),
+            (&hdr16, full),
+            || part
+        ));
+        assert!(incompatible_tiled_2d_pair(
+            (&hdr32, full),
+            (&hdr16, part),
+            || part
+        ));
+        assert!(incompatible_tiled_2d_pair(
+            (&hdr32, full),
+            (&hdr11, full),
+            || part
+        ));
         // Full overlap or same-format pairs are still allowed to share tiles.
-        assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&hdr11, full), || full));
-        assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&hdr16, part), || part));
+        assert!(!incompatible_tiled_2d_pair(
+            (&hdr16, full),
+            (&hdr11, full),
+            || full
+        ));
+        assert!(!incompatible_tiled_2d_pair(
+            (&hdr16, full),
+            (&hdr16, part),
+            || part
+        ));
         // HDR paired with non-HDR UNORM stays shared to keep the tiled heap compact.
-        let r8 = D3D12_RESOURCE_DESC { Format: DXGI_FORMAT_R8G8B8A8_UNORM, ..hdr11 };
-        let sampled = D3D12_RESOURCE_DESC { Flags: D3D12_RESOURCE_FLAG_NONE, ..hdr11 };
-        let volume = D3D12_RESOURCE_DESC { Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D, ..hdr11 };
+        let r8 = D3D12_RESOURCE_DESC {
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            ..hdr11
+        };
+        let sampled = D3D12_RESOURCE_DESC {
+            Flags: D3D12_RESOURCE_FLAG_NONE,
+            ..hdr11
+        };
+        let volume = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+            ..hdr11
+        };
         for other in [r8, sampled, volume] {
-            assert!(!incompatible_tiled_2d_pair((&hdr16, full), (&other, full), || panic!("unneeded page scan")));
+            assert!(!incompatible_tiled_2d_pair(
+                (&hdr16, full),
+                (&other, full),
+                || panic!("unneeded page scan")
+            ));
         }
         // Placed heaps retain the narrower shoreline rule.
-        assert!(!incompatible_float_alias((&hdr16, full), (&hdr11, part), part));
+        assert!(!incompatible_float_alias(
+            (&hdr16, full),
+            (&hdr11, part),
+            part
+        ));
     }
 
     #[test]
@@ -1937,18 +2428,27 @@ mod overlap_tests {
         let b = maps[1].as_ref().unwrap();
         assert_eq!(a.len(), 4);
         assert_eq!(b.len(), 2);
-        assert!(b.iter().all(|t| !a.contains(t)), "incompatible pair must not share tiles: {a:?} vs {b:?}");
+        assert!(
+            b.iter().all(|t| !a.contains(t)),
+            "incompatible pair must not share tiles: {a:?} vs {b:?}"
+        );
         assert_eq!(top, 6);
     }
 
     #[test]
     fn allowed_overlap_scales_common_console_bytes_to_host_size() {
         // 1 MiB shared out of a 4 MiB (host 4 MiB) and 2 MiB (host 3 MiB) member -> min(1 MiB, 1.5 MiB) = 1 MiB.
-        assert_eq!(allowed_overlap(1 << 20, 4 << 20, 4 << 20, 2 << 20, 3 << 20), 1 << 20);
+        assert_eq!(
+            allowed_overlap(1 << 20, 4 << 20, 4 << 20, 2 << 20, 3 << 20),
+            1 << 20
+        );
         // Zero common bytes allows zero host overlap even if pages touch.
         assert_eq!(allowed_overlap(0, 4 << 20, 4 << 20, 2 << 20, 2 << 20), 0);
         // Full overlap caps at the smaller member's host size.
-        assert_eq!(allowed_overlap(2 << 20, 4 << 20, 4 << 20, 2 << 20, 2 << 20), 2 << 20);
+        assert_eq!(
+            allowed_overlap(2 << 20, 4 << 20, 4 << 20, 2 << 20, 2 << 20),
+            2 << 20
+        );
     }
 }
 
@@ -1966,7 +2466,12 @@ mod tiled_layout_tests {
 
     #[test]
     fn members_overlap_only_where_they_share_a_page() {
-        let one = |size: u64, address: usize| Packed { size, alignment: 1, heap: 0, address };
+        let one = |size: u64, address: usize| Packed {
+            size,
+            alignment: 1,
+            heap: 0,
+            address,
+        };
         // A (8) shares with C (4); B (6) with none; D has no bytes.
         let ones = [one(8, 0), one(6, 1), one(4, 2), one(0, 3)];
         let mut shares = vec![vec![false; 4]; 4];
@@ -2008,7 +2513,11 @@ mod tiled_layout_tests {
                 on[t as usize].push(i);
             }
         }
-        assert!(on.iter().all(|there| there.iter().all(|&i| there.iter().all(|&j| i == j || shares[i][j]))));
+        assert!(on.iter().all(|there| {
+            there
+                .iter()
+                .all(|&i| there.iter().all(|&j| i == j || shares[i][j]))
+        }));
     }
 
     #[test]
@@ -2053,7 +2562,11 @@ mod tiled_layout_tests {
             for i in 0..n {
                 if whole[i] {
                     assert!(maps[i].is_none());
-                    assert_eq!(offsets[i] % sizes[i].1, 0, "a whole one keeps its alignment");
+                    assert_eq!(
+                        offsets[i] % sizes[i].1,
+                        0,
+                        "a whole one keeps its alignment"
+                    );
                     for t in offsets[i] / T..(offsets[i] + sizes[i].0).div_ceil(T) {
                         on[t as usize].push(i);
                     }
@@ -2063,7 +2576,11 @@ mod tiled_layout_tests {
                     let mut seen = map.clone();
                     seen.sort_unstable();
                     seen.dedup();
-                    assert_eq!(seen.len(), map.len(), "no two of a member's tiles on one heap tile");
+                    assert_eq!(
+                        seen.len(),
+                        map.len(),
+                        "no two of a member's tiles on one heap tile"
+                    );
                     for &t in map {
                         on[t as usize].push(i);
                     }
@@ -2072,7 +2589,10 @@ mod tiled_layout_tests {
             for there in &on {
                 for &i in there {
                     for &j in there {
-                        assert!(i == j || shares[i][j], "members {i} and {j} share no page but a tile");
+                        assert!(
+                            i == j || shares[i][j],
+                            "members {i} and {j} share no page but a tile"
+                        );
                     }
                 }
             }
@@ -2086,7 +2606,10 @@ mod tiled_layout_tests {
             Alignment: 65536,
             ..Default::default()
         };
-        assert_eq!(reserved_desc(&texture).Layout, D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE);
+        assert_eq!(
+            reserved_desc(&texture).Layout,
+            D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE
+        );
         assert_eq!(reserved_desc(&texture).Alignment, 0);
         let buffer = buffer_desc(1 << 16);
         assert_eq!(reserved_desc(&buffer).Layout, buffer.Layout);

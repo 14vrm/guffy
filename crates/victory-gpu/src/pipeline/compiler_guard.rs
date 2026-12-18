@@ -23,14 +23,20 @@ pub fn with_offline_shader<T>(hash: &str, stage: HwStage, check: impl FnOnce() -
             OFFLINE.set(self.0);
         }
     }
-    let id = u64::from_str_radix(hash, 16).ok().filter(|_| hash.len() == 16);
+    let id = u64::from_str_radix(hash, 16)
+        .ok()
+        .filter(|_| hash.len() == 16);
     let _restore = Restore(OFFLINE.replace(id.map(|id| (id, stage))));
     check()
 }
 
 // Format only on a fault or an explicitly traced native call. The partner
 // follows translate::check_pipeline and has no source container of its own.
-#[cfg(any(test, feature = "diagnostics", all(windows, target_env = "msvc", target_arch = "x86_64")))]
+#[cfg(any(
+    test,
+    feature = "diagnostics",
+    all(windows, target_env = "msvc", target_arch = "x86_64")
+))]
 fn shader_label(blob: Option<&str>) -> String {
     if blob.is_some() {
         return crate::pipeline::blobs::label_now();
@@ -74,14 +80,23 @@ thread_local! {
 
 /// A rejected load may be promoted to a draw before its fresh creation.
 /// Recheck the atomic for each attempt, without taking a queue or map lock.
-pub(crate) fn with_request<T>(key: &str, startup: bool, asked: &AtomicU64, build: impl FnOnce() -> T) -> T {
+pub(crate) fn with_request<T>(
+    key: &str,
+    startup: bool,
+    asked: &AtomicU64,
+    build: impl FnOnce() -> T,
+) -> T {
     struct Restore(Option<Request>);
     impl Drop for Restore {
         fn drop(&mut self) {
             REQUEST.set(self.0);
         }
     }
-    let request = u128::from_str_radix(key, 16).ok().map(|key| Request { key, startup, asked });
+    let request = u128::from_str_radix(key, 16).ok().map(|key| Request {
+        key,
+        startup,
+        asked,
+    });
     let _restore = Restore(REQUEST.replace(request));
     build()
 }
@@ -99,7 +114,8 @@ fn observe<T>(
     // SAFETY: only with_request installs this pointer, on this thread,
     // with a live shared borrow through the call and restoration on unwind.
     // No pointer escapes to the observer.
-    let speculative = request.startup && unsafe { (*request.asked).load(Ordering::Relaxed) == u64::MAX };
+    let speculative =
+        request.startup && unsafe { (*request.asked).load(Ordering::Relaxed) == u64::MAX };
     let mut call = Some(call);
     let mut result = None;
     (observer.attempt)(request.key, speculative, kind, name, mode, &mut || {
@@ -338,9 +354,15 @@ mod tests {
         let hash = blake3::hash(b"");
         for (stage, expected) in [
             (HwStage::Cs, "compute container=af1349b9f5f9a1a6"),
-            (HwStage::Vs, "vertex container=af1349b9f5f9a1a6 + stub pixel"),
+            (
+                HwStage::Vs,
+                "vertex container=af1349b9f5f9a1a6 + stub pixel",
+            ),
             (HwStage::Ms, "mesh container=af1349b9f5f9a1a6 + stub pixel"),
-            (HwStage::Ps, "pixel container=af1349b9f5f9a1a6 + stub vertex"),
+            (
+                HwStage::Ps,
+                "pixel container=af1349b9f5f9a1a6 + stub vertex",
+            ),
         ] {
             let label = with_offline_shader(&hash.to_hex()[..16], stage, || shader_label(None));
             assert_eq!(label, expected);

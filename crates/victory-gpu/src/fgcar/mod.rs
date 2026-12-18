@@ -35,13 +35,23 @@ pub(crate) fn shadow_on() -> bool {
 }
 
 pub(crate) fn wanted() -> swap::Wanted {
-    swap::Wanted { car: on(), edge: edge_on() }
+    swap::Wanted {
+        car: on(),
+        edge: edge_on(),
+    }
 }
 
 fn switch(variable: &str, what: &str) -> bool {
-    let on = std::env::var(variable)
-        .map_or(true, |v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"));
-    tracing::info!("FSR frame generation {what}: {}", if on { "on" } else { "off" });
+    let on = std::env::var(variable).map_or(true, |v| {
+        !matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    });
+    tracing::info!(
+        "FSR frame generation {what}: {}",
+        if on { "on" } else { "off" }
+    );
     on
 }
 
@@ -70,21 +80,38 @@ mod tests {
     /// (`int(field * size)`) and read apart in the patched passes.
     #[test]
     fn the_field_marks_without_moving_lookups() {
-        for size in [[640, 360], [1280, 720], [1920, 1080], [1920, 1088], [2560, 1440], [3840, 2160], [4096, 4096]] {
+        for size in [
+            [640, 360],
+            [1280, 720],
+            [1920, 1080],
+            [1920, 1088],
+            [2560, 1440],
+            [3840, 2160],
+            [4096, 4096],
+        ] {
             let unit = field_unit(size);
             let stored = as_half(unit);
             for axis in size {
                 assert_eq!((stored * axis as f32) as i32, 0, "{size:?} moves a lookup");
             }
             let biggest = size[0].max(size[1]) as f32;
-            assert!(stored * biggest > 0.4 && stored * biggest < 0.5, "{size:?} reads as unmarked");
+            assert!(
+                stored * biggest > 0.4 && stored * biggest < 0.5,
+                "{size:?} reads as unmarked"
+            );
             for level in [0.41, 0.43, 0.44, 0.46] {
                 let strip = as_half(unit * level / 0.49) * biggest;
-                assert!((strip - level).abs() < 0.002, "{size:?}: the strip's {level} reads as {strip}");
+                assert!(
+                    (strip - level).abs() < 0.002,
+                    "{size:?}: the strip's {level} reads as {strip}"
+                );
             }
             for (weight, low, high) in [(0.26, 0.25, 0.265), (0.38, 0.375, 0.39)] {
                 let zone = as_half(zone_unit(size) * weight) * biggest;
-                assert!(zone > low && zone < high, "{size:?}: the shadow's zone reads as {zone}");
+                assert!(
+                    zone > low && zone < high,
+                    "{size:?}: the shadow's zone reads as {zone}"
+                );
             }
         }
     }

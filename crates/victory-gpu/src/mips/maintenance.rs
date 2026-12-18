@@ -144,7 +144,9 @@ fn prepare(caller: Caller) {
     // Neither the handles lock nor the ready batch is held during driver
     // calls. A racing submit can leave the next pass to the active caller.
     static HISTORY: OnceLock<Mutex<Refusals>> = OnceLock::new();
-    let Ok(mut history) = HISTORY.get_or_init(Default::default).try_lock() else { return };
+    let Ok(mut history) = HISTORY.get_or_init(Default::default).try_lock() else {
+        return;
+    };
     let limits = Limits::for_pass(caller, sparse.pressure);
     let placed = history.place_limited(order, &sparse, crate::frame::current(), limits, |source| {
         let Some(old) = source.made() else {
@@ -234,10 +236,12 @@ fn candidates(lock: &RwLock<Option<Mips>>, sparse: &[u64], caller: Caller) -> Op
     let mut guard = caller.acquire_read(lock)?;
     let has_sparse_kept = guard.as_ref().is_some_and(|m| {
         !m.store.kept.is_empty()
-            && m.store
-                .kept
-                .values()
-                .any(|name| m.store.by_name.get(name).is_some_and(|s| rank(s.hosted.heap()).is_some()))
+            && m.store.kept.values().any(|name| {
+                m.store
+                    .by_name
+                    .get(name)
+                    .is_some_and(|s| rank(s.hosted.heap()).is_some())
+            })
     });
     if has_sparse_kept {
         drop(guard);
@@ -438,14 +442,17 @@ impl Refusals {
                     }
                     let delay = reason.retry_after();
                     if delay != 0 {
-                        self.seen.insert(key, (revision, frame.saturating_add(delay)));
+                        self.seen
+                            .insert(key, (revision, frame.saturating_add(delay)));
                     }
                     Attempt::Refused
                 }
             }
         });
         if let Some(key) = last_refused
-            && limits.deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+            && limits
+                .deadline
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
         {
             *cursor = Some(key);
         }
@@ -474,7 +481,9 @@ fn place_limited(
             break;
         }
         if attempted
-            && limits.deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline)
+            && limits
+                .deadline
+                .is_some_and(|deadline| std::time::Instant::now() >= deadline)
         {
             break;
         }
@@ -618,18 +627,25 @@ mod refusal_tests {
     }
 
     fn groups(sources: &[Arc<Hosted>]) -> Vec<Group> {
-        sources.iter().enumerate().map(|(rank, hosted)| Group {
-            rank,
-            hosted: hosted.clone(),
-            name: None,
-            handles: Vec::new(),
-        }).collect()
+        sources
+            .iter()
+            .enumerate()
+            .map(|(rank, hosted)| Group {
+                rank,
+                hosted: hosted.clone(),
+                name: None,
+                handles: Vec::new(),
+            })
+            .collect()
     }
 
     #[test]
     fn expired_deadline_stops_after_one_failed_relocation() {
         let sources = [1, 2, 3, 4].map(Hosted::for_compaction_test);
-        let limits = Limits { deadline: Some(std::time::Instant::now()), ..Limits::full() };
+        let limits = Limits {
+            deadline: Some(std::time::Instant::now()),
+            ..Limits::full()
+        };
         let mut attempts = 0;
         let placed = place_limited(groups(&sources), limits, |_| {
             attempts += 1;
@@ -643,13 +659,22 @@ mod refusal_tests {
     fn four_stuck_heaps_do_not_hide_the_next_texture() {
         let mut history = Refusals::default();
         let sparse = snapshot(&[1, 2, 3, 4, 5]);
-        let sources = sparse.ids.iter().copied().map(Hosted::for_compaction_test).collect::<Vec<_>>();
+        let sources = sparse
+            .ids
+            .iter()
+            .copied()
+            .map(Hosted::for_compaction_test)
+            .collect::<Vec<_>>();
         let attempt = |h: &Hosted| match h.heap() {
             5 => Ok(Attempt::Placed(Hosted::for_compaction_test(6), 1, 4096)),
             4 => Err(Refusal::Rejected),
             _ => Err(Refusal::NoFit),
         };
-        assert!(history.place(groups(&sources), &sparse, 1, attempt).is_empty());
+        assert!(
+            history
+                .place(groups(&sources), &sparse, 1, attempt)
+                .is_empty()
+        );
         assert_eq!(history.seen.len(), COMPACT_MOST_REFUSED as usize);
         let placed = history.place(groups(&sources), &sparse, 2, attempt);
         assert_eq!(placed.len(), 1);
@@ -661,19 +686,29 @@ mod refusal_tests {
         // Two full pages, then a single candidate. Exercise both empty
         // handle lists and perpetual driver refusals on the earlier pages.
         let ids: Vec<_> = (1..=2 * COMPACT_HEAPS as u64 + 1).collect();
-        let sources = ids.iter().copied().map(Hosted::for_compaction_test).collect::<Vec<_>>();
+        let sources = ids
+            .iter()
+            .copied()
+            .map(Hosted::for_compaction_test)
+            .collect::<Vec<_>>();
         for missing in [true, false] {
             let mut history = Refusals::default();
             let mut tried = Vec::new();
             let mut moved = Vec::new();
             for scan in 0..4 {
                 // SAFETY: the allocator's page selector takes only scalar values.
-                let page = unsafe { victory_d3d12ma_sparse_page(scan, ids.len() as u64, COMPACT_HEAPS as u64) } as usize;
+                let page = unsafe {
+                    victory_d3d12ma_sparse_page(scan, ids.len() as u64, COMPACT_HEAPS as u64)
+                } as usize;
                 let start = page * COMPACT_HEAPS;
                 let end = (start + COMPACT_HEAPS).min(ids.len());
                 let mut sparse = snapshot(&ids[start..end]);
                 sparse.page = page;
-                let order = if missing && page < 2 { Vec::new() } else { groups(&sources[start..end]) };
+                let order = if missing && page < 2 {
+                    Vec::new()
+                } else {
+                    groups(&sources[start..end])
+                };
                 moved.extend(history.place(order, &sparse, scan, |h| {
                     tried.push(h.heap());
                     if h.heap() == *ids.last().unwrap() {
@@ -695,7 +730,12 @@ mod refusal_tests {
     fn expired_heads_cannot_starve_a_tail_longer_than_the_retry_window() {
         let mut history = Refusals::default();
         let sparse = snapshot(&(1..=41).collect::<Vec<_>>());
-        let sources = sparse.ids.iter().copied().map(Hosted::for_compaction_test).collect::<Vec<_>>();
+        let sources = sparse
+            .ids
+            .iter()
+            .copied()
+            .map(Hosted::for_compaction_test)
+            .collect::<Vec<_>>();
         let mut tried = Vec::new();
         for frame in 0..=10 {
             history.place(groups(&sources), &sparse, frame, |h| {
@@ -710,7 +750,12 @@ mod refusal_tests {
     fn refusal_expiry_is_per_texture_and_driver_errors_are_never_cached() {
         let mut history = Refusals::default();
         let sparse = snapshot(&[1, 2, 3]);
-        let sources = sparse.ids.iter().copied().map(Hosted::for_compaction_test).collect::<Vec<_>>();
+        let sources = sparse
+            .ids
+            .iter()
+            .copied()
+            .map(Hosted::for_compaction_test)
+            .collect::<Vec<_>>();
         let mut visits = [Vec::new(), Vec::new(), Vec::new()];
         for frame in 0..=16 {
             history.place(groups(&sources), &sparse, frame, |h| {
@@ -728,7 +773,10 @@ mod refusal_tests {
     fn pool_mutations_invalidate_only_affected_refusals_and_pressure_reopens_all() {
         let mut history = Refusals::default();
         let mut sparse = snapshot(&[1, 2]);
-        let sources = [Hosted::for_compaction_test(1), Hosted::for_compaction_test(2)];
+        let sources = [
+            Hosted::for_compaction_test(1),
+            Hosted::for_compaction_test(2),
+        ];
         let mut probe = |sparse: &SparseHeaps, frame| {
             let mut tried = Vec::new();
             history.place(groups(&sources), sparse, frame, |h| {

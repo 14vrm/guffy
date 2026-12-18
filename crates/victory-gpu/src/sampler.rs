@@ -78,8 +78,15 @@ impl Fields {
 fn secondary_bias_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     static LEGACY_ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    crate::perf_flags::env_bool(&ON, "VICTORY_SECONDARY_MIP_BIAS", "secondary sampler mip bias")
-        && crate::perf_flags::env_bool(&LEGACY_ON, "VICTORY_SECONDARY_LOD_BIAS", "legacy secondary sampler mip bias")
+    crate::perf_flags::env_bool(
+        &ON,
+        "VICTORY_SECONDARY_MIP_BIAS",
+        "secondary sampler mip bias",
+    ) && crate::perf_flags::env_bool(
+        &LEGACY_ON,
+        "VICTORY_SECONDARY_LOD_BIAS",
+        "legacy secondary sampler mip bias",
+    )
 }
 
 /// Secondary bias is signed 1.4. Combine the title fields before the
@@ -92,7 +99,11 @@ fn level_bias(primary: f32, secondary: f32, use_secondary: bool) -> f32 {
     } else {
         0.0
     };
-    let sum = if secondary == 0.0 { primary } else { primary + secondary };
+    let sum = if secondary == 0.0 {
+        primary
+    } else {
+        primary + secondary
+    };
     sum.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
 }
 
@@ -151,8 +162,14 @@ mod tests {
     fn disabled_secondary_bias_ignores_word_12_and_preserves_primary() {
         assert_eq!(level_bias(0.0, -1.5, false).to_bits(), 0.0f32.to_bits());
         assert_eq!(level_bias(-0.0, -1.5, false).to_bits(), (-0.0f32).to_bits());
-        assert_eq!(level_bias(-0.25, -2.0, false).to_bits(), (-0.25f32).to_bits());
-        assert_eq!(level_bias(f32::NAN, -2.0, false).to_bits(), 0.0f32.to_bits());
+        assert_eq!(
+            level_bias(-0.25, -2.0, false).to_bits(),
+            (-0.25f32).to_bits()
+        );
+        assert_eq!(
+            level_bias(f32::NAN, -2.0, false).to_bits(),
+            0.0f32.to_bits()
+        );
     }
 
     #[test]

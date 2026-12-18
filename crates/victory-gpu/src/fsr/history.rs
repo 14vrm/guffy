@@ -1,11 +1,16 @@
 pub(crate) fn valid_dispatch(
-    render: [u32; 2], upscale: [u32; 2], max_render: [u32; 2], max_upscale: [u32; 2],
-    jitter: [f32; 2], scale: [f32; 2],
+    render: [u32; 2],
+    upscale: [u32; 2],
+    max_render: [u32; 2],
+    max_upscale: [u32; 2],
+    jitter: [f32; 2],
+    scale: [f32; 2],
 ) -> bool {
     let fits = |size: [u32; 2], limit: [u32; 2]| {
         !size.contains(&0) && size.into_iter().zip(limit).all(|(n, max)| n <= max)
     };
-    fits(render, max_render) && (upscale == [0, 0] || fits(upscale, max_upscale))
+    fits(render, max_render)
+        && (upscale == [0, 0] || fits(upscale, max_upscale))
         && jitter.into_iter().chain(scale).all(f32::is_finite)
 }
 
@@ -31,16 +36,35 @@ impl History {
         }
     }
 
-    pub(crate) fn reset(&self, render: [u32; 2], upscale: [u32; 2], frame: u64, requested: bool) -> bool {
-        requested || self.last.is_none_or(|(old_render, old_upscale, old_frame)| {
-            let gap = frame != 0 && old_frame != 0 && (frame < old_frame || frame - old_frame > 1);
-            gap || old_upscale != upscale || old_render.into_iter().zip(render).any(|(old, new)| {
-                old.abs_diff(new) as u64 * 8 > u64::from(old.max(1))
-            })
-        })
+    pub(crate) fn reset(
+        &self,
+        render: [u32; 2],
+        upscale: [u32; 2],
+        frame: u64,
+        requested: bool,
+    ) -> bool {
+        requested
+            || self
+                .last
+                .is_none_or(|(old_render, old_upscale, old_frame)| {
+                    let gap = frame != 0
+                        && old_frame != 0
+                        && (frame < old_frame || frame - old_frame > 1);
+                    gap || old_upscale != upscale
+                        || old_render
+                            .into_iter()
+                            .zip(render)
+                            .any(|(old, new)| old.abs_diff(new) as u64 * 8 > u64::from(old.max(1)))
+                })
     }
 
-    pub(crate) fn record(&mut self, render: [u32; 2], upscale: [u32; 2], frame: u64, succeeded: bool) {
+    pub(crate) fn record(
+        &mut self,
+        render: [u32; 2],
+        upscale: [u32; 2],
+        frame: u64,
+        succeeded: bool,
+    ) {
         self.last = succeeded.then_some((render, upscale, frame));
     }
 

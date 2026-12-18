@@ -32,8 +32,12 @@ impl Mark {
 
     pub(crate) fn asked(&self, who: Who) {
         let state = self.0.load(Relaxed);
-        if state == UNTRACKED || state == INELIGIBLE
-            || matches!(who, Who::CopySource | Who::CopyDest | Who::Fill | Who::RtRange)
+        if state == UNTRACKED
+            || state == INELIGIBLE
+            || matches!(
+                who,
+                Who::CopySource | Who::CopyDest | Who::Fill | Who::RtRange
+            )
         {
             return;
         }
@@ -72,7 +76,10 @@ pub(crate) fn note(copy: &Arc<Shadow>) {
     // A recording thread may already have bound the copy after the table
     // was unlocked. Its frame stamp still identifies an eligible spill.
     if copy.place.eligible() {
-        SPILLS.lock().unwrap_or_else(|e| e.into_inner()).push(Arc::downgrade(copy));
+        SPILLS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(Arc::downgrade(copy));
     }
 }
 
@@ -115,14 +122,24 @@ pub(crate) fn mover() {
     // spills during pressure and cooldown so their weak references drain.
     static CALM: Mutex<Calm> = Mutex::new(Calm { last: 0, streak: 0 });
     let until = COOLDOWN_UNTIL.load(Relaxed);
-    let available = if frame < until { 0 } else { super::placement_room() };
-    let headroom = CALM.lock().unwrap_or_else(|e| e.into_inner())
-        .room(frame, until, super::pressure_level(), available);
+    let available = if frame < until {
+        0
+    } else {
+        super::placement_room()
+    };
+    let headroom = CALM.lock().unwrap_or_else(|e| e.into_inner()).room(
+        frame,
+        until,
+        super::pressure_level(),
+        available,
+    );
     let candidates: Vec<_> = {
         let mut spills = SPILLS.lock().unwrap_or_else(|e| e.into_inner());
         let mut candidates = Vec::new();
         spills.retain(|weak| {
-            let Some(copy) = weak.upgrade() else { return false };
+            let Some(copy) = weak.upgrade() else {
+                return false;
+            };
             if copy.place.recent(frame) {
                 candidates.push(copy);
                 true
@@ -153,7 +170,9 @@ pub(crate) fn mover() {
             }
             continue;
         }
-        if crate::host::flights_write(start as usize, (start + len) as usize) || copy.writes_pending() {
+        if crate::host::flights_write(start as usize, (start + len) as usize)
+            || copy.writes_pending()
+        {
             #[cfg(feature = "diagnostics")]
             if let Some(p) = &mut pass {
                 p.skipped_pending_write += 1;
@@ -175,7 +194,11 @@ pub(crate) fn mover() {
         p.finish(headroom, moved);
     }
     if moved != 0 {
-        tracing::debug!(frame, mib = (moved as f64) / ((1 << 20) as f64), "card memory: promoted read-only shadows");
+        tracing::debug!(
+            frame,
+            mib = (moved as f64) / ((1 << 20) as f64),
+            "card memory: promoted read-only shadows"
+        );
     }
 }
 
@@ -205,7 +228,11 @@ pub(super) mod pressure_log {
     pub(super) fn window() -> Option<&'static Counts<AtomicU64>> {
         static WINDOW: OnceLock<Option<Counts<AtomicU64>>> = OnceLock::new();
         WINDOW
-            .get_or_init(|| std::env::var_os("VICTORY_LOG_STREAM_PRESSURE").is_some_and(|v| v == "1").then(Counts::default))
+            .get_or_init(|| {
+                std::env::var_os("VICTORY_LOG_STREAM_PRESSURE")
+                    .is_some_and(|v| v == "1")
+                    .then(Counts::default)
+            })
             .as_ref()
     }
 
@@ -240,24 +267,40 @@ pub(super) mod pressure_log {
             // The loop stops at zero room, before reading the next span.
             // Report the stop condition without guessing which spans fit.
             // placement_room also returns zero when figures are unavailable.
-            let checked =
-                self.over_headroom + self.over_frame_only + self.skipped_pending_write + self.attempts;
+            let checked = self.over_headroom
+                + self.over_frame_only
+                + self.skipped_pending_write
+                + self.attempts;
             let unvisited = self.candidates - checked;
             if unvisited != 0 {
                 if moved == headroom {
-                    self.window.unvisited_zero_headroom.fetch_add(unvisited, Relaxed);
+                    self.window
+                        .unvisited_zero_headroom
+                        .fetch_add(unvisited, Relaxed);
                 } else {
                     debug_assert_eq!(moved, PER_FRAME);
-                    self.window.unvisited_frame_cap.fetch_add(unvisited, Relaxed);
+                    self.window
+                        .unvisited_frame_cap
+                        .fetch_add(unvisited, Relaxed);
                 }
             }
-            self.window.latest_candidates.store(self.candidates, Relaxed);
+            self.window
+                .latest_candidates
+                .store(self.candidates, Relaxed);
             self.window.passes.fetch_add(1, Relaxed);
-            self.window.over_headroom.fetch_add(self.over_headroom, Relaxed);
-            self.window.over_frame_only.fetch_add(self.over_frame_only, Relaxed);
-            self.window.skipped_pending_write.fetch_add(self.skipped_pending_write, Relaxed);
+            self.window
+                .over_headroom
+                .fetch_add(self.over_headroom, Relaxed);
+            self.window
+                .over_frame_only
+                .fetch_add(self.over_frame_only, Relaxed);
+            self.window
+                .skipped_pending_write
+                .fetch_add(self.skipped_pending_write, Relaxed);
             self.window.attempts.fetch_add(self.attempts, Relaxed);
-            self.window.failed_place.fetch_add(self.failed_place, Relaxed);
+            self.window
+                .failed_place
+                .fetch_add(self.failed_place, Relaxed);
             self.window.promoted_bytes.fetch_add(moved, Relaxed);
         }
     }
@@ -329,7 +372,12 @@ pub(super) mod pressure_log {
             window.begin(1).unwrap().finish(0, 0);
             assert_eq!(
                 window.take(),
-                Counts { latest_candidates: 1, passes: 1, unvisited_zero_headroom: 1, ..Counts::default() }
+                Counts {
+                    latest_candidates: 1,
+                    passes: 1,
+                    unvisited_zero_headroom: 1,
+                    ..Counts::default()
+                }
             );
 
             let headroom = 128 << 20;
@@ -338,7 +386,12 @@ pub(super) mod pressure_log {
             pass.finish(headroom, 0);
             assert_eq!(
                 window.take(),
-                Counts { latest_candidates: 1, passes: 1, over_frame_only: 1, ..Counts::default() }
+                Counts {
+                    latest_candidates: 1,
+                    passes: 1,
+                    over_frame_only: 1,
+                    ..Counts::default()
+                }
             );
         }
 
@@ -384,10 +437,22 @@ pub(super) mod pressure_log {
             assert!(window.begin(0).is_none());
             assert_eq!(
                 window.take(),
-                Counts { passes: 2, empty_passes: 1, unvisited_zero_headroom: 2, ..Counts::default() }
+                Counts {
+                    passes: 2,
+                    empty_passes: 1,
+                    unvisited_zero_headroom: 2,
+                    ..Counts::default()
+                }
             );
             assert!(window.begin(0).is_none());
-            assert_eq!(window.take(), Counts { passes: 1, empty_passes: 1, ..Counts::default() });
+            assert_eq!(
+                window.take(),
+                Counts {
+                    passes: 1,
+                    empty_passes: 1,
+                    ..Counts::default()
+                }
+            );
             assert_eq!(window.take(), Counts::default());
         }
     }

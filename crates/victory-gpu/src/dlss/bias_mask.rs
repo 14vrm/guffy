@@ -48,7 +48,8 @@ impl Policy {
 
 fn policy() -> Policy {
     static MODE: OnceLock<Policy> = OnceLock::new();
-    *MODE.get_or_init(|| Policy::parse(&std::env::var("VICTORY_DLSS_BIAS_MASK").unwrap_or_default()))
+    *MODE
+        .get_or_init(|| Policy::parse(&std::env::var("VICTORY_DLSS_BIAS_MASK").unwrap_or_default()))
 }
 
 pub(super) fn use_title() -> bool {

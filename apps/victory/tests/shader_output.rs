@@ -93,18 +93,34 @@ fn incomplete_promoted_replacement_falls_back_to_translation() {
             .unwrap();
         let log = String::from_utf8_lossy(&result.stderr);
         assert!(result.status.success(), "{log}");
-        let summary = log.lines().find(|line| line.contains("shader replacements: folder read")).unwrap();
+        let summary = log
+            .lines()
+            .find(|line| line.contains("shader replacements: folder read"))
+            .unwrap();
         if complete {
-            assert!(summary.contains("usable=1 ") && summary.contains("refused=0"), "{log}");
+            assert!(
+                summary.contains("usable=1 ") && summary.contains("refused=0"),
+                "{log}"
+            );
         } else {
-            assert!(summary.contains("usable=0 ") && summary.contains("refused=1"), "{log}");
-            assert!(log.contains("VODKA-Setup.exe") && log.contains("vodka-win64.zip"), "{log}");
+            assert!(
+                summary.contains("usable=0 ") && summary.contains("refused=1"),
+                "{log}"
+            );
+            assert!(
+                log.contains("VODKA-Setup.exe") && log.contains("vodka-win64.zip"),
+                "{log}"
+            );
         }
     };
     check(false);
     let sidecars = ["cbvs", "srvs", "tsrvs", "tuavs"];
     for ext in sidecars {
-        fs::copy(source.join(name).with_extension(ext), shader.with_extension(ext)).unwrap();
+        fs::copy(
+            source.join(name).with_extension(ext),
+            shader.with_extension(ext),
+        )
+        .unwrap();
     }
     for ext in sidecars {
         let path = shader.with_extension(ext);

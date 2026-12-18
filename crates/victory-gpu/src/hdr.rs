@@ -6,10 +6,10 @@
 //! Ported from Darner / bandaid (`hdr.rs`, GPL-3.0-or-later).
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use windows::Win32::Graphics::Dxgi::Common::{
-    DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+    DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020,
     DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_UNORM,
 };
 use windows::Win32::Graphics::Dxgi::{
@@ -87,7 +87,10 @@ pub fn hdr_enabled() -> bool {
 }
 
 fn asked_on(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "on" | "true" | "yes")
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "on" | "true" | "yes"
+    )
 }
 
 /// Whether the swap chain is currently presenting in HDR10 (PQ / BT.2020).
@@ -122,8 +125,16 @@ pub fn paper_white() -> f32 {
 fn paper_white_env() -> (Option<f32>, Option<f32>) {
     static ENV: OnceLock<(Option<f32>, Option<f32>)> = OnceLock::new();
     *ENV.get_or_init(|| {
-        let var = |name| std::env::var(name).ok().as_deref().and_then(parse_paper_white);
-        (var("VICTORY_HDR_PAPER_WHITE"), var("DARNER_HDR_PAPER_WHITE"))
+        let var = |name| {
+            std::env::var(name)
+                .ok()
+                .as_deref()
+                .and_then(parse_paper_white)
+        };
+        (
+            var("VICTORY_HDR_PAPER_WHITE"),
+            var("DARNER_HDR_PAPER_WHITE"),
+        )
     })
 }
 
@@ -170,7 +181,11 @@ const P709_TO_P2020: [[f64; 3]; 3] = [
 
 /// SMPTE ST 2084 inverse EOTF: nits (0 to 10000) to the 0 to 1 PQ signal.
 pub(crate) fn pq_encode(nits: f64) -> f64 {
-    let y = if nits.is_finite() { nits.clamp(0.0, 10000.0) / 10000.0 } else { 0.0 };
+    let y = if nits.is_finite() {
+        nits.clamp(0.0, 10000.0) / 10000.0
+    } else {
+        0.0
+    };
     let p = y.powf(PQ_M1);
     ((PQ_C1 + PQ_C2 * p) / (1.0 + PQ_C3 * p)).powf(PQ_M2)
 }
@@ -194,14 +209,25 @@ fn output_desc() -> Option<DXGI_OUTPUT_DESC1> {
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         for a in 0.. {
-            let Ok(adapter) = factory.EnumAdapters1(a) else { break };
+            let Ok(adapter) = factory.EnumAdapters1(a) else {
+                break;
+            };
             for o in 0.. {
-                let Ok(output) = adapter.EnumOutputs(o) else { break };
-                all.extend(output.cast::<IDXGIOutput6>().ok().and_then(|o6| o6.GetDesc1().ok()));
+                let Ok(output) = adapter.EnumOutputs(o) else {
+                    break;
+                };
+                all.extend(
+                    output
+                        .cast::<IDXGIOutput6>()
+                        .ok()
+                        .and_then(|o6| o6.GetDesc1().ok()),
+                );
             }
         }
     }
-    let picked = pick_output(&all, |d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020)?;
+    let picked = pick_output(&all, |d| {
+        d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+    })?;
     Some(all[picked])
 }
 
@@ -237,7 +263,11 @@ pub fn display_info() -> Option<[f32; 3]> {
             return None;
         };
         tracing::info!(
-            asked_by = if HDR_ASKED.load(Ordering::Relaxed) == 2 { "the settings (the hdr row, or VICTORY_HDR through it)" } else { "the variable" },
+            asked_by = if HDR_ASKED.load(Ordering::Relaxed) == 2 {
+                "the settings (the hdr row, or VICTORY_HDR through it)"
+            } else {
+                "the variable"
+            },
             color_space = d.ColorSpace.0,
             min_nits = d.MinLuminance,
             max_nits = d.MaxLuminance,
@@ -251,8 +281,13 @@ pub fn display_info() -> Option<[f32; 3]> {
             );
             return None;
         }
-        let env_max = std::env::var("VICTORY_HDR_MAX_NITS").or_else(|_| std::env::var("DARNER_HDR_MAX_NITS")).ok();
-        let override_max = nits_wanted(asked_nits(MAX_NITS_ASKED.load(Ordering::Relaxed)), env_max_nits(env_max.as_deref()));
+        let env_max = std::env::var("VICTORY_HDR_MAX_NITS")
+            .or_else(|_| std::env::var("DARNER_HDR_MAX_NITS"))
+            .ok();
+        let override_max = nits_wanted(
+            asked_nits(MAX_NITS_ASKED.load(Ordering::Relaxed)),
+            env_max_nits(env_max.as_deref()),
+        );
         let min = if d.MinLuminance > 0.0 && d.MinLuminance.is_finite() {
             d.MinLuminance
         } else {
@@ -263,7 +298,8 @@ pub fn display_info() -> Option<[f32; 3]> {
         } else {
             1000.0
         };
-        let mut max_full = if d.MaxFullFrameLuminance > 100.0 && d.MaxFullFrameLuminance.is_finite() {
+        let mut max_full = if d.MaxFullFrameLuminance > 100.0 && d.MaxFullFrameLuminance.is_finite()
+        {
             d.MaxFullFrameLuminance
         } else {
             max
@@ -333,8 +369,19 @@ mod tests {
 
     #[test]
     fn pq_matches_st_2084() {
-        for (nits, code) in [(80.0, 497), (100.0, 520), (203.0, 594), (400.0, 668), (1000.0, 769), (10000.0, 1023)] {
-            assert_eq!((pq_encode(nits) * 1023.0).round() as u32, code, "{nits} nits");
+        for (nits, code) in [
+            (80.0, 497),
+            (100.0, 520),
+            (203.0, 594),
+            (400.0, 668),
+            (1000.0, 769),
+            (10000.0, 1023),
+        ] {
+            assert_eq!(
+                (pq_encode(nits) * 1023.0).round() as u32,
+                code,
+                "{nits} nits"
+            );
         }
     }
 
@@ -367,16 +414,27 @@ mod tests {
 
     #[test]
     fn paper_white_follows_the_setting_and_is_held_in_range() {
-        for (text, nits) in [("203", Some(203.0)), (" 40 ", Some(80.0)), ("1000", Some(500.0))] {
+        for (text, nits) in [
+            ("203", Some(203.0)),
+            (" 40 ", Some(80.0)),
+            ("1000", Some(500.0)),
+        ] {
             assert_eq!(parse_paper_white(text), nits, "{text:?}");
         }
         for text in ["", "bright", "NaN", "inf"] {
             assert_eq!(parse_paper_white(text), None, "{text:?}");
         }
-        if std::env::var_os("VICTORY_HDR_PAPER_WHITE").is_some() || std::env::var_os("DARNER_HDR_PAPER_WHITE").is_some() {
+        if std::env::var_os("VICTORY_HDR_PAPER_WHITE").is_some()
+            || std::env::var_os("DARNER_HDR_PAPER_WHITE").is_some()
+        {
             return;
         }
-        for (asked, nits) in [(Some(203.0), 203.0), (Some(1e9), 500.0), (Some(f32::NAN), 150.0), (None, 150.0)] {
+        for (asked, nits) in [
+            (Some(203.0), 203.0),
+            (Some(1e9), 500.0),
+            (Some(f32::NAN), 150.0),
+            (None, 150.0),
+        ] {
             ask_paper_white(asked);
             assert_eq!(paper_white(), nits, "{asked:?}");
             assert_eq!(scene_paper_white(), 150.0);

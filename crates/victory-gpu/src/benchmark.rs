@@ -1,7 +1,7 @@
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 struct Capture {
@@ -40,10 +40,14 @@ pub(crate) fn report_presents() {
         return;
     };
     let elapsed = now.duration_since(last).as_secs_f64();
-    if elapsed < 4.0 { return; }
+    if elapsed < 4.0 {
+        return;
+    }
     *previous = Some((now, counts));
     let [native, generated, nonzero] = present_delta(before, counts);
-    if generated == 0 && nonzero == 0 && crate::dlssfg::generated_each() == 0 { return; }
+    if generated == 0 && nonzero == 0 && crate::dlssfg::generated_each() == 0 {
+        return;
+    }
     tracing::info!(
         elapsed_s = format_args!("{elapsed:.3}"),
         native_present_ok = native,
@@ -63,19 +67,36 @@ fn present_delta_keeps_native_and_generated_separate() {
 }
 
 pub(crate) fn present_result(generated: bool, result: i32) {
-    let counter = if result != 0 { &FAILED_PRESENT } else if generated { &GENERATED_PRESENT } else { &NATIVE_PRESENT };
+    let counter = if result != 0 {
+        &FAILED_PRESENT
+    } else if generated {
+        &GENERATED_PRESENT
+    } else {
+        &NATIVE_PRESENT
+    };
     counter.fetch_add(1, Relaxed);
 }
 
 #[cfg(test)]
 #[test]
 fn successful_present_counts_exclude_nonzero_status() {
-    let before = [NATIVE_PRESENT.load(Relaxed), GENERATED_PRESENT.load(Relaxed), FAILED_PRESENT.load(Relaxed)];
+    let before = [
+        NATIVE_PRESENT.load(Relaxed),
+        GENERATED_PRESENT.load(Relaxed),
+        FAILED_PRESENT.load(Relaxed),
+    ];
     present_result(false, 0);
     present_result(true, 0);
     present_result(true, -1);
     present_result(false, 1);
-    assert_eq!([NATIVE_PRESENT.load(Relaxed), GENERATED_PRESENT.load(Relaxed), FAILED_PRESENT.load(Relaxed)], [before[0]+1,before[1]+1,before[2]+2]);
+    assert_eq!(
+        [
+            NATIVE_PRESENT.load(Relaxed),
+            GENERATED_PRESENT.load(Relaxed),
+            FAILED_PRESENT.load(Relaxed)
+        ],
+        [before[0] + 1, before[1] + 1, before[2] + 2]
+    );
 }
 
 static FAST: AtomicU64 = AtomicU64::new(0);
@@ -85,9 +106,18 @@ static MESH_PRUNED: AtomicU64 = AtomicU64::new(0);
 static MESH_INDEXED: AtomicU64 = AtomicU64::new(0);
 static MESH_FUSED: AtomicU64 = AtomicU64::new(0);
 const CPU_NAMES: [&str; 12] = [
-    "submission", "plan_card_order", "late_blocked", "copyback_record",
-    "mesh_batch_record", "heap_upload_send", "descriptor_sweep",
-    "sendprep_plan", "list_recycle", "mip_maintenance", "heap_pick_pass", "tile_order_submit",
+    "submission",
+    "plan_card_order",
+    "late_blocked",
+    "copyback_record",
+    "mesh_batch_record",
+    "heap_upload_send",
+    "descriptor_sweep",
+    "sendprep_plan",
+    "list_recycle",
+    "mip_maintenance",
+    "heap_pick_pass",
+    "tile_order_submit",
 ];
 const CPU_SHARDS: usize = 32;
 #[repr(align(64))]
@@ -117,10 +147,12 @@ thread_local! {
 }
 
 fn cpu_totals(counters: &[CpuCounters], phase: usize) -> (u64, u64) {
-    counters.iter().fold((0u64, 0u64), |(ns, calls), shard| (
-        ns.saturating_add(shard.ns[phase].load(Relaxed)),
-        calls.saturating_add(shard.calls[phase].load(Relaxed)),
-    ))
+    counters.iter().fold((0u64, 0u64), |(ns, calls), shard| {
+        (
+            ns.saturating_add(shard.ns[phase].load(Relaxed)),
+            calls.saturating_add(shard.calls[phase].load(Relaxed)),
+        )
+    })
 }
 
 #[test]
@@ -142,13 +174,25 @@ fn capture_requested() -> bool {
 
 pub(crate) fn cpu_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("VICTORY_BENCH_CPU").is_some_and(|v| v == "1") && capture_requested())
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("VICTORY_BENCH_CPU").is_some_and(|v| v == "1") && capture_requested()
+    })
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum CpuPhase {
-    Submission, Plan, Blocked, Copyback, Mesh, Upload, DescriptorSweep,
-    SendPrep, ListRecycle, MipMaintenance, HeapPick, TileOrder,
+    Submission,
+    Plan,
+    Blocked,
+    Copyback,
+    Mesh,
+    Upload,
+    DescriptorSweep,
+    SendPrep,
+    ListRecycle,
+    MipMaintenance,
+    HeapPick,
+    TileOrder,
 }
 
 #[test]
@@ -164,7 +208,10 @@ pub(crate) struct CpuZone {
 }
 
 pub(crate) fn cpu_zone(phase: CpuPhase) -> CpuZone {
-    CpuZone { phase: phase as usize, started: cpu_enabled().then(Instant::now) }
+    CpuZone {
+        phase: phase as usize,
+        started: cpu_enabled().then(Instant::now),
+    }
 }
 
 impl Drop for CpuZone {
@@ -178,10 +225,17 @@ impl Drop for CpuZone {
 }
 
 fn cpu_sample(c: &mut Capture, elapsed: u128) {
-    if !cpu_enabled() || c.cpu_failed { return; }
+    if !cpu_enabled() || c.cpu_failed {
+        return;
+    }
     let result = (|| -> std::io::Result<()> {
         if c.cpu.is_none() {
-            let mut file = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&c.cpu_path)?);
+            let mut file = BufWriter::new(
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&c.cpu_path)?,
+            );
             writeln!(file, "elapsed_us,phase,total_ns,total_calls")?;
             c.cpu = Some(file);
         }
@@ -198,22 +252,39 @@ fn cpu_sample(c: &mut Capture, elapsed: u128) {
     }
 }
 
-
 pub(crate) fn fast_draw() {
-    if capture_requested() { FAST.fetch_add(1, Relaxed); }
+    if capture_requested() {
+        FAST.fetch_add(1, Relaxed);
+    }
 }
 
 pub(crate) fn dropped_draw() {
-    if capture_requested() { DROPPED.fetch_add(1, Relaxed); }
+    if capture_requested() {
+        DROPPED.fetch_add(1, Relaxed);
+    }
 }
 
 pub(crate) fn mesh_scoped_barrier() {
-    if capture_requested() { MESH_SCOPED.fetch_add(1, Relaxed); }
+    if capture_requested() {
+        MESH_SCOPED.fetch_add(1, Relaxed);
+    }
 }
 
-pub(crate) fn mesh_pruned_draw() { if capture_requested() { MESH_PRUNED.fetch_add(1, Relaxed); } }
-pub(crate) fn mesh_indexed_draw() { if capture_requested() { MESH_INDEXED.fetch_add(1, Relaxed); } }
-pub(crate) fn mesh_fused_draw() { if capture_requested() { MESH_FUSED.fetch_add(1, Relaxed); } }
+pub(crate) fn mesh_pruned_draw() {
+    if capture_requested() {
+        MESH_PRUNED.fetch_add(1, Relaxed);
+    }
+}
+pub(crate) fn mesh_indexed_draw() {
+    if capture_requested() {
+        MESH_INDEXED.fetch_add(1, Relaxed);
+    }
+}
+pub(crate) fn mesh_fused_draw() {
+    if capture_requested() {
+        MESH_FUSED.fetch_add(1, Relaxed);
+    }
+}
 
 fn capture() -> Option<&'static Mutex<Capture>> {
     CAPTURE.get_or_init(|| {
@@ -236,15 +307,23 @@ fn capture() -> Option<&'static Mutex<Capture>> {
 pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u64; 10]) {
     let Some(capture) = capture() else { return };
     let mut c = capture.lock().unwrap_or_else(|e| e.into_inner());
-    if c.failed { return; }
-    let sample = c.sampled.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1));
+    if c.failed {
+        return;
+    }
+    let sample = c
+        .sampled
+        .is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_secs(1));
     let elapsed = now.saturating_duration_since(c.start).as_micros();
     let interval = interval.as_micros();
     let memory = if sample {
         c.sampled = Some(now);
         crate::host::host_if_initialized().and_then(|h| h.video_memory_groups())
-    } else { None };
-    if sample { cpu_sample(&mut c, elapsed); }
+    } else {
+        None
+    };
+    if sample {
+        cpu_sample(&mut c, elapsed);
+    }
     let fast = FAST.load(Relaxed);
     let dropped = DROPPED.load(Relaxed);
     let scoped = MESH_SCOPED.load(Relaxed);
@@ -257,13 +336,30 @@ pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u6
     let profiling = cpu_enabled();
     let written = (|| -> std::io::Result<()> {
         match memory {
-            Some([local, shared]) => write!(c.file, "{elapsed},{window},{interval},{},{},{},{fast},{dropped},{scoped},{pruned},{indexed},{fused},{native},{generated},{nonzero}", local[1], local[0], shared[1])?,
-            None => write!(c.file, "{elapsed},{window},{interval},,,,{fast},{dropped},{scoped},{pruned},{indexed},{fused},{native},{generated},{nonzero}")?,
+            Some([local, shared]) => write!(
+                c.file,
+                "{elapsed},{window},{interval},{},{},{},{fast},{dropped},{scoped},{pruned},{indexed},{fused},{native},{generated},{nonzero}",
+                local[1], local[0], shared[1]
+            )?,
+            None => write!(
+                c.file,
+                "{elapsed},{window},{interval},,,,{fast},{dropped},{scoped},{pruned},{indexed},{fused},{native},{generated},{nonzero}"
+            )?,
         }
         if profiling {
             use crate::host::*;
-            for index in [HITCH_PREP, HITCH_PRE_PREP, HITCH_GPU_WAIT, HITCH_PRESENT, HITCH_DLSSFG,
-                HITCH_THIN_WAIT, HITCH_REFLEX, HITCH_FRAME_WAIT, HITCH_HEAPFEED, HITCH_PSO_WAIT] {
+            for index in [
+                HITCH_PREP,
+                HITCH_PRE_PREP,
+                HITCH_GPU_WAIT,
+                HITCH_PRESENT,
+                HITCH_DLSSFG,
+                HITCH_THIN_WAIT,
+                HITCH_REFLEX,
+                HITCH_FRAME_WAIT,
+                HITCH_HEAPFEED,
+                HITCH_PSO_WAIT,
+            ] {
                 write!(c.file, ",{}", hitch[index])?;
             }
         } else {
@@ -271,7 +367,10 @@ pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u6
         }
         writeln!(c.file)
     })();
-    if written.and_then(|_| if sample { c.file.flush() } else { Ok(()) }).is_err() {
+    if written
+        .and_then(|_| if sample { c.file.flush() } else { Ok(()) })
+        .is_err()
+    {
         c.failed = true;
         tracing::warn!("benchmark capture failed; results are incomplete");
     }
@@ -280,18 +379,31 @@ pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u6
 pub(crate) fn phases(frames: f64, data: &[(f64, f64, f64, String)]) {
     let Some(capture) = capture() else { return };
     let mut c = capture.lock().unwrap_or_else(|e| e.into_inner());
-    if c.failed || c.phases_failed || data.is_empty() { return; }
+    if c.failed || c.phases_failed || data.is_empty() {
+        return;
+    }
     let elapsed = c.start.elapsed().as_micros();
     let result = (|| -> std::io::Result<()> {
         if c.phases.is_none() {
-            let mut file = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&c.phase_path)?);
-            writeln!(file, "elapsed_us,frames,phase,ms_per_frame,stretches_per_frame,longest_ms")?;
+            let mut file = BufWriter::new(
+                OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&c.phase_path)?,
+            );
+            writeln!(
+                file,
+                "elapsed_us,frames,phase,ms_per_frame,stretches_per_frame,longest_ms"
+            )?;
             c.phases = Some(file);
         }
         let file = c.phases.as_mut().unwrap();
         for (ms, count, longest, name) in data {
             let name = name.replace('"', "\"\"");
-            writeln!(file, "{elapsed},{frames:.0},\"{name}\",{ms:.6},{count:.6},{longest:.6}")?;
+            writeln!(
+                file,
+                "{elapsed},{frames:.0},\"{name}\",{ms:.6},{count:.6},{longest:.6}"
+            )?;
         }
         file.flush()
     })();

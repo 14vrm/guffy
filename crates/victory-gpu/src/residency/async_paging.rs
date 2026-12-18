@@ -55,7 +55,9 @@ fn paging() -> std::sync::MutexGuard<'static, Paging> {
 /// A resource created with CREATE_NOT_RESIDENT must be enqueued before
 /// publication. Older drivers keep the resident creation path.
 pub(crate) fn texture_heap_flag(device: &ID3D12Device) -> D3D12_HEAP_FLAGS {
-    if crate::barriers::legacy::enabled() { return D3D12_HEAP_FLAG_NONE; }
+    if crate::barriers::legacy::enabled() {
+        return D3D12_HEAP_FLAG_NONE;
+    }
     let paging = DEVICE.get_or_init(|| {
         if !crate::perf_flags::async_resident() {
             return None;
@@ -101,7 +103,14 @@ pub(crate) fn enqueue(device: &ID3D12Device, resource: &ID3D12Resource) -> bool 
     let value = f.value + 1;
     // SAFETY: a live pageable of the device and a fence of ours, used by
     // this enqueue alone; the paging queue signals `value` once it is resident.
-    let asked = unsafe { paging_device.EnqueueMakeResident(D3D12_RESIDENCY_FLAG_NONE, &[Some(pageable)], &f.fence, value) };
+    let asked = unsafe {
+        paging_device.EnqueueMakeResident(
+            D3D12_RESIDENCY_FLAG_NONE,
+            &[Some(pageable)],
+            &f.fence,
+            value,
+        )
+    };
     let mut p = paging();
     if let Err(e) = asked {
         p.free.push(f);

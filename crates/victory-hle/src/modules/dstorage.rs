@@ -158,11 +158,18 @@ extern "system" fn open_file(_: Factory, path: *const u16, iid: *const Guid, out
         tracing::warn!(archive = basename(&name), %error, "dstorage: opening a file failed");
         return from_win32(&error);
     }
-    tracing::debug!(archive = basename(&name), iid = iid_text(iid), "dstorage: file opened");
+    tracing::debug!(
+        archive = basename(&name),
+        iid = iid_text(iid),
+        "dstorage: file opened"
+    );
     // SAFETY: a handle we just opened and nobody else owns.
     let file = unsafe { std::fs::File::from_raw_handle(handle) };
     let id = store::FileId::of(&name, &file);
-    let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(file, id));
+    let file = Instance::create(
+        Object::new("dstorage file", &FILE_VTABLE),
+        File::new(file, id),
+    );
     put(out, file)
 }
 
@@ -353,7 +360,8 @@ impl File {
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, ReOpenFile};
         const GENERIC_READ: u32 = 0x8000_0000;
         // SAFETY: `self.file` is an open handle; the reopened handle is owned by us.
-        let handle = unsafe { ReOpenFile(self.file.as_raw_handle(), GENERIC_READ, FILE_SHARE_READ, 0) };
+        let handle =
+            unsafe { ReOpenFile(self.file.as_raw_handle(), GENERIC_READ, FILE_SHARE_READ, 0) };
         if handle.is_null() || handle == INVALID_HANDLE_VALUE {
             if !self.no_readers.swap(true, Ordering::Relaxed) {
                 tracing::debug!(error = %std::io::Error::last_os_error(), "dstorage: ReOpenFile failed; using shared handle");
@@ -687,7 +695,10 @@ fn burst_workers_for(base: usize, primary: usize, ecores: usize) -> usize {
 #[cfg(any(windows, test))]
 fn worker_priority(asked: Option<&str>, translators: impl FnOnce() -> i32) -> i32 {
     let opt_in = ["match", "above", "1", "on"];
-    if asked.map(str::trim).is_some_and(|v| opt_in.iter().any(|s| v.eq_ignore_ascii_case(s))) {
+    if asked
+        .map(str::trim)
+        .is_some_and(|v| opt_in.iter().any(|s| v.eq_ignore_ascii_case(s)))
+    {
         translators().max(0)
     } else {
         0
@@ -751,7 +762,11 @@ fn scheduler() -> Option<&'static Scheduler> {
         };
         let mut slot = 0;
         let (started, burst_started) = spawn_workers(workers, burst, |i, helper| {
-            let name = if helper { format!("dstorage burst {i}") } else { format!("dstorage {i}") };
+            let name = if helper {
+                format!("dstorage burst {i}")
+            } else {
+                format!("dstorage {i}")
+            };
             let reader = (slot, workers + burst);
             let started = std::thread::Builder::new()
                 .name(name)
@@ -827,8 +842,16 @@ enum ReadBoost {
 }
 
 impl ReadBoost {
-    fn for_read(burst: bool, waiting: usize, class: usize, age: Duration, stream_yield: bool) -> Self {
-        if stream_yield && (age >= Duration::from_millis(30) || class >= 2 && age >= Duration::from_millis(10)) {
+    fn for_read(
+        burst: bool,
+        waiting: usize,
+        class: usize,
+        age: Duration,
+        stream_yield: bool,
+    ) -> Self {
+        if stream_yield
+            && (age >= Duration::from_millis(30) || class >= 2 && age >= Duration::from_millis(10))
+        {
             Self::Urgent
         } else if burst || waiting >= 8 || age >= Duration::from_millis(4) {
             Self::Normal
@@ -840,7 +863,14 @@ impl ReadBoost {
 
 // On shared CPUs only reader zero may match the frame threads, and only
 // for an aged read. Preserve the two leading primaries on larger hosts.
-fn active_priority(base: i32, burst: bool, adaptive: bool, boost: ReadBoost, large: bool, reader: usize) -> i32 {
+fn active_priority(
+    base: i32,
+    burst: bool,
+    adaptive: bool,
+    boost: ReadBoost,
+    large: bool,
+    reader: usize,
+) -> i32 {
     // Shared CPUs keep ordinary burst work below normal. Urgent streaming
     // may reach normal, but burst workers never get the primary boost.
     if !adaptive || boost == ReadBoost::None || (burst && !large && boost == ReadBoost::Normal) {
@@ -905,17 +935,24 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize) {
                     if let Some(next) = lanes.start_for(burst, &scheduler.work) {
                         next
                     } else {
-                        lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+                        lanes = scheduler
+                            .work
+                            .wait(lanes)
+                            .unwrap_or_else(|e| e.into_inner());
                         continue;
                     }
                 } else {
-                    lanes = scheduler.work.wait(lanes).unwrap_or_else(|e| e.into_inner());
+                    lanes = scheduler
+                        .work
+                        .wait(lanes)
+                        .unwrap_or_else(|e| e.into_inner());
                     continue;
                 }
             }
         };
         drop(lanes);
-        let priority = active_priority(base, burst, adaptive, job.boost, allow_above_normal, reader);
+        let priority =
+            active_priority(base, burst, adaptive, job.boost, allow_above_normal, reader);
         if priority != current && set_worker_priority(priority, burst) {
             current = priority;
         }
@@ -923,7 +960,10 @@ fn work(scheduler: &'static Scheduler, burst: bool, reader: usize) {
         let result = execute(&job.request, job.into.as_ref());
         // Only the shared-core starvation escape ends here. On larger hosts
         // both leading primaries keep their boost through staging and landing.
-        if !allow_above_normal && adaptive && current > base && current > THREAD_PRIORITY_NORMAL
+        if !allow_above_normal
+            && adaptive
+            && current > base
+            && current > THREAD_PRIORITY_NORMAL
             && set_worker_priority(base, burst)
         {
             current = base;
@@ -979,7 +1019,9 @@ impl Lanes {
     }
 
     fn burst_needed(&self) -> bool {
-        let Some(threshold) = self.burst_threshold else { return false };
+        let Some(threshold) = self.burst_threshold else {
+            return false;
+        };
         let busy = self.busy_primaries >= self.primary_workers;
         let mut waiting = 0;
         self.lanes.values().any(|lane| {
@@ -1208,7 +1250,11 @@ impl Lane {
     fn flush(&mut self) {
         while let Some(&(seq, _)) = self.statuses.front() {
             let waiting = self.reads.front().map(|r| r.0);
-            if waiting.into_iter().chain(self.running.first_key_value().map(|r| *r.0)).any(|s| s < seq) {
+            if waiting
+                .into_iter()
+                .chain(self.running.first_key_value().map(|r| *r.0))
+                .any(|s| s < seq)
+            {
                 return;
             }
             let Some((_, status)) = self.statuses.pop_front() else {
@@ -1297,10 +1343,7 @@ impl Scheduler {
         }
         while lanes.lanes.get(&id).is_some_and(|l| !l.running.is_empty()) {
             lanes.finished_waiters += 1;
-            lanes = self
-                .finished
-                .wait(lanes)
-                .unwrap_or_else(|e| e.into_inner());
+            lanes = self.finished.wait(lanes).unwrap_or_else(|e| e.into_inner());
             lanes.finished_waiters -= 1;
         }
         lanes.lanes.remove(&id);
@@ -1342,7 +1385,8 @@ impl Request {
     /// The range of title memory the read writes, if it names it by address
     /// (not with `PAGE_DESTINATION`).
     fn address_destination(&self) -> Option<(usize, usize)> {
-        (self.options & PAGE_DESTINATION == 0).then_some((self.destination as usize, self.destination_size as usize))
+        (self.options & PAGE_DESTINATION == 0)
+            .then_some((self.destination as usize, self.destination_size as usize))
     }
 
     /// Our file object for a file-backed request (`None` for memory sources,
@@ -1405,19 +1449,25 @@ pub fn destination_in_flight(at: usize, len: usize) -> bool {
 
 fn in_flight(lanes: &Lanes, at: usize, len: usize) -> bool {
     let end = at.saturating_add(len.max(1));
-    let meets = |d: Option<(usize, usize)>| d.is_some_and(|(a, n)| a < end && at < a.saturating_add(n.max(1)));
+    let meets = |d: Option<(usize, usize)>| {
+        d.is_some_and(|(a, n)| a < end && at < a.saturating_add(n.max(1)))
+    };
     lanes.lanes.values().any(|l| {
         let pending = {
             let batch = l.unsubmitted.lock().unwrap_or_else(|e| e.into_inner());
-            batch.destinations.any(batch.commands.len(), at, end, |range| {
-                batch.commands[range]
-                    .iter()
-                    .any(|c| matches!(c, Command::Read(r, _) if meets(r.address_destination())))
-            })
+            batch
+                .destinations
+                .any(batch.commands.len(), at, end, |range| {
+                    batch.commands[range]
+                        .iter()
+                        .any(|c| matches!(c, Command::Read(r, _) if meets(r.address_destination())))
+                })
         };
         pending
             || l.destinations.any(l.reads.len(), at, end, |range| {
-                l.reads.range(range).any(|r| meets(r.1.address_destination()))
+                l.reads
+                    .range(range)
+                    .any(|r| meets(r.1.address_destination()))
             })
             || l.running.values().any(|&d| meets(d))
     })
@@ -1447,7 +1497,6 @@ enum Command {
     Read(QueuedRequest, Option<Destination>),
     Status(Status),
 }
-
 
 /// A status entry to write, holding a reference on its array.
 struct Status {
@@ -1699,10 +1748,16 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         inflate_cache::Lookup::Miss(miss) => Some(miss),
         inflate_cache::Lookup::Direct => None,
     };
-    let tables = if bc != 0 { Some(bcpack_tables()?) } else { None };
+    let tables = if bc != 0 {
+        Some(bcpack_tables()?)
+    } else {
+        None
+    };
     // Probe the store before reading the archive or allocating decode space.
     let wanted = store::wanted(request, file_id(request));
-    let stored = wanted.as_ref().and_then(|w| stats::timed(Phase::Store, || w.get()));
+    let stored = wanted
+        .as_ref()
+        .and_then(|w| stats::timed(Phase::Store, || w.get()));
     if let (Some(wanted), Some(stored)) = (&wanted, stored) {
         let bytes = stored.bytes();
         if store::check() {
@@ -1729,7 +1784,9 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
         let entry = miss.serve(request, source)?;
         return write_decoded(request, into, wanted, |out| entry.fill(request, out));
     }
-    write_decoded(request, into, wanted, |out| unpack(request, bc, tables, &source, out))
+    write_decoded(request, into, wanted, |out| {
+        unpack(request, bc, tables, &source, out)
+    })
 }
 
 fn write_decoded(
@@ -1807,15 +1864,22 @@ fn unpacked_source(request: &Request, bc: u8) -> Result<SourceBytes<'_>, HRESULT
 
 /// The last stage into `out` (the destination's size): BCPack with
 /// `tables`, else zlib. Returns the bytes it produced.
-fn unpack(request: &Request, bc: u8, tables: Option<&Tables>, source: &[u8], out: &mut [u8]) -> Result<usize, HRESULT> {
+fn unpack(
+    request: &Request,
+    bc: u8,
+    tables: Option<&Tables>,
+    source: &[u8],
+    out: &mut [u8],
+) -> Result<usize, HRESULT> {
     match tables {
         Some(tables) => stats::timed(Phase::Unpack, || bcpack::decode(bc, source, out, tables))
             .map(|()| out.len())
             .map_err(|e| fail(request, INVALID_DATA, &e.to_string())),
         None => inflate(source, out).or_else(|hr| {
             // A failed recovery must not replace the original decoder HRESULT.
-            inflate_cache::recover(request, source, out)
-                .map_err(|why| fail_with_read(request, hr, &format!("zlib ({why})"), Some(source.len())))
+            inflate_cache::recover(request, source, out).map_err(|why| {
+                fail_with_read(request, hr, &format!("zlib ({why})"), Some(source.len()))
+            })
         }),
     }
 }
@@ -1913,7 +1977,9 @@ fn inflate_zlib(source: &[u8], out: &mut [u8]) -> Result<usize, &'static str> {
             other => {
                 tracing::debug!(?other, "dstorage: zlib stream");
                 Err(state.error_message().unwrap_or(match other {
-                    Ok(zlib_rs::Status::BufError) => "incomplete stream or insufficient output space",
+                    Ok(zlib_rs::Status::BufError) => {
+                        "incomplete stream or insufficient output space"
+                    }
                     Ok(zlib_rs::Status::StreamEnd) => "output exceeds destination",
                     Err(error) => error.as_str(),
                     _ => "zlib stream did not end",
@@ -1963,7 +2029,9 @@ fn read_file_bytes(request: &Request) -> Result<Scratch, HRESULT> {
         None => state
             .file
             .metadata()
-            .map_err(|error| fail_with_read(request, from_win32(&error), "querying file length", Some(0)))?
+            .map_err(|error| {
+                fail_with_read(request, from_win32(&error), "querying file length", Some(0))
+            })?
             .len(),
     };
     if request
@@ -1971,7 +2039,12 @@ fn read_file_bytes(request: &Request) -> Result<Scratch, HRESULT> {
         .checked_add(u64::from(request.source_size))
         .is_none_or(|end| end > file_len)
     {
-        return Err(fail_with_read(request, END_OF_FILE, "source range past EOF", Some(0)));
+        return Err(fail_with_read(
+            request,
+            END_OF_FILE,
+            "source range past EOF",
+            Some(0),
+        ));
     }
     let mut bytes = Scratch::read(size)
         .map_err(|_| fail_with_read(request, E_OUTOFMEMORY, "allocating source", Some(0)))?;
@@ -2001,7 +2074,9 @@ fn read_into(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
 fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
     if request.options & MEMORY_SOURCE != 0 {
         // SAFETY: the title's source holds `out.len()` bytes until completion.
-        out.copy_from_slice(unsafe { std::slice::from_raw_parts(request.source.cast(), out.len()) });
+        out.copy_from_slice(unsafe {
+            std::slice::from_raw_parts(request.source.cast(), out.len())
+        });
         return Ok(());
     }
     // SAFETY: a file object we created; the title keeps it open.
@@ -2013,8 +2088,17 @@ fn read_from(request: &Request, out: &mut [u8]) -> Result<(), HRESULT> {
 /// The range has already been checked against the file length. Report the
 /// actual prefix read on error, never the size of the allocated buffer.
 #[inline]
-fn read_exact_at(file: &std::fs::File, out: &mut [u8], offset: u64) -> Result<(), (usize, HRESULT)> {
-    read_exact_with(out, offset, |buf, at| file.seek_read(buf, at), inflate_cache::release_decoded)
+fn read_exact_at(
+    file: &std::fs::File,
+    out: &mut [u8],
+    offset: u64,
+) -> Result<(), (usize, HRESULT)> {
+    read_exact_with(
+        out,
+        offset,
+        |buf, at| file.seek_read(buf, at),
+        inflate_cache::release_decoded,
+    )
 }
 
 // Recovery and regression cases adapted from Elijah-J, vodka PR #2619.
@@ -2070,7 +2154,8 @@ fn into_destination(
             // bytes, at least `len`, and the request's hold keeps them until
             // it has run.
             let whole = request.destination_size as usize;
-            let out = unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), whole) };
+            let out =
+                unsafe { std::slice::from_raw_parts_mut(request.destination.cast::<u8>(), whole) };
             let written = fill(&mut out[..len])?;
             // Every byte of the destination is written: those the request
             // does not bring are zeros. The buffer's bytes are not zeroed
@@ -2138,7 +2223,14 @@ mod queue_tests {
 
     #[test]
     fn worker_priority_defaults_to_normal() {
-        for asked in [None, Some("normal"), Some("0"), Some("off"), Some(""), Some("unknown")] {
+        for asked in [
+            None,
+            Some("normal"),
+            Some("0"),
+            Some("off"),
+            Some(""),
+            Some("unknown"),
+        ] {
             assert_eq!(worker_priority(asked, || panic!("no opt-in")), 0);
         }
     }
@@ -2147,7 +2239,10 @@ mod queue_tests {
     fn worker_priority_opt_in_matches_translators_with_a_normal_floor() {
         for asked in ["match", "above", "1", "on", " MATCH ", "Above"] {
             for translators in [-1, 0, 1] {
-                assert_eq!(worker_priority(Some(asked), || translators), translators.max(0));
+                assert_eq!(
+                    worker_priority(Some(asked), || translators),
+                    translators.max(0)
+                );
             }
         }
     }
@@ -2245,7 +2340,9 @@ mod queue_tests {
         let mut lanes = test_lanes(STAGING);
         lanes.lanes.insert(1, Lane::new(0, 8));
         push_read(&mut lanes, 1, 4096);
-        let job = lanes.start_for(roles[0], &Condvar::new()).expect("one ordinary read must run");
+        let job = lanes
+            .start_for(roles[0], &Condvar::new())
+            .expect("one ordinary read must run");
         lanes.finish(&job, Ok(()));
 
         roles.clear();
@@ -2284,7 +2381,10 @@ mod queue_tests {
                     let left = deadline.saturating_duration_since(Instant::now());
                     let (guard, timeout) = s.work.wait_timeout(lanes, left).unwrap();
                     lanes = guard;
-                    assert!(!timeout.timed_out() && Instant::now() < deadline, "helper stayed asleep");
+                    assert!(
+                        !timeout.timed_out() && Instant::now() < deadline,
+                        "helper stayed asleep"
+                    );
                     if let Some(job) = lanes.start_for(true, &s.work) {
                         lanes.finish(&job, Ok(()));
                         return job.seq;
@@ -2327,7 +2427,9 @@ mod queue_tests {
 
         // Once backlog hits threshold (4 queued), burst worker assists.
         push_read(&mut lanes, 1, 1 << 20);
-        let assisted = lanes.start_for(true, &Condvar::new()).expect("burst wakes on backlog");
+        let assisted = lanes
+            .start_for(true, &Condvar::new())
+            .expect("burst wakes on backlog");
         assert_eq!(assisted.lane, 1);
         lanes.finish(&assisted, Ok(()));
         // Drain remaining 3 normal reads back to 0.
@@ -2344,7 +2446,9 @@ mod queue_tests {
         let p1 = lanes.start().unwrap();
         let p2 = lanes.start().unwrap();
         push_read(&mut lanes, 2, 1 << 20);
-        let urgent = lanes.start_for(true, &Condvar::new()).expect("burst wakes for urgent lane");
+        let urgent = lanes
+            .start_for(true, &Condvar::new())
+            .expect("burst wakes for urgent lane");
         assert_eq!(urgent.lane, 2);
         lanes.finish(&urgent, Ok(()));
         lanes.finish(&p1, Ok(()));
@@ -2371,8 +2475,13 @@ mod queue_tests {
             .lanes
             .get_mut(&id)
             .unwrap()
-            .unsubmitted.lock().unwrap()
-            .push(Command::Read(QueuedRequest::new(test_req(source_size, ZLIB)), None));
+            .unsubmitted
+            .lock()
+            .unwrap()
+            .push(Command::Read(
+                QueuedRequest::new(test_req(source_size, ZLIB)),
+                None,
+            ));
         lanes.submit(id);
     }
 
@@ -2419,14 +2528,26 @@ mod queue_tests {
 
     #[test]
     fn only_the_first_primary_escapes_starvation_on_shared_cores() {
-        for (class, ms, urgent) in [(1, 5, false), (1, 29, false), (1, 30, true),
-            (2, 9, false), (2, 10, true), (3, 12, true), (0, 35, true)]
-        {
+        for (class, ms, urgent) in [
+            (1, 5, false),
+            (1, 29, false),
+            (1, 30, true),
+            (2, 9, false),
+            (2, 10, true),
+            (3, 12, true),
+            (0, 35, true),
+        ] {
             let boost = ReadBoost::for_read(false, 32, class, Duration::from_millis(ms), true);
             assert_eq!(boost == ReadBoost::Urgent, urgent);
-            assert_eq!(active_priority(0, false, true, boost, false, 0), i32::from(urgent));
+            assert_eq!(
+                active_priority(0, false, true, boost, false, 0),
+                i32::from(urgent)
+            );
             assert_eq!(active_priority(0, false, true, boost, false, 1), 0);
-            assert_eq!(active_priority(-1, true, true, boost, false, 2), if urgent { 0 } else { -1 });
+            assert_eq!(
+                active_priority(-1, true, true, boost, false, 2),
+                if urgent { 0 } else { -1 }
+            );
             assert_eq!(active_priority(-1, false, false, boost, false, 0), -1);
         }
     }
@@ -2454,7 +2575,10 @@ mod queue_tests {
             assert_eq!(boost, ReadBoost::Normal);
             for reader in 0..3 {
                 assert_eq!(active_priority(0, false, true, boost, false, reader), 0);
-                assert_eq!(active_priority(0, false, true, boost, true, reader), i32::from(reader < 2));
+                assert_eq!(
+                    active_priority(0, false, true, boost, true, reader),
+                    i32::from(reader < 2)
+                );
             }
         }
     }
@@ -2474,15 +2598,25 @@ mod queue_tests {
         assert_eq!(active_priority(2, false, false, first.boost, true, 1), 2);
         let helper = lanes.start_for(true, &Condvar::new()).unwrap();
         assert_eq!(active_priority(-1, true, true, helper.boost, true, 2), 0);
-        let shared = if helper.boost == ReadBoost::Urgent { 0 } else { -1 };
-        assert_eq!(active_priority(-1, true, true, helper.boost, false, 2), shared);
+        let shared = if helper.boost == ReadBoost::Urgent {
+            0
+        } else {
+            -1
+        };
+        assert_eq!(
+            active_priority(-1, true, true, helper.boost, false, 2),
+            shared
+        );
         assert_eq!(active_priority(-1, true, false, helper.boost, true, 2), -1);
         lanes.finish(&helper, Ok(()));
         lanes.finish(&first, Ok(()));
         let front = lanes.lanes.get_mut(&1).unwrap().reads.front_mut().unwrap();
         front.2.at -= Duration::from_millis(5);
         assert_ne!(lanes.start().unwrap().boost, ReadBoost::None);
-        assert_eq!(active_priority(-1, true, true, ReadBoost::None, true, 2), -1);
+        assert_eq!(
+            active_priority(-1, true, true, ReadBoost::None, true, 2),
+            -1
+        );
         assert_eq!(active_priority(0, false, true, ReadBoost::None, true, 0), 0);
     }
 
@@ -2539,8 +2673,14 @@ mod queue_tests {
 
     fn compare_destination_scans(lanes: &Lanes) {
         let probes = (0..100).map(|i| (i * 256, 0)).chain([
-            (0, usize::MAX), (1, 255), (255, 2), (4097, 1), (0x10000, 64),
-            (usize::MAX - 8, 32), (usize::MAX - 1, 1), (usize::MAX, 0),
+            (0, usize::MAX),
+            (1, 255),
+            (255, 2),
+            (4097, 1),
+            (0x10000, 64),
+            (usize::MAX - 8, 32),
+            (usize::MAX - 1, 1),
+            (usize::MAX, 0),
         ]);
         for (at, len) in probes {
             let end = at.saturating_add(len.max(1));
@@ -2551,7 +2691,10 @@ mod queue_tests {
                 let batch = lane.unsubmitted.lock().unwrap();
                 assert_eq!(batch.destinations.len, batch.commands.len());
                 assert_eq!(lane.destinations.len, lane.reads.len());
-                batch.commands.iter().any(|c| matches!(c, Command::Read(r, _) if meets(r.address_destination())))
+                batch
+                    .commands
+                    .iter()
+                    .any(|c| matches!(c, Command::Read(r, _) if meets(r.address_destination())))
                     || lane.reads.iter().any(|r| meets(r.1.address_destination()))
                     || lane.running.values().any(|&d| meets(d))
             });
@@ -2580,17 +2723,31 @@ mod queue_tests {
                 3 | 4 => (4096, 0, 0),
                 _ => ((i % 100) * 256, 1, 0),
             };
-            Command::Read(QueuedRequest::new(Request {
-                destination: at as *mut c_void,
-                ..test_req(size, options)
-            }), None)
+            Command::Read(
+                QueuedRequest::new(Request {
+                    destination: at as *mut c_void,
+                    ..test_req(size, options)
+                }),
+                None,
+            )
         };
         // The leading status frees a slot when enqueue auto-submits the full batch.
         let array = Instance::create(
             Object::new("dstorage status array", &STATUS_VTABLE),
-            StatusArray { entries: Box::new([AtomicI32::new(E_PENDING)]) },
-        ).cast();
-        scheduler.enqueue(1, &pending, Command::Status(Status { array, index: 0, submitted: Stamp::now() }));
+            StatusArray {
+                entries: Box::new([AtomicI32::new(E_PENDING)]),
+            },
+        )
+        .cast();
+        scheduler.enqueue(
+            1,
+            &pending,
+            Command::Status(Status {
+                array,
+                index: 0,
+                submitted: Stamp::now(),
+            }),
+        );
         compare_destination_scans(&scheduler.lock());
         for i in 0..65 {
             scheduler.enqueue(1, &pending, read(i));
@@ -2646,7 +2803,10 @@ mod queue_tests {
             groups.push((i >= 32).then_some((i * 8, 1)));
         }
         let mut scans = Vec::new();
-        assert!(!groups.any(96, 400, 401, |range| { scans.push(range); false }));
+        assert!(!groups.any(96, 400, 401, |range| {
+            scans.push(range);
+            false
+        }));
         assert_eq!(scans, [32..64]);
         assert!(!groups.any(96, 0, 1, |_| panic!("disjoint")));
         assert!(groups.any(95, 0, 1, |range| range == (0..95)));
@@ -2712,8 +2872,14 @@ mod queue_tests {
         for batch in 0..2 {
             let lane = lanes.lanes.get_mut(&1).unwrap();
             for tag in (batch * 3)..(batch * 3 + 3) {
-                let request = Request { tag, ..test_req(1, 0) };
-                lane.unsubmitted.lock().unwrap().push(Command::Read(QueuedRequest::new(request), None));
+                let request = Request {
+                    tag,
+                    ..test_req(1, 0)
+                };
+                lane.unsubmitted
+                    .lock()
+                    .unwrap()
+                    .push(Command::Read(QueuedRequest::new(request), None));
             }
             let before = {
                 let batch = lane.unsubmitted.lock().unwrap();
@@ -2919,10 +3085,16 @@ mod queue_tests {
         push_read(&mut lanes, HIGH_A, 6 << 20);
         let array: Array = Instance::create(
             Object::new("dstorage status array", &STATUS_VTABLE),
-            StatusArray { entries: Box::new([AtomicI32::new(E_PENDING)]) },
+            StatusArray {
+                entries: Box::new([AtomicI32::new(E_PENDING)]),
+            },
         )
         .cast();
-        let status = || Status { array, index: 0, submitted: Stamp::now() };
+        let status = || Status {
+            array,
+            index: 0,
+            submitted: Stamp::now(),
+        };
         // The observer and queued status each own a reference, including on panic.
         let observer = status();
         add_ref_instance(array);
@@ -2937,8 +3109,14 @@ mod queue_tests {
         lanes.submit(HIGH_A);
         let lane = lanes.lanes.get_mut(&HIGH_B).unwrap();
         for _ in 0..MAX_HOL_BYPASS + 2 {
-            let request = Request { destination_size: 60 << 20, ..test_req(4 << 20, ZLIB) };
-            lane.unsubmitted.lock().unwrap().push(Command::Read(QueuedRequest::new(request), None));
+            let request = Request {
+                destination_size: 60 << 20,
+                ..test_req(4 << 20, ZLIB)
+            };
+            lane.unsubmitted
+                .lock()
+                .unwrap()
+                .push(Command::Read(QueuedRequest::new(request), None));
         }
         lanes.submit(HIGH_B);
 
@@ -3040,7 +3218,9 @@ mod queue_tests {
                 assert!(lanes.start().is_none());
             }
             push_read(&mut lanes, small, 4 << 20);
-            let job = lanes.start().expect("failed probes spent the bypass budget");
+            let job = lanes
+                .start()
+                .expect("failed probes spent the bypass budget");
             assert_eq!(job.lane, small);
             lanes.finish(&job, Ok(()));
         }
@@ -3156,7 +3336,11 @@ mod queue_tests {
                 assert!(!s.lock().lanes.contains_key(&1));
             }
             let expected = if close { (2, 1 << 20) } else { (1, 12 << 20) };
-            assert_eq!(progress.unwrap(), Some(expected), "no progress before hold finished");
+            assert_eq!(
+                progress.unwrap(),
+                Some(expected),
+                "no progress before hold finished"
+            );
         });
     }
 
@@ -3168,7 +3352,11 @@ mod queue_tests {
         const CHILD: &str = "VICTORY_TEST_DSTORAGE_COLD_BCPACK";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
@@ -3184,18 +3372,20 @@ mod queue_tests {
         // Synthetic GDK vectors from @wish131400 (larpcity/larp#1855) via @SergeAx
         // (skuza-oss/vodka#470, GPL-3.0-or-later). See victory-formats/src/bcpack/tests.rs.
         const BC1: [u8; 72] = [
-            0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
-            0x03, 0x01, 0x01, 0x20, 0x40, 0x20, 0x20, 0x40, 0x20, 0x01, 0x01, 0x04, 0x10, 0x04, 0x04,
-            0x10, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x05, 0x11, 0x05,
-            0x05, 0x11, 0x05, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x01, 0x01, 0x01, 0x01,
-            0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02,
+            0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
+            0x03, 0x03, 0x01, 0x01, 0x20, 0x40, 0x20, 0x20, 0x40, 0x20, 0x01, 0x01, 0x04, 0x10,
+            0x04, 0x04, 0x10, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02,
+            0x05, 0x11, 0x05, 0x05, 0x11, 0x05, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03,
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02,
+            0x02, 0x02,
         ];
         const BC4: [u8; 72] = [
-            0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
-            0x03, 0x01, 0x01, 0x01, 0x01, 0x40, 0x40, 0x40, 0x40, 0x01, 0x01, 0x01, 0x01, 0x10, 0x10,
-            0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02, 0x02, 0x02, 0x11,
-            0x11, 0x11, 0x11, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x40, 0x40, 0x40, 0x40,
-            0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11, 0x11, 0x11,
+            0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03, 0x03, 0x03,
+            0x03, 0x03, 0x01, 0x01, 0x01, 0x01, 0x40, 0x40, 0x40, 0x40, 0x01, 0x01, 0x01, 0x01,
+            0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x02,
+            0x02, 0x02, 0x11, 0x11, 0x11, 0x11, 0x10, 0x10, 0x10, 0x10, 0x03, 0x03, 0x03, 0x03,
+            0x40, 0x40, 0x40, 0x40, 0x10, 0x10, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x11, 0x11,
+            0x11, 0x11,
         ];
 
         struct Fixture(std::path::PathBuf);
@@ -3209,7 +3399,8 @@ mod queue_tests {
         }
 
         let run = |case: &str, bc: u64, packed: &[u8]| {
-            let path = std::env::temp_dir().join(format!("victory-bcpack-{}-{case}.bin", std::process::id()));
+            let path = std::env::temp_dir()
+                .join(format!("victory-bcpack-{}-{case}.bin", std::process::id()));
             let mut writer = std::fs::File::create_new(&path).unwrap();
             let fixture = Fixture(path);
             let written = writer.write_all(packed);
@@ -3218,7 +3409,10 @@ mod queue_tests {
 
             let handle = std::fs::File::open(&fixture.0).unwrap();
             let id = store::FileId::of(&fixture.0.to_string_lossy(), &handle).unwrap();
-            let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(handle, Some(id)));
+            let file = Instance::create(
+                Object::new("dstorage file", &FILE_VTABLE),
+                File::new(handle, Some(id)),
+            );
             let mut out = [0xa5u8; 8];
             let request = QueuedRequest::new(Request {
                 source: file.cast_const(),
@@ -3242,7 +3436,10 @@ mod queue_tests {
         // Request exactly the bytes on disk so truncation reaches the decoder.
         let mut damaged = BC4;
         *damaged.last_mut().unwrap() ^= 1;
-        for (case, bytes) in [("truncated", &BC4[..BC4.len() - 1]), ("damaged", &damaged[..])] {
+        for (case, bytes) in [
+            ("truncated", &BC4[..BC4.len() - 1]),
+            ("damaged", &damaged[..]),
+        ] {
             let (result, out) = run(case, 4, bytes);
             assert_eq!(result.map(drop), Err(INVALID_DATA), "{case}");
             assert_eq!(out, [0xa5; 8], "{case}");
@@ -3274,7 +3471,8 @@ mod queue_tests {
 
     #[test]
     fn a_short_file_read_cannot_publish_an_earlier_requests_bytes() {
-        let path = std::env::temp_dir().join(format!("victory-dstorage-short-{}.bin", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("victory-dstorage-short-{}.bin", std::process::id()));
         std::fs::write(&path, b"hello").unwrap();
         let mut state = File::new(std::fs::File::open(&path).unwrap(), None);
         // Simulate an unexpected short read after the original range check.
@@ -3287,10 +3485,20 @@ mod queue_tests {
             ..test_req(8, 0)
         };
         Scratch::read(8).unwrap().fill(0xcc);
-        assert!(matches!(execute(&request, Some(&Destination::Title)), Err(END_OF_FILE)));
+        assert!(matches!(
+            execute(&request, Some(&Destination::Title)),
+            Err(END_OF_FILE)
+        ));
         assert_eq!(out, [0xa5; 8]);
-        let short = Request { source_size: 3, offset: 2, ..request };
-        assert!(matches!(execute(&short, Some(&Destination::Title)), Ok(Served::Plain)));
+        let short = Request {
+            source_size: 3,
+            offset: 2,
+            ..request
+        };
+        assert!(matches!(
+            execute(&short, Some(&Destination::Title)),
+            Ok(Served::Plain)
+        ));
         assert_eq!(&out, b"llo\xa5\xa5\xa5\xa5\xa5");
         release::<File>(file.cast());
         std::fs::remove_file(path).unwrap();
@@ -3301,24 +3509,29 @@ mod queue_tests {
         let released = std::cell::Cell::new(false);
         let mut out = [0; 4];
         let mut calls = 0;
-        let result = read_exact_with(&mut out, 17, |buf, at| {
-            calls += 1;
-            match calls {
-                1 => {
-                    assert_eq!(at, 17);
-                    buf[..2].copy_from_slice(b"ab");
-                    Ok(2)
+        let result = read_exact_with(
+            &mut out,
+            17,
+            |buf, at| {
+                calls += 1;
+                match calls {
+                    1 => {
+                        assert_eq!(at, 17);
+                        buf[..2].copy_from_slice(b"ab");
+                        Ok(2)
+                    }
+                    2 => Err(std::io::Error::from_raw_os_error(1450)),
+                    3 => {
+                        assert!(released.get());
+                        assert_eq!(at, 19);
+                        buf.copy_from_slice(b"cd");
+                        Ok(2)
+                    }
+                    _ => unreachable!(),
                 }
-                2 => Err(std::io::Error::from_raw_os_error(1450)),
-                3 => {
-                    assert!(released.get());
-                    assert_eq!(at, 19);
-                    buf.copy_from_slice(b"cd");
-                    Ok(2)
-                }
-                _ => unreachable!(),
-            }
-        }, || released.set(true));
+            },
+            || released.set(true),
+        );
         assert_eq!(result, Ok(()));
         assert_eq!(&out, b"abcd");
     }
@@ -3353,13 +3566,21 @@ mod queue_tests {
             );
             assert_eq!(result, Err((done, expected)));
             assert_eq!(releases, reclaims);
-            assert_eq!(out, if done == 2 { [1, 1, 0, 0] } else { [1, 1, 1, 0] });
+            assert_eq!(
+                out,
+                if done == 2 {
+                    [1, 1, 0, 0]
+                } else {
+                    [1, 1, 1, 0]
+                }
+            );
         }
     }
 
     #[test]
     fn short_reread_counts_only_the_prefix_and_preserves_the_decode_error() {
-        let path = std::env::temp_dir().join(format!("victory-dstorage-retry-{}.rpf", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("victory-dstorage-retry-{}.rpf", std::process::id()));
         std::fs::write(&path, b"hello").unwrap();
         let handle = std::fs::File::open(&path).unwrap();
         let mut bytes = [0xa5; 4];
@@ -3369,7 +3590,10 @@ mod queue_tests {
         assert_eq!(basename(name), "TEST.RPF");
         let id = store::FileId::of(name, &handle).unwrap();
         assert_eq!(id.basename(), Some("test.rpf"));
-        let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), File::new(handle, Some(id)));
+        let file = Instance::create(
+            Object::new("dstorage file", &FILE_VTABLE),
+            File::new(handle, Some(id)),
+        );
         let request = Request {
             source: file.cast_const(),
             offset: 2,
@@ -3377,7 +3601,10 @@ mod queue_tests {
             ..test_req(4, ZLIB)
         };
         let mut out = vec![0xa5; 65536];
-        assert_eq!(unpack(&request, 0, None, b"bad!", &mut out), Err(INVALID_DATA));
+        assert_eq!(
+            unpack(&request, 0, None, b"bad!", &mut out),
+            Err(INVALID_DATA)
+        );
         assert!(out.iter().all(|&b| b == 0xa5));
         release::<File>(file.cast());
         std::fs::remove_file(path).unwrap();
@@ -3387,7 +3614,8 @@ mod queue_tests {
     /// `END_OF_FILE` before the request's size is allocated.
     #[test]
     fn a_past_eof_file_read_fails_without_allocating_source_size() {
-        let path = std::env::temp_dir().join(format!("victory-dstorage-eof-{}.bin", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("victory-dstorage-eof-{}.bin", std::process::id()));
         std::fs::write(&path, b"hello").unwrap();
         let state = File::new(std::fs::File::open(&path).unwrap(), None);
         let file = Instance::create(Object::new("dstorage file", &FILE_VTABLE), state);
@@ -3406,13 +3634,25 @@ mod queue_tests {
             destination_size: 4,
             ..request
         };
-        assert!(matches!(execute(&overflow, Some(&Destination::Title)), Err(END_OF_FILE)));
+        assert!(matches!(
+            execute(&overflow, Some(&Destination::Title)),
+            Err(END_OF_FILE)
+        ));
         assert_eq!(out, [0xa5; 4]);
-        let empty = Request { source_size: 0, ..overflow };
+        let empty = Request {
+            source_size: 0,
+            ..overflow
+        };
         assert!(read_file_bytes(&empty).unwrap().is_empty());
         // A range that fits is still read, and its bytes still come back.
-        let in_range = Request { offset: 1, ..overflow };
-        assert!(matches!(execute(&in_range, Some(&Destination::Title)), Ok(Served::Plain)));
+        let in_range = Request {
+            offset: 1,
+            ..overflow
+        };
+        assert!(matches!(
+            execute(&in_range, Some(&Destination::Title)),
+            Ok(Served::Plain)
+        ));
         assert_eq!(&out, b"ello");
         release::<File>(file.cast());
         std::fs::remove_file(&path).unwrap();

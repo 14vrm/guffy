@@ -174,7 +174,8 @@ const LOOP_REPORT_MARK: u32 = 0x4c4f_4f50;
 /// The program and loop offset of a loop report entry, if it is whole
 /// ([`loop_report_entry`]).
 pub fn loop_report_read(d: [u32; 4]) -> Option<(u64, u32)> {
-    (d[3] == d[0] ^ d[1] ^ d[2] ^ LOOP_REPORT_MARK).then(|| (u64::from(d[0]) << 32 | u64::from(d[1]), d[2]))
+    (d[3] == d[0] ^ d[1] ^ d[2] ^ LOOP_REPORT_MARK)
+        .then(|| (u64::from(d[0]) << 32 | u64::from(d[1]), d[2]))
 }
 
 /// Buckets of the mesh count report's buffer ([`mesh_report_slot`]): a
@@ -471,7 +472,11 @@ impl Shader {
     /// the card until the title's watchdog ended the run).
     pub fn host_threads(&self) -> Option<[u32; 3]> {
         let t = self.threads?;
-        Some(if self.flat_group() { [t.iter().product(), 1, 1] } else { t })
+        Some(if self.flat_group() {
+            [t.iter().product(), 1, 1]
+        } else {
+            t
+        })
     }
 
     pub fn new(pixel: bool) -> Self {
@@ -588,15 +593,28 @@ impl Shader {
     }
 
     /// Calls `dx.op.<name>` (class and overload) with `opcode` and `args`.
-    pub fn uses_lds(&self) -> bool { self.lds.is_some() }
+    pub fn uses_lds(&self) -> bool {
+        self.lds.is_some()
+    }
 
     fn dxil_wave_size(&self) -> Option<u32> {
-        if self.wave32_on_64 { None } else { self.wave_size }
+        if self.wave32_on_64 {
+            None
+        } else {
+            self.wave_size
+        }
     }
 
     fn physical_half(&mut self, block: usize) -> V {
         use super::bitcode::Bin;
-        let lane = self.raw_op(block, "waveGetLaneIndex", Attr::ReadOnly, self.t.i32, 111, &[]);
+        let lane = self.raw_op(
+            block,
+            "waveGetLaneIndex",
+            Attr::ReadOnly,
+            self.t.i32,
+            111,
+            &[],
+        );
         let mask = self.m.i32(32);
         self.m.bin(block, Bin::And, lane, mask)
     }
@@ -622,7 +640,15 @@ impl Shader {
         }
     }
 
-    fn wave32_op(&mut self, block: usize, name: &str, attr: Attr, ret: Ty, opcode: u32, args: &[V]) -> V {
+    fn wave32_op(
+        &mut self,
+        block: usize,
+        name: &str,
+        attr: Attr,
+        ret: Ty,
+        opcode: u32,
+        args: &[V],
+    ) -> V {
         use super::bitcode::{Bin, pred};
         self.flags |= flags::WAVE_OPS;
         match opcode {
@@ -635,10 +661,17 @@ impl Shader {
                 let bit = if opcode == 114 {
                     let yes = self.m.bool(true);
                     self.m.bin(block, Bin::Xor, args[0], yes)
-                } else { args[0] };
+                } else {
+                    args[0]
+                };
                 let (mask, _) = self.wave_ballot(block, bit);
                 let zero = self.m.i32(0);
-                self.m.cmp(block, if opcode == 114 { pred::EQ } else { pred::NE }, mask, zero)
+                self.m.cmp(
+                    block,
+                    if opcode == 114 { pred::EQ } else { pred::NE },
+                    mask,
+                    zero,
+                )
             }
             117 => {
                 let mask = self.m.i32(31);
@@ -650,10 +683,24 @@ impl Shader {
             118 => {
                 let yes = self.m.bool(true);
                 let (mask, _) = self.wave_ballot(block, yes);
-                let first = self.raw_op(block, "unaryBits.i32", Attr::ReadNone, self.t.i32, 32, &[mask]);
+                let first = self.raw_op(
+                    block,
+                    "unaryBits.i32",
+                    Attr::ReadNone,
+                    self.t.i32,
+                    32,
+                    &[mask],
+                );
                 let half = self.physical_half(block);
                 let physical = self.m.bin(block, Bin::Or, first, half);
-                self.raw_op(block, "waveReadLaneAt.i32", Attr::NoUnwind, ret, 117, &[args[0], physical])
+                self.raw_op(
+                    block,
+                    "waveReadLaneAt.i32",
+                    Attr::NoUnwind,
+                    ret,
+                    117,
+                    &[args[0], physical],
+                )
             }
             119..=121 => {
                 let operation = self.m.int_value(args[1]).expect("constant wave operation");
@@ -679,7 +726,14 @@ impl Shader {
                 } else {
                     assert_eq!(operation, 0);
                     let zero = self.m.i32(0);
-                    self.raw_op(block, "makeDouble.f64", Attr::ReadNone, ret, 101, &[zero, zero])
+                    self.raw_op(
+                        block,
+                        "makeDouble.f64",
+                        Attr::ReadNone,
+                        ret,
+                        101,
+                        &[zero, zero],
+                    )
                 };
                 let upper = self.upper_half(block);
                 let lo_arg = self.m.select(block, upper, identity, args[0]);
@@ -721,7 +775,9 @@ impl Shader {
     ) -> V {
         #[cfg(test)]
         record(|| name.to_owned());
-        if self.vertex_lanes && self.refused.is_none() { self.refused = vertex_refusal(name); }
+        if self.vertex_lanes && self.refused.is_none() {
+            self.refused = vertex_refusal(name);
+        }
         // A buffer offset or element index stays below 2 GiB of bytes.
         // Offsets the title computes from data wrap to near 2^32 (a record
         // before the first, `(x - 1) * stride`); the console reads zeros
@@ -741,11 +797,22 @@ impl Shader {
             // the first coordinate.
             139 | 140 | 68 | 69 | 79 | 78 => {
                 let at = if opcode == 78 { 2 } else { 1 };
-                let most = if matches!(opcode, 68 | 69) { 0x07ff_ffff } else { 0x7fff_ffc0 };
+                let most = if matches!(opcode, 68 | 69) {
+                    0x07ff_ffff
+                } else {
+                    0x7fff_ffc0
+                };
                 let i32t = self.t.i32;
                 if args.len() > at && self.m.type_of(args[at]) == i32t {
                     let last = self.m.i32(most);
-                    let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[args[at], last]);
+                    let v = self.op(
+                        block,
+                        "binary.i32",
+                        Attr::ReadNone,
+                        i32t,
+                        40,
+                        &[args[at], last],
+                    );
                     if args.len() <= bounded_stack.len() {
                         bounded_stack[..args.len()].copy_from_slice(args);
                         bounded_stack[at] = v;
@@ -836,7 +903,14 @@ impl Shader {
         let bind = self.m.aggregate(self.t.bind, &bind);
         let f = self.m.bool(false);
         let block = self.entry;
-        let h = self.op(block, "createHandleFromBinding", Attr::ReadNone, self.t.handle, 217, &[bind, r, f]);
+        let h = self.op(
+            block,
+            "createHandleFromBinding",
+            Attr::ReadNone,
+            self.t.handle,
+            217,
+            &[bind, r, f],
+        );
         let h = self.annotate(block, h, 11 | 0x1000, 0);
         self.flags |= flags::RAW_BUFFERS;
         self.emu_uav = Some(h);
@@ -852,7 +926,14 @@ impl Shader {
         let bind = self.m.aggregate(self.t.bind, &bind);
         let f = self.m.bool(false);
         let block = self.entry;
-        let h = self.op(block, "createHandleFromBinding", Attr::ReadNone, self.t.handle, 217, &[bind, r, f]);
+        let h = self.op(
+            block,
+            "createHandleFromBinding",
+            Attr::ReadNone,
+            self.t.handle,
+            217,
+            &[bind, r, f],
+        );
         let h = self.annotate(block, h, 11 | 0x1000, 0);
         self.flags |= flags::RAW_BUFFERS;
         self.emu_uav1 = Some(h);
@@ -992,7 +1073,11 @@ impl Shader {
 
     /// The handle of promoted table sampler `s<reg>` in [`PROMOTED_TABLE_SRV_SPACE`].
     pub fn table_sampler_handle(&mut self, reg: u8, cmp: bool) -> V {
-        if let Some(&(_, _, h)) = self.table_samplers.iter().find(|r| r.0 == reg && r.1 == cmp) {
+        if let Some(&(_, _, h)) = self
+            .table_samplers
+            .iter()
+            .find(|r| r.0 == reg && r.1 == cmp)
+        {
             return h;
         }
         let r = self.m.i32(u32::from(reg));
@@ -1154,17 +1239,13 @@ impl Shader {
             self.emu_uav.is_some()
                 && std::env::var_os("VICTORY_MESH_EMU_HEAP_FIRST_LANE").is_some_and(|v| v == "1")
         };
-        let nonuniform = nonuniform || (self.threads.is_some() && !self.pixel
-            && !matches!(index, V::Const(_)) && self.wave32_on_64);
+        let nonuniform = nonuniform
+            || (self.threads.is_some()
+                && !self.pixel
+                && !matches!(index, V::Const(_))
+                && self.wave32_on_64);
         let nonuniform = nonuniform::for_index(index, nonuniform);
-        self.heap_handle_with_first_lane(
-            block,
-            index,
-            sampler,
-            nonuniform,
-            props,
-            first_lane,
-        )
+        self.heap_handle_with_first_lane(block, index, sampler, nonuniform, props, first_lane)
     }
 
     fn heap_handle_with_first_lane(
@@ -1189,7 +1270,8 @@ impl Shader {
             && !is_raw_buffer
             && !nonuniform::for_index(index, false);
         let nonuniform = nonuniform && !forced_uniform;
-        self.m.preserve_heap_workarounds(first_lane || forced_uniform, first_lane || forced_uniform);
+        self.m
+            .preserve_heap_workarounds(first_lane || forced_uniform, first_lane || forced_uniform);
         let index = if (first_lane || forced_uniform)
             && (self.pixel || self.emu_uav.is_some())
             && !nonuniform
@@ -1197,7 +1279,14 @@ impl Shader {
             && !super::lower::in_lane_pairs()
         {
             self.flags |= flags::WAVE_OPS;
-            self.op(block, "waveReadLaneFirst.i32", Attr::NoUnwind, self.t.i32, 118, &[index])
+            self.op(
+                block,
+                "waveReadLaneFirst.i32",
+                Attr::NoUnwind,
+                self.t.i32,
+                118,
+                &[index],
+            )
         } else {
             index
         };
@@ -1207,7 +1296,14 @@ impl Shader {
         let index = if !sampler && limit != 0 {
             let null = self.m.i32(limit);
             let i32t = self.t.i32;
-            let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, null]);
+            let v = self.op(
+                block,
+                "binary.i32",
+                Attr::ReadNone,
+                i32t,
+                40,
+                &[index, null],
+            );
             v
         } else if sampler {
             // A sampler heap has at most 2,048 samplers on any host: an
@@ -1217,7 +1313,14 @@ impl Shader {
             // heap smaller than 2,048 would need.
             let last = self.m.i32(2047);
             let i32t = self.t.i32;
-            let v = self.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &[index, last]);
+            let v = self.op(
+                block,
+                "binary.i32",
+                Attr::ReadNone,
+                i32t,
+                40,
+                &[index, last],
+            );
             v
         } else {
             index
@@ -1246,7 +1349,11 @@ impl Shader {
             props.0
         };
         // (bit 14: globally coherent)
-        let props0 = if self.coherent_views && props0 & 0x1000 != 0 { props0 | 0x4000 } else { props0 };
+        let props0 = if self.coherent_views && props0 & 0x1000 != 0 {
+            props0 | 0x4000
+        } else {
+            props0
+        };
         self.annotate(block, h, props0, props.1)
     }
 
@@ -1258,7 +1365,14 @@ impl Shader {
         let (entry, d) = loop_report_entry(hash, offset);
         let slot = self.m.i32(loop_report_slot());
         let (s, n) = (self.m.bool(false), self.m.bool(false));
-        let h = self.op(block, "createHandleFromHeap", Attr::ReadNone, self.t.handle, 218, &[slot, s, n]);
+        let h = self.op(
+            block,
+            "createHandleFromHeap",
+            Attr::ReadNone,
+            self.t.handle,
+            218,
+            &[slot, s, n],
+        );
         // (a raw buffer, writable)
         let h = self.annotate(block, h, 11 | 0x1000, 0);
         self.flags |= flags::RESOURCE_HEAP | flags::RAW_BUFFERS;
@@ -1267,7 +1381,14 @@ impl Shader {
         let [d0, d1, d2, d3] = d.map(|x| self.m.i32(x));
         let (all, align) = (self.m.i8(15), self.m.i32(4));
         let void = self.t.void;
-        self.op(block, "rawBufferStore.i32", Attr::NoUnwind, void, 140, &[h, at, undef, d0, d1, d2, d3, all, align]);
+        self.op(
+            block,
+            "rawBufferStore.i32",
+            Attr::NoUnwind,
+            void,
+            140,
+            &[h, at, undef, d0, d1, d2, d3, all, align],
+        );
     }
 
     /// The mesh count report's buffer ([`mesh_report_slot`]) as a writable
@@ -1275,7 +1396,14 @@ impl Shader {
     pub fn mesh_report_handle(&mut self, block: usize) -> V {
         let slot = self.m.i32(mesh_report_slot());
         let (s, n) = (self.m.bool(false), self.m.bool(false));
-        let h = self.op(block, "createHandleFromHeap", Attr::ReadNone, self.t.handle, 218, &[slot, s, n]);
+        let h = self.op(
+            block,
+            "createHandleFromHeap",
+            Attr::ReadNone,
+            self.t.handle,
+            218,
+            &[slot, s, n],
+        );
         // (a raw buffer, writable)
         let h = self.annotate(block, h, 11 | 0x1000, 0);
         self.flags |= flags::RESOURCE_HEAP | flags::RAW_BUFFERS;
@@ -1292,7 +1420,12 @@ impl Shader {
         self.inputs[position].usage |= 0b11;
         let one = self.m.i32(1);
         let parity = |s: &mut Self, col: u8| {
-            let args = [s.m.i32(position as u32), s.m.i32(0), s.m.i8(col), s.m.undef(s.t.i32)];
+            let args = [
+                s.m.i32(position as u32),
+                s.m.i32(0),
+                s.m.i8(col),
+                s.m.undef(s.t.i32),
+            ];
             let f = s.op(block, "loadInput.f32", Attr::ReadNone, s.t.f32, 4, &args);
             let i = s.m.cast(block, Cast::FpToUi, f, s.t.i32);
             s.m.bin(block, Bin::And, i, one)
@@ -1317,7 +1450,8 @@ impl Shader {
         // validator compares the flags with what the code uses).
         let fast_fp = super::shader_opt() & super::FAST_FP != 0;
         self.m.set_fast_fp(false);
-        self.m.preserve_heap_workarounds(false, super::lower::heap_first_lane_enabled());
+        self.m
+            .preserve_heap_workarounds(false, super::lower::heap_first_lane_enabled());
         let strict_outputs: Vec<u32> = self
             .outputs
             .iter()
@@ -1334,7 +1468,9 @@ impl Shader {
             for i in 0..self.inputs.len() {
                 let e = &self.inputs[i];
                 if e.usage == 0 && e.kind == 0 && e.row.is_some() {
-                    let mode = self.inputs.iter()
+                    let mode = self
+                        .inputs
+                        .iter()
                         .find(|other| other.row == e.row && other.usage != 0)
                         .or_else(|| self.inputs.iter().find(|other| other.row == e.row))
                         .map(|other| other.interp);
@@ -1471,7 +1607,11 @@ impl Shader {
                 cbvs = Some(self.m.md_node(cbv_list));
             }
             let mut srvs = None;
-            if !self.root_srvs.is_empty() || !self.table_srvs.is_empty() || self.emu_srv.is_some() || self.emu_srv1.is_some() {
+            if !self.root_srvs.is_empty()
+                || !self.table_srvs.is_empty()
+                || self.emu_srv.is_some()
+                || self.emu_srv1.is_some()
+            {
                 let raw_ty = self
                     .m
                     .named_struct("struct.ByteAddressBuffer", vec![self.t.i32]);
@@ -1482,7 +1622,10 @@ impl Shader {
                     let id = list.len() as u32;
                     let rtas = super::sites::is_rtas_slot(slot);
                     let (u, shape, extra) = if rtas {
-                        let ty = self.m.named_struct("struct.RaytracingAccelerationStructure", vec![self.t.i32]);
+                        let ty = self.m.named_struct(
+                            "struct.RaytracingAccelerationStructure",
+                            vec![self.t.i32],
+                        );
                         let p = self.m.ptr(ty);
                         let extra = vec![Some(i32c(&mut self, 0)), Some(i32c(&mut self, 4))];
                         (self.m.undef(p), 16, Some(self.m.md_node(extra)))
@@ -1513,7 +1656,11 @@ impl Shader {
                     let (u, extra, psv_kind) = if shape == 11 {
                         (raw_u, None, 4u32)
                     } else {
-                        let elem = if comp_type == 5 { self.t.i32 } else { self.t.f32 };
+                        let elem = if comp_type == 5 {
+                            self.t.i32
+                        } else {
+                            self.t.f32
+                        };
                         let vec4 = self.m.vector(4, elem);
                         let cname = match (shape, comp_type) {
                             (1, 5) => "class.Texture1D<vector<uint, 4> >",
@@ -1559,20 +1706,37 @@ impl Shader {
                     });
                 }
                 for (reg, active) in [(0, self.emu_srv.is_some()), (1, self.emu_srv1.is_some())] {
-                    if !active { continue; }
+                    if !active {
+                        continue;
+                    }
                     let id = list.len() as u32;
                     let ops = vec![
-                        Some(i32c(&mut self, id)), Some(self.m.md_value(raw_u)), Some(empty),
-                        Some(i32c(&mut self, MESH_EMU_SPACE)), Some(i32c(&mut self, reg)),
-                        Some(i32c(&mut self, 1)), Some(i32c(&mut self, 11)), Some(i32c(&mut self, 0)), None,
+                        Some(i32c(&mut self, id)),
+                        Some(self.m.md_value(raw_u)),
+                        Some(empty),
+                        Some(i32c(&mut self, MESH_EMU_SPACE)),
+                        Some(i32c(&mut self, reg)),
+                        Some(i32c(&mut self, 1)),
+                        Some(i32c(&mut self, 11)),
+                        Some(i32c(&mut self, 0)),
+                        None,
                     ];
                     list.push(Some(self.m.md_node(ops)));
-                    bindings.push(Binding { kind: 4, space: MESH_EMU_SPACE, register: reg, dxil_kind: 11 });
+                    bindings.push(Binding {
+                        kind: 4,
+                        space: MESH_EMU_SPACE,
+                        register: reg,
+                        dxil_kind: 11,
+                    });
                 }
                 srvs = Some(self.m.md_node(list));
             }
             let mut uavs = None;
-            if !self.root_uavs.is_empty() || !self.table_uavs.is_empty() || self.emu_uav.is_some() || self.emu_uav1.is_some() {
+            if !self.root_uavs.is_empty()
+                || !self.table_uavs.is_empty()
+                || self.emu_uav.is_some()
+                || self.emu_uav1.is_some()
+            {
                 let no = self.m.bool(false);
                 let no = self.m.md_value(no);
                 let mut list = Vec::new();
@@ -1585,7 +1749,11 @@ impl Shader {
                         let p = self.m.ptr(ty);
                         (self.m.undef(p), None, 7u32)
                     } else {
-                        let elem = if comp_type == 5 { self.t.i32 } else { self.t.f32 };
+                        let elem = if comp_type == 5 {
+                            self.t.i32
+                        } else {
+                            self.t.f32
+                        };
                         let vec4 = self.m.vector(4, elem);
                         let cname = match (shape, comp_type) {
                             (1, 5) => "class.RWTexture1D<vector<uint, 4> >",
@@ -2006,7 +2174,10 @@ impl Shader {
             && !used.discard
             && !used.uav_writes
             && !used.rovs
-            && !self.outputs.iter().any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
+            && !self
+                .outputs
+                .iter()
+                .any(|o| matches!(o.kind, 14 | 17 | 18 | 19 | 20))
     }
 
     fn fix_user_data_size(&mut self, size: u32) {
@@ -2135,7 +2306,8 @@ mod tests {
         params.extend(args.iter().map(|&a| s.m.type_of(a)));
         let fty = s.m.func_ty(ret, params);
         s.m.ptr(fty);
-        let f = s.m.function(&format!("dx.op.{name}"), fty, Some(attr), false);
+        let f =
+            s.m.function(&format!("dx.op.{name}"), fty, Some(attr), false);
         let mut all = vec![s.m.i32(opcode)];
         all.extend(args);
         s.m.call(block, f, all)
@@ -2159,27 +2331,81 @@ mod tests {
         for step in 0..16u32 {
             let off = s.m.i32(step * 4);
             let loaded = if use_fast {
-                s.op(b, "rawBufferLoad.i32", Attr::ReadOnly, res_ret, 139, &[h_srv, off, undef, mask, four])
+                s.op(
+                    b,
+                    "rawBufferLoad.i32",
+                    Attr::ReadOnly,
+                    res_ret,
+                    139,
+                    &[h_srv, off, undef, mask, four],
+                )
             } else {
                 let last = s.m.i32(0x7fff_ffc0);
-                let clamped = slow_op(&mut s, b, "binary.i32", Attr::ReadNone, i32t, 40, &[off, last]);
-                slow_op(&mut s, b, "rawBufferLoad.i32", Attr::ReadOnly, res_ret, 139, &[h_srv, clamped, undef, mask, four])
+                let clamped = slow_op(
+                    &mut s,
+                    b,
+                    "binary.i32",
+                    Attr::ReadNone,
+                    i32t,
+                    40,
+                    &[off, last],
+                );
+                slow_op(
+                    &mut s,
+                    b,
+                    "rawBufferLoad.i32",
+                    Attr::ReadOnly,
+                    res_ret,
+                    139,
+                    &[h_srv, clamped, undef, mask, four],
+                )
             };
             let v0 = s.m.extract(b, loaded, 0);
             let sum = if use_fast {
                 s.op(b, "binary.i32", Attr::ReadNone, i32t, 40, &[v0, acc])
             } else {
-                slow_op(&mut s, b, "binary.i32", Attr::ReadNone, i32t, 40, &[v0, acc])
+                slow_op(
+                    &mut s,
+                    b,
+                    "binary.i32",
+                    Attr::ReadNone,
+                    i32t,
+                    40,
+                    &[v0, acc],
+                )
             };
             acc = s.m.bin(b, Bin::Add, sum, one);
         }
         let store_off = s.m.i32(64);
         if use_fast {
-            s.op(b, "rawBufferStore.i32", Attr::NoUnwind, voidt, 140, &[h_uav, store_off, undef, acc, acc, acc, acc, mask, four]);
+            s.op(
+                b,
+                "rawBufferStore.i32",
+                Attr::NoUnwind,
+                voidt,
+                140,
+                &[h_uav, store_off, undef, acc, acc, acc, acc, mask, four],
+            );
         } else {
             let last = s.m.i32(0x7fff_ffc0);
-            let clamped = slow_op(&mut s, b, "binary.i32", Attr::ReadNone, i32t, 40, &[store_off, last]);
-            slow_op(&mut s, b, "rawBufferStore.i32", Attr::NoUnwind, voidt, 140, &[h_uav, clamped, undef, acc, acc, acc, acc, mask, four]);
+            let clamped = slow_op(
+                &mut s,
+                b,
+                "binary.i32",
+                Attr::ReadNone,
+                i32t,
+                40,
+                &[store_off, last],
+            );
+            slow_op(
+                &mut s,
+                b,
+                "rawBufferStore.i32",
+                Attr::NoUnwind,
+                voidt,
+                140,
+                &[h_uav, clamped, undef, acc, acc, acc, acc, mask, four],
+            );
         }
         s.m.terminate(b, Term::Ret);
         s.finish()
@@ -2201,11 +2427,32 @@ mod tests {
             let i1t = s.t.i1;
             let f32t = s.t.f32;
             let voidt = s.t.void;
-            let flat = s.op(b, "flattenedThreadIdInGroup.i32", Attr::ReadNone, i32t, 96, &[]);
+            let flat = s.op(
+                b,
+                "flattenedThreadIdInGroup.i32",
+                Attr::ReadNone,
+                i32t,
+                96,
+                &[],
+            );
             let lane = s.op(b, "waveGetLaneIndex", Attr::ReadOnly, i32t, 111, &[]);
-            let first = s.op(b, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[flat]);
+            let first = s.op(
+                b,
+                "waveReadLaneFirst.i32",
+                Attr::NoUnwind,
+                i32t,
+                118,
+                &[flat],
+            );
             let seven = s.m.i32(7);
-            let read = s.op(b, "waveReadLaneAt.i32", Attr::NoUnwind, i32t, 117, &[flat, seven]);
+            let read = s.op(
+                b,
+                "waveReadLaneAt.i32",
+                Attr::NoUnwind,
+                i32t,
+                117,
+                &[flat, seven],
+            );
             let bit = s.m.cmp(b, pred::IULT, lane, seven);
             let (lo, hi) = s.wave_ballot(b, bit);
             if virtual_wave32 {
@@ -2221,20 +2468,55 @@ mod tests {
             for (code, unsigned) in [(0, 1), (2, 1), (2, 0), (3, 1), (3, 0)] {
                 let operation = s.m.i8(code);
                 let sign = s.m.i8(unsigned);
-                results.push(s.op(b, "waveActiveOp.i32", Attr::NoUnwind, i32t, 119, &[flat, operation, sign]));
+                results.push(s.op(
+                    b,
+                    "waveActiveOp.i32",
+                    Attr::NoUnwind,
+                    i32t,
+                    119,
+                    &[flat, operation, sign],
+                ));
             }
             for code in 0..3 {
                 let operation = s.m.i8(code);
-                results.push(s.op(b, "waveActiveBit.i32", Attr::NoUnwind, i32t, 120, &[flat, operation]));
+                results.push(s.op(
+                    b,
+                    "waveActiveBit.i32",
+                    Attr::NoUnwind,
+                    i32t,
+                    120,
+                    &[flat, operation],
+                ));
             }
-            results.push(s.op(b, "wavePrefixOp.i32", Attr::NoUnwind, i32t, 121, &[flat, zero, one]));
+            results.push(s.op(
+                b,
+                "wavePrefixOp.i32",
+                Attr::NoUnwind,
+                i32t,
+                121,
+                &[flat, zero, one],
+            ));
             let float = s.m.cast(b, Cast::UiToFp, flat, f32t);
             for code in [0, 2, 3] {
                 let operation = s.m.i8(code);
-                let r = s.op(b, "waveActiveOp.f32", Attr::NoUnwind, f32t, 119, &[float, operation, zero]);
+                let r = s.op(
+                    b,
+                    "waveActiveOp.f32",
+                    Attr::NoUnwind,
+                    f32t,
+                    119,
+                    &[float, operation, zero],
+                );
                 results.push(s.m.cast(b, Cast::Bitcast, r, i32t));
             }
-            let r = s.op(b, "wavePrefixOp.f32", Attr::NoUnwind, f32t, 121, &[float, zero, one]);
+            let r = s.op(
+                b,
+                "wavePrefixOp.f32",
+                Attr::NoUnwind,
+                f32t,
+                121,
+                &[float, zero, one],
+            );
             results.push(s.m.cast(b, Cast::Bitcast, r, i32t));
             let h = s.root_uav_handle(0);
             let stride = s.m.i32(results.len() as u32 * 4);
@@ -2245,7 +2527,14 @@ mod tests {
             for (k, result) in results.into_iter().enumerate() {
                 let offset = s.m.i32(k as u32 * 4);
                 let address = s.m.bin(b, Bin::Add, base, offset);
-                s.op(b, "rawBufferStore.i32", Attr::NoUnwind, voidt, 140, &[h, address, undef, result, undef, undef, undef, mask, align]);
+                s.op(
+                    b,
+                    "rawBufferStore.i32",
+                    Attr::NoUnwind,
+                    voidt,
+                    140,
+                    &[h, address, undef, result, undef, undef, undef, mask, align],
+                );
             }
             s.m.terminate(b, Term::Ret);
             s.finish()
@@ -2255,16 +2544,38 @@ mod tests {
             let (dxil, ops) = super::recording(|| fixture(virtual_wave32));
             let c = Container::parse(&dxil).expect("DXIL container");
             let psv = c.part(FourCC::PSV0).expect("PSV metadata").data;
-            let expected = if virtual_wave32 { (0, u32::MAX) } else { (32, 32) };
-            assert_eq!((u32_at(psv, 20).unwrap(), u32_at(psv, 24).unwrap()), expected);
+            let expected = if virtual_wave32 {
+                (0, u32::MAX)
+            } else {
+                (32, 32)
+            };
+            assert_eq!(
+                (u32_at(psv, 20).unwrap(), u32_at(psv, 24).unwrap()),
+                expected
+            );
             let count = |name: &str| ops.iter().filter(|op| op.as_str() == name).count();
-            assert_eq!(count("waveActiveOp.i32"), if virtual_wave32 { 10 } else { 5 });
-            assert_eq!(count("wavePrefixOp.i32"), if virtual_wave32 { 2 } else { 1 });
-            assert_eq!(count("waveReadLaneFirst.i32"), if virtual_wave32 { 0 } else { 1 });
-            assert_eq!(count("waveReadLaneAt.i32"), if virtual_wave32 { 2 } else { 1 });
+            assert_eq!(
+                count("waveActiveOp.i32"),
+                if virtual_wave32 { 10 } else { 5 }
+            );
+            assert_eq!(
+                count("wavePrefixOp.i32"),
+                if virtual_wave32 { 2 } else { 1 }
+            );
+            assert_eq!(
+                count("waveReadLaneFirst.i32"),
+                if virtual_wave32 { 0 } else { 1 }
+            );
+            assert_eq!(
+                count("waveReadLaneAt.i32"),
+                if virtual_wave32 { 2 } else { 1 }
+            );
             #[cfg(windows)]
-            if let Ok(mut v) = crate::emit::validator::Validator::load(crate::emit::validator::Validator::default_path().as_deref()) {
-                v.validate(&mut dxil.clone()).expect("logical Wave32 DXIL validation");
+            if let Ok(mut v) = crate::emit::validator::Validator::load(
+                crate::emit::validator::Validator::default_path().as_deref(),
+            ) {
+                v.validate(&mut dxil.clone())
+                    .expect("logical Wave32 DXIL validation");
             }
         }
     }
@@ -2276,7 +2587,14 @@ mod tests {
         s.wave_size = Some(32);
         s.wave32_on_64 = true;
         let b = s.entry;
-        let index = s.op(b, "flattenedThreadIdInGroup.i32", Attr::ReadNone, s.t.i32, 96, &[]);
+        let index = s.op(
+            b,
+            "flattenedThreadIdInGroup.i32",
+            Attr::ReadNone,
+            s.t.i32,
+            96,
+            &[],
+        );
         HEAP_HANDLES.with(|h| h.borrow_mut().clear());
         let _ = s.heap_handle(b, index, false, false, (11, 0));
         HEAP_HANDLES.with(|h| assert_eq!(&*h.borrow(), &[(false, true)]));
@@ -2289,7 +2607,11 @@ mod tests {
 
     #[test]
     fn early_depth_recover_rejects_discard_uav_rov_depth_export_and_quad_mask() {
-        let check = |pixel: bool, quad_mask: bool, configure: fn(&mut Shader, usize), extra_kind: Option<u8>| -> bool {
+        let check = |pixel: bool,
+                     quad_mask: bool,
+                     configure: fn(&mut Shader, usize),
+                     extra_kind: Option<u8>|
+         -> bool {
             let mut s = Shader::new(pixel);
             s.quad_mask = quad_mask;
             let b = s.entry;
@@ -2360,7 +2682,14 @@ mod tests {
                 let mask = s.m.i8(1);
                 let four = s.m.i32(4);
                 let voidt = s.t.void;
-                s.op(b, "rawBufferStore.i32", Attr::NoUnwind, voidt, 140, &[h, zero, undef, zero, zero, zero, zero, mask, four]);
+                s.op(
+                    b,
+                    "rawBufferStore.i32",
+                    Attr::NoUnwind,
+                    voidt,
+                    140,
+                    &[h, zero, undef, zero, zero, zero, zero, mask, four],
+                );
             },
             None,
         ));
@@ -2371,7 +2700,10 @@ mod tests {
         assert!(!rov_s.can_recover_early_depth(&rov_used));
         // Depth / depth-GE / depth-LE / coverage / stencil-ref exports reject EARLY_DEPTH.
         for kind in [14u8, 17, 18, 19, 20] {
-            assert!(!check(true, false, |_, _| {}, Some(kind)), "kind {kind} must reject EARLY_DEPTH");
+            assert!(
+                !check(true, false, |_, _| {}, Some(kind)),
+                "kind {kind} must reject EARLY_DEPTH"
+            );
         }
     }
 
@@ -2417,25 +2749,40 @@ mod tests {
 
         let (handles, ops, flags) = run_case(true, true, false, (2, 0));
         assert_eq!(handles, vec![(false, false)]);
-        assert!(ops.iter().any(|op| op == "waveReadLaneFirst.i32"), "{ops:?}");
+        assert!(
+            ops.iter().any(|op| op == "waveReadLaneFirst.i32"),
+            "{ops:?}"
+        );
         assert_ne!(flags & flags::WAVE_OPS, 0);
 
         let (handles, ops, _) = run_case(true, true, true, (14, 0));
         assert_eq!(handles, vec![(true, false)]);
-        assert!(ops.iter().any(|op| op == "waveReadLaneFirst.i32"), "{ops:?}");
+        assert!(
+            ops.iter().any(|op| op == "waveReadLaneFirst.i32"),
+            "{ops:?}"
+        );
 
         let (handles, ops, flags) = run_case(true, true, false, (11, 0));
         assert_eq!(handles, vec![(false, true)]);
-        assert!(!ops.iter().any(|op| op == "waveReadLaneFirst.i32"), "{ops:?}");
+        assert!(
+            !ops.iter().any(|op| op == "waveReadLaneFirst.i32"),
+            "{ops:?}"
+        );
         assert_eq!(flags & flags::WAVE_OPS, 0);
 
         let (handles, ops, _) = run_case(true, false, false, (2, 0));
         assert_eq!(handles, vec![(false, true)]);
-        assert!(!ops.iter().any(|op| op == "waveReadLaneFirst.i32"), "{ops:?}");
+        assert!(
+            !ops.iter().any(|op| op == "waveReadLaneFirst.i32"),
+            "{ops:?}"
+        );
 
         let (handles, ops, _) = run_case(false, true, false, (2, 0));
         assert_eq!(handles, vec![(false, true)]);
-        assert!(!ops.iter().any(|op| op == "waveReadLaneFirst.i32"), "{ops:?}");
+        assert!(
+            !ops.iter().any(|op| op == "waveReadLaneFirst.i32"),
+            "{ops:?}"
+        );
     }
 
     /// Pure decision table for `VICTORY_HEAP_FIRST_LANE`: on by default on Windows
@@ -2484,7 +2831,14 @@ mod tests {
         let mut ps_off = Shader::new(true);
         let entry = ps_off.entry;
         let zero = ps_off.m.i32(0);
-        let dyn_idx = ps_off.op(entry, "threadId.i32", Attr::ReadNone, ps_off.t.i32, 93, &[zero]);
+        let dyn_idx = ps_off.op(
+            entry,
+            "threadId.i32",
+            Attr::ReadNone,
+            ps_off.t.i32,
+            93,
+            &[zero],
+        );
         ps_off.heap_handle_with_first_lane(entry, dyn_idx, false, false, (11, 0), false);
         assert_eq!(ps_off.flags & flags::WAVE_OPS, 0);
 
@@ -2492,7 +2846,14 @@ mod tests {
         let mut ps_nu = Shader::new(true);
         let entry = ps_nu.entry;
         let zero = ps_nu.m.i32(0);
-        let dyn_idx = ps_nu.op(entry, "threadId.i32", Attr::ReadNone, ps_nu.t.i32, 93, &[zero]);
+        let dyn_idx = ps_nu.op(
+            entry,
+            "threadId.i32",
+            Attr::ReadNone,
+            ps_nu.t.i32,
+            93,
+            &[zero],
+        );
         ps_nu.heap_handle_with_first_lane(entry, dyn_idx, false, true, (11, 0), true);
         assert_eq!(ps_nu.flags & flags::WAVE_OPS, 0);
 
@@ -2515,7 +2876,14 @@ mod tests {
         let mut ps_lp = Shader::new(true);
         let entry = ps_lp.entry;
         let zero = ps_lp.m.i32(0);
-        let dyn_idx = ps_lp.op(entry, "threadId.i32", Attr::ReadNone, ps_lp.t.i32, 93, &[zero]);
+        let dyn_idx = ps_lp.op(
+            entry,
+            "threadId.i32",
+            Attr::ReadNone,
+            ps_lp.t.i32,
+            93,
+            &[zero],
+        );
         with_lane_pairs(|| {
             ps_lp.heap_handle_with_first_lane(entry, dyn_idx, false, false, (11, 0), true);
         });
@@ -2563,5 +2931,8 @@ fn vertex_refusal(name: &str) -> Option<&'static str> {
         ("emitIndices", "mesh vertex mode: a mesh operation"),
         ("setMeshOutputCounts", "mesh vertex mode: a mesh operation"),
     ];
-    PREFIXES.iter().find(|(p, _)| name.starts_with(p)).map(|&(_, why)| why)
+    PREFIXES
+        .iter()
+        .find(|(p, _)| name.starts_with(p))
+        .map(|&(_, why)| why)
 }

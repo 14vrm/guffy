@@ -35,7 +35,9 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
         && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
     {
-        cc::Build::new().file("d3d12ma/seh_guard.c").compile("victory_seh_guard");
+        cc::Build::new()
+            .file("d3d12ma/seh_guard.c")
+            .compile("victory_seh_guard");
     }
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("gnu") {
         println!("cargo:rustc-link-lib=uuid");
@@ -167,7 +169,10 @@ fn sources() -> PathBuf {
         }
         None => {
             let stock = root.join("stock");
-            assert!(FILES.iter().all(|(path, _)| stock.join(path).is_file()), "Run tools/fetch-ffx.ps1 or set VICTORY_FFX_DIR before building");
+            assert!(
+                FILES.iter().all(|(path, _)| stock.join(path).is_file()),
+                "Run tools/fetch-ffx.ps1 or set VICTORY_FFX_DIR before building"
+            );
             stock
         }
     };
@@ -226,7 +231,6 @@ fn lf(bytes: &[u8]) -> Vec<u8> {
     }
     out
 }
-
 
 /// Writes `to` unless it already holds `bytes`; through a `.part` file and a rename, so a
 /// build running beside this one never reads half a file. Builds with different target

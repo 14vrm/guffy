@@ -2,7 +2,9 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, TryLockError};
 
-use windows::Win32::Graphics::Direct3D12::{D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER, ID3D12Resource};
+use windows::Win32::Graphics::Direct3D12::{
+    D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER, ID3D12Resource,
+};
 
 fn enabled(var: &str) -> bool {
     // The other render options remain opt-in. They are independent of slot locking.
@@ -57,7 +59,8 @@ impl Made {
         // view cannot block the whole heap. Keep the old path for A/B tests.
         static STRIPED: OnceLock<bool> = OnceLock::new();
         let striped = *STRIPED.get_or_init(|| {
-            !std::env::var("VICTORY_VIEW_STRIPES").is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
+            !std::env::var("VICTORY_VIEW_STRIPES")
+                .is_ok_and(|v| matches!(v.trim(), "0" | "off" | "false"))
         });
         Self::with_stripes(count, striped)
     }
@@ -65,7 +68,9 @@ impl Made {
     fn with_stripes(count: usize, striped: bool) -> Self {
         if striped {
             Self::Striped(Box::new(Striped {
-                locks: (0..count.min(STRIPES)).map(|_| Stripe(Mutex::new(()))).collect(),
+                locks: (0..count.min(STRIPES))
+                    .map(|_| Stripe(Mutex::new(())))
+                    .collect(),
                 keys: (0..count).map(|_| AtomicU64::new(0)).collect(),
             }))
         } else {

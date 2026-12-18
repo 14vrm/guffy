@@ -125,7 +125,10 @@ impl<B> Staging<B> {
                 if !tails {
                     break;
                 }
-            } else if tails && a.used + piece <= ARENA && best.is_none_or(|(_, used)| a.used >= used) {
+            } else if tails
+                && a.used + piece <= ARENA
+                && best.is_none_or(|(_, used)| a.used >= used)
+            {
                 best = Some((i, a.used));
             }
         }
@@ -138,14 +141,20 @@ impl<B> Staging<B> {
     }
 
     fn has_room(&self, piece: u64) -> bool {
-        self.current.is_some_and(|i| self.arenas[i].as_ref().unwrap().used + piece <= ARENA)
+        self.current
+            .is_some_and(|i| self.arenas[i].as_ref().unwrap().used + piece <= ARENA)
     }
 
     /// Select backing for the aligned cut. Keep the original length for
     /// a dedicated allocation if an arena cannot be made.
     fn prepare_cut(&mut self, len: u64) -> Result<u64, Want> {
         let (name, made) = (self.name, self.made);
-        let want = |own| Want { len, own, name, made };
+        let want = |own| Want {
+            len,
+            own,
+            name,
+            made,
+        };
         if len > ARENA_PIECE_MOST {
             return Err(want(true));
         }
@@ -216,7 +225,12 @@ impl Staging {
     /// No arenas yet. `name`: what its arenas are called on the host;
     /// `made`: told of each upload buffer made (whether an arena, bytes).
     pub(crate) const fn new(name: &'static str, made: fn(bool, u64)) -> Staging {
-        Staging { arenas: Vec::new(), current: None, name, made }
+        Staging {
+            arenas: Vec::new(),
+            current: None,
+            name,
+            made,
+        }
     }
 
     /// Upload memory for `len` bytes: from an arena, or a buffer of its own
@@ -241,13 +255,27 @@ impl Staging {
             if made.len < len {
                 return Err(made);
             }
-            return Ok(Piece { buffer: made.buffer, offset: 0, data: made.data, arena: None });
+            return Ok(Piece {
+                buffer: made.buffer,
+                offset: 0,
+                data: made.data,
+                arena: None,
+            });
         }
         if len > ARENA_PIECE_MOST {
             return Err(made);
         }
-        let arena = Some(Arena { buffer: made.buffer, data: made.data, used: 0, usage: Usage::default() });
-        let i = self.arenas.iter().position(Option::is_none).unwrap_or(self.arenas.len());
+        let arena = Some(Arena {
+            buffer: made.buffer,
+            data: made.data,
+            used: 0,
+            usage: Usage::default(),
+        });
+        let i = self
+            .arenas
+            .iter()
+            .position(Option::is_none)
+            .unwrap_or(self.arenas.len());
         if i == self.arenas.len() {
             self.arenas.push(arena);
         } else {
@@ -285,15 +313,23 @@ impl Staging {
         let a = self.arenas[i].as_mut().unwrap();
         let at = a.append(piece);
         // SAFETY: inside the arena's mapping (`ARENA` bytes).
-        Piece { buffer: a.buffer.clone(), offset: at, data: unsafe { a.data.add(at as usize) }, arena: Some(i) }
+        Piece {
+            buffer: a.buffer.clone(),
+            offset: at,
+            data: unsafe { a.data.add(at as usize) },
+            arena: Some(i),
+        }
     }
 }
 
 fn best_tail(used: impl Iterator<Item = Option<u64>>, piece: u64) -> Option<usize> {
-    used.enumerate().filter_map(|(i, used)| {
-        let tail = ARENA.saturating_sub(used?);
-        (tail >= piece).then_some((tail, i))
-    }).min().map(|(_, i)| i)
+    used.enumerate()
+        .filter_map(|(i, used)| {
+            let tail = ARENA.saturating_sub(used?);
+            (tail >= piece).then_some((tail, i))
+        })
+        .min()
+        .map(|(_, i)| i)
 }
 
 #[test]
@@ -326,7 +362,11 @@ fn upload_pressure_can_release_only_finished_idle_current_arena() {
     assert!(!release_arena(true, true, false));
     assert!(release_arena(true, true, true));
     assert!(release_arena(true, false, false));
-    let mut usage = Usage { waiting: 0, sent_in: 3, idle_since: Some(0) };
+    let mut usage = Usage {
+        waiting: 0,
+        sent_in: 3,
+        idle_since: Some(0),
+    };
     assert!(!usage.expired(2, IDLE_MS));
     assert_eq!(usage.idle_since, None);
     assert!(!usage.expired(3, IDLE_MS));
@@ -378,7 +418,12 @@ impl Want {
             crate::host::name(&buffer, || name.into());
         }
         (self.made)(!self.own, bytes);
-        Some(Made { buffer, data, own: self.own, len: bytes })
+        Some(Made {
+            buffer,
+            data,
+            own: self.own,
+            len: bytes,
+        })
     }
 }
 
@@ -399,14 +444,23 @@ mod tests {
             buffer: id,
             data: std::ptr::null_mut(),
             used: ARENA - left,
-            usage: Usage { waiting, sent_in, idle_since: None },
+            usage: Usage {
+                waiting,
+                sent_in,
+                idle_since: None,
+            },
         })
     }
 
     #[test]
     fn tightest_busy_tail_preserves_the_prefix_and_spares_the_free_arena() {
         let mut staging = Staging {
-            arenas: vec![arena(0, 0, 0, 8), None, arena(2, 128, 1, 7), arena(3, 48, 0, 10)],
+            arenas: vec![
+                arena(0, 0, 0, 8),
+                None,
+                arena(2, 128, 1, 7),
+                arena(3, 48, 0, 10),
+            ],
             current: Some(0),
             name: "tail test",
             made: |_, _| {},
@@ -428,7 +482,13 @@ mod tests {
     #[test]
     fn tail_miss_only_rewinds_the_first_free_slot_and_ties_keep_the_last_fit() {
         let mut staging = Staging {
-            arenas: vec![None, arena(1, 8, 0, 2), arena(2, 32, 0, 4), arena(3, 64, 0, 1), arena(4, 32, 1, 0)],
+            arenas: vec![
+                None,
+                arena(1, 8, 0, 2),
+                arena(2, 32, 0, 4),
+                arena(3, 64, 0, 1),
+                arena(4, 32, 1, 0),
+            ],
             current: None,
             name: "tail selection",
             made: |_, _| {},
@@ -514,7 +574,11 @@ mod tests {
 
     #[test]
     fn a_spare_waits_for_every_piece_and_its_last_submission() {
-        let mut usage = Usage { waiting: 1, sent_in: 12, idle_since: None };
+        let mut usage = Usage {
+            waiting: 1,
+            sent_in: 12,
+            idle_since: None,
+        };
         assert!(!usage.expired(12, 0));
         usage.waiting = 0;
         assert!(!usage.expired(11, 0));
@@ -530,7 +594,11 @@ mod tests {
                 buffer: 7,
                 data: std::ptr::null_mut(),
                 used: ARENA,
-                usage: Usage { waiting: 1, sent_in: 10, idle_since: None },
+                usage: Usage {
+                    waiting: 1,
+                    sent_in: 10,
+                    idle_since: None,
+                },
             })],
             current: Some(0),
             name: "test upload",
@@ -540,8 +608,16 @@ mod tests {
         staging.arenas[0].as_mut().unwrap().usage.waiting = 0;
         assert!(staging.trim_with_pressure(9, IDLE_MS, true).is_empty());
         assert!(staging.trim_with_pressure(10, IDLE_MS, true).is_empty());
-        assert!(staging.trim_with_pressure(10, 2 * IDLE_MS - 1, true).is_empty());
-        assert!(staging.trim_with_pressure(10, 2 * IDLE_MS, false).is_empty());
+        assert!(
+            staging
+                .trim_with_pressure(10, 2 * IDLE_MS - 1, true)
+                .is_empty()
+        );
+        assert!(
+            staging
+                .trim_with_pressure(10, 2 * IDLE_MS, false)
+                .is_empty()
+        );
         assert_eq!(staging.current, Some(0));
         assert_eq!(staging.trim_with_pressure(10, 2 * IDLE_MS, true), vec![7]);
         assert_eq!(staging.current, None);
@@ -555,7 +631,11 @@ mod tests {
                 buffer: id,
                 data: std::ptr::null_mut(),
                 used: ARENA,
-                usage: Usage { waiting, sent_in, idle_since },
+                usage: Usage {
+                    waiting,
+                    sent_in,
+                    idle_since,
+                },
             })
         };
         let mut staging = Staging {

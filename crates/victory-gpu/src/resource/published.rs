@@ -57,8 +57,12 @@ mod tests {
         let uploaded = Arc::new(AtomicUsize::new(0));
         std::thread::scope(|scope| {
             for _ in 0..8 {
-                let (published, gate, calls, uploaded) =
-                    (published.clone(), gate.clone(), calls.clone(), uploaded.clone());
+                let (published, gate, calls, uploaded) = (
+                    published.clone(),
+                    gate.clone(),
+                    calls.clone(),
+                    uploaded.clone(),
+                );
                 scope.spawn(move || {
                     gate.wait();
                     let value = published.get_or_make(|| {
@@ -110,7 +114,9 @@ mod tests {
                                 if published {
                                     std::hint::black_box(value.get().unwrap().clone());
                                 } else {
-                                    std::hint::black_box(mutex.lock().unwrap().as_ref().unwrap().clone());
+                                    std::hint::black_box(
+                                        mutex.lock().unwrap().as_ref().unwrap().clone(),
+                                    );
                                 }
                             }
                         });
@@ -132,9 +138,12 @@ mod tests {
             }
             old.sort_by(f64::total_cmp);
             new.sort_by(f64::total_cmp);
-            println!("{workers} workers: mutex {:.3} ms, published {:.3} ms, {:.2}x",
-                old[2] * 1000.0, new[2] * 1000.0, old[2] / new[2]);
+            println!(
+                "{workers} workers: mutex {:.3} ms, published {:.3} ms, {:.2}x",
+                old[2] * 1000.0,
+                new[2] * 1000.0,
+                old[2] / new[2]
+            );
         }
     }
-
 }

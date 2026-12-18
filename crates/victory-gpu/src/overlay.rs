@@ -20,8 +20,8 @@ pub mod advisor;
 mod font;
 pub mod perf;
 
-use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,7 +51,12 @@ pub enum Band {
     Selected,
     /// A menu row with an inline track between two grid columns. The mark
     /// is in 65,535ths of the track.
-    Slider { selected: bool, start: u16, end: u16, mark: u16 },
+    Slider {
+        selected: bool,
+        start: u16,
+        end: u16,
+        mark: u16,
+    },
     /// A thin row with a line across.
     Rule,
     /// A bar graph across the row, oldest bar first, the newest against
@@ -68,7 +73,11 @@ pub enum Band {
     /// and a light mark across the row's height at `mark` (the same
     /// scale). The row is three pixels higher than the bar. Its spans are
     /// not drawn.
-    Meter { parts: Vec<(u16, [u8; 3])>, mark: Option<u16>, thick: u8 },
+    Meter {
+        parts: Vec<(u16, [u8; 3])>,
+        mark: Option<u16>,
+        thick: u8,
+    },
 }
 
 /// Text at a column of the panel's grid.
@@ -117,7 +126,12 @@ struct Slot {
     panel: Mutex<Option<(u64, Panel)>>,
 }
 
-static SLOTS: [Slot; 4] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 4];
+static SLOTS: [Slot; 4] = [const {
+    Slot {
+        shown: AtomicBool::new(false),
+        panel: Mutex::new(None),
+    }
+}; 4];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -142,7 +156,10 @@ fn mark_shown(place: Place) {
 fn take_away(place: Place) {
     let _changing = CHANGING.lock().unwrap_or_else(|e| e.into_inner());
     SLOTS[place as usize].shown.store(false, Ordering::Release);
-    SHOWN.store(SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)), Ordering::Release);
+    SHOWN.store(
+        SLOTS.iter().any(|s| s.shown.load(Ordering::Acquire)),
+        Ordering::Release,
+    );
 }
 
 /// Shows `panel` in the middle from the next present on, in place of the
@@ -239,12 +256,22 @@ struct Look {
 impl Look {
     /// The settings menu's, at a whole scale.
     fn menu(scale: u32) -> Look {
-        Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
+        Look {
+            scale: scale as f32,
+            margin: MARGIN,
+            row: ROW_H,
+            border: true,
+        }
     }
 
     /// The corner and top banner panels: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
-        Look { scale, margin: 12, row: 22, border: true }
+        Look {
+            scale,
+            margin: 12,
+            row: 22,
+            border: true,
+        }
     }
 
     /// A length before scaling, in the picture's pixels.
@@ -275,7 +302,11 @@ struct OverlayPalette {
 }
 
 fn blend(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
-    std::array::from_fn(|i| (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t).round().clamp(0.0, 255.0) as u8)
+    std::array::from_fn(|i| {
+        (f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    })
 }
 
 fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
@@ -408,7 +439,9 @@ impl OverlayPalette {
                     }
                     continue;
                 }
-                let Some(rgb) = parse_hex_rgb(val) else { continue };
+                let Some(rgb) = parse_hex_rgb(val) else {
+                    continue;
+                };
                 match key.trim().to_ascii_lowercase().as_str() {
                     "bg" => p.bg = rgb,
                     "bg-elevated" => p.bg_elevated = rgb,
@@ -507,13 +540,23 @@ fn row_height(band: &Band, look: &Look) -> u32 {
 /// Where the first row starts before scaling: a title row against the
 /// border, any other a margin below it.
 fn top(panel: &Panel, look: &Look) -> u32 {
-    if panel.rows.first().is_some_and(|r| r.band == Band::Title) { 1 } else { look.margin }
+    if panel.rows.first().is_some_and(|r| r.band == Band::Title) {
+        1
+    } else {
+        look.margin
+    }
 }
 
 /// The panel's size in pixels before scaling.
 fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     let width = 2 * look.margin + u32::from(panel.columns) * CELL_W;
-    let height = top(panel, look) + look.margin + panel.rows.iter().map(|r| row_height(&r.band, look)).sum::<u32>();
+    let height = top(panel, look)
+        + look.margin
+        + panel
+            .rows
+            .iter()
+            .map(|r| row_height(&r.band, look))
+            .sum::<u32>();
     (width, height)
 }
 
@@ -540,19 +583,28 @@ pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) 
     slider_column(&guard.as_ref()?.1, output, cursor, dragging)
 }
 
-fn slider_column(panel: &Panel, (width, height): (u32, u32), [x, y]: [f32; 2], dragging: bool) -> Option<f32> {
+fn slider_column(
+    panel: &Panel,
+    (width, height): (u32, u32),
+    [x, y]: [f32; 2],
+    dragging: bool,
+) -> Option<f32> {
     let s = scale(panel, width, height);
     if s == 0 {
         return None;
     }
     let look = Look::menu(s);
     let (w, h) = size(panel, &look);
-    let local = |v: f32, output, extent| (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32;
+    let local = |v: f32, output, extent| {
+        (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32
+    };
     let y = local(y, height, h);
     let mut at = top(panel, &look);
     for row in &panel.rows {
         let bottom = at + row_height(&row.band, &look);
-        if matches!(row.band, Band::Slider { .. }) && (dragging || (at as f32..bottom as f32).contains(&y)) {
+        if matches!(row.band, Band::Slider { .. })
+            && (dragging || (at as f32..bottom as f32).contains(&y))
+        {
             return Some((local(x, width, w) - look.margin as f32) / CELL_W as f32);
         }
         at = bottom;
@@ -614,7 +666,13 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             }
             Band::Rule => {
                 let line = px(y + rh / 2);
-                fill(px(look.margin), line, width - px(look.margin), line + one, p.border);
+                fill(
+                    px(look.margin),
+                    line,
+                    width - px(look.margin),
+                    line + one,
+                    p.border,
+                );
             }
             Band::Bars(bars) => {
                 // A baseline, and the bars standing on it in slots of three
@@ -637,7 +695,8 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 let (top, bottom) = (px(y + 1), px(y + 1 + u32::from(*thick)));
                 let bottom = bottom.max(top + 1);
                 fill(left, top, right, bottom, p.surface);
-                let along = |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
+                let along =
+                    |at: u64| left + (at * u64::from(right - left) / u64::from(u16::MAX)) as u32;
                 let mut at = 0u64;
                 for &(len, colour) in parts {
                     let next = (at + u64::from(len)).min(u64::from(u16::MAX));
@@ -651,16 +710,31 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 y += rh;
                 continue;
             }
-            Band::Plain | Band::Head | Band::Slider { selected: false, .. } => {}
+            Band::Plain
+            | Band::Head
+            | Band::Slider {
+                selected: false, ..
+            } => {}
         }
-        if let Band::Slider { start, end, mark, .. } = row.band {
+        if let Band::Slider {
+            start, end, mark, ..
+        } = row.band
+        {
             let edge = |col| px(look.margin + u32::from(col) * CELL_W);
             let (left, right) = (edge(start), edge(end));
             let mid = y + rh / 2;
             fill(left, px(mid - 2), right, px(mid + 2), p.border_strong);
-            let x = left + (u64::from(right.saturating_sub(left)) * u64::from(mark) / u64::from(u16::MAX)) as u32;
+            let x = left
+                + (u64::from(right.saturating_sub(left)) * u64::from(mark) / u64::from(u16::MAX))
+                    as u32;
             fill(left, px(mid - 2), x, px(mid + 2), p.accent);
-            fill(x.saturating_sub(px(3)), px(mid - 8), x + px(3), px(mid + 8), p.fg);
+            fill(
+                x.saturating_sub(px(3)),
+                px(mid - 8),
+                x + px(3),
+                px(mid + 8),
+                p.fg,
+            );
         }
         // Glyphs sit in the middle of their row. In a head row the first
         // span's are twice the size and the others stand on its baseline (a
@@ -673,13 +747,25 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                 (true, _) => (1, first + 14),
                 (false, _) => (1, first),
             };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
+            texts.push((
+                u32::from(span.column),
+                at,
+                big,
+                span.text.as_str(),
+                tone(span.tone),
+            ));
         }
         y += rh;
     }
     if look.border {
         let stripe = px(2).max(1);
-        fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
+        fill(
+            one,
+            one,
+            width.saturating_sub(one),
+            (one + stripe).min(height),
+            p.accent,
+        );
     }
     for (column, top, big, text, colour) in texts {
         for (i, c) in text.chars().enumerate() {
@@ -717,7 +803,9 @@ fn raster(panel: &Panel, look: Look) -> Picture {
                         let at = (y * width + x) as usize;
                         let under = pixels[at];
                         pixels[at] = std::array::from_fn(|n| {
-                            (f32::from(under[n]) + (f32::from(colour[n]) - f32::from(under[n])) * cover).round() as u8
+                            (f32::from(under[n])
+                                + (f32::from(colour[n]) - f32::from(under[n])) * cover)
+                                .round() as u8
                         });
                     }
                 }
@@ -769,7 +857,13 @@ fn half(v: f32) -> u16 {
 /// # Safety
 /// `to` must be writable for `pitch * picture.height` bytes, and `pitch`
 /// at least `picture.width * texel.bytes()`.
-pub(crate) unsafe fn encode_with_white(picture: &Picture, texel: Texel, to: *mut u8, pitch: usize, pq_white: Option<u32>) {
+pub(crate) unsafe fn encode_with_white(
+    picture: &Picture,
+    texel: Texel,
+    to: *mut u8,
+    pitch: usize,
+    pq_white: Option<u32>,
+) {
     let pq = pq_white.map(f32::from_bits);
     let mut pq_cache: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
     let linear = |v: u8| {
@@ -819,7 +913,10 @@ pub(crate) unsafe fn encode_with_white(picture: &Picture, texel: Texel, to: *mut
 /// Snapshot the new panel under the same lock as its generation. Fitting,
 /// rasterizing and uploading all happen after releasing the lock.
 fn changed_panel(place: Place, drawn: u64) -> Option<(u64, Panel)> {
-    let panel = SLOTS[place as usize].panel.lock().unwrap_or_else(|e| e.into_inner());
+    let panel = SLOTS[place as usize]
+        .panel
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
     let (number, panel) = panel.as_ref()?;
     (*number != drawn).then(|| (*number, panel.clone()))
 }
@@ -834,7 +931,10 @@ mod copy {
     use windows::Win32::Graphics::Direct3D12::*;
     use windows::Win32::Graphics::Dxgi::Common::*;
 
-    use super::{Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode_with_white, perf, raster, scale, size};
+    use super::{
+        Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode_with_white, perf,
+        raster, scale, size,
+    };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
     /// back buffer's format, for one output, and the number of the panel in
@@ -883,14 +983,35 @@ mod copy {
         /// An existing HDR upload can stay visible while F9 redraws at a new
         /// brightness. A resize, scale change or SDR transition must discard it.
         pub(super) fn only_white_changed(self, next: Self) -> bool {
-            self.pq_white.is_some() && next.pq_white.is_some()
-                && self != next && Self { pq_white: next.pq_white, ..self } == next
+            self.pq_white.is_some()
+                && next.pq_white.is_some()
+                && self != next
+                && Self {
+                    pq_white: next.pq_white,
+                    ..self
+                } == next
         }
 
-        fn new(place: Place, width: u32, height: u32, format: DXGI_FORMAT, hdr_white: Option<f32>) -> Self {
+        fn new(
+            place: Place,
+            width: u32,
+            height: u32,
+            format: DXGI_FORMAT,
+            hdr_white: Option<f32>,
+        ) -> Self {
             let panel_percent = (place == Place::Corner).then(super::panel_scale);
-            let pq_white = if format == DXGI_FORMAT_R10G10B10A2_UNORM { hdr_white.map(f32::to_bits) } else { None };
-            Self { width, height, format, panel_percent, pq_white }
+            let pq_white = if format == DXGI_FORMAT_R10G10B10A2_UNORM {
+                hdr_white.map(f32::to_bits)
+            } else {
+                None
+            };
+            Self {
+                width,
+                height,
+                format,
+                panel_percent,
+                pq_white,
+            }
         }
     }
 
@@ -909,7 +1030,11 @@ mod copy {
     /// 75% and 125% steps at 96 DPI.
     fn scale_for(dpi: u32, client_height: u32, back_height: u32, percent: u32) -> f32 {
         const AT_96_DPI: f32 = 0.75;
-        let stretch = if client_height > 0 { back_height as f32 / client_height as f32 } else { 1.0 };
+        let stretch = if client_height > 0 {
+            back_height as f32 / client_height as f32
+        } else {
+            1.0
+        };
         let asked = percent as f32 / 100.0;
         let steps = if percent == 100 { 8.0 } else { 16.0 };
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * asked * steps).round() / steps).clamp(0.5, 4.0)
@@ -933,7 +1058,12 @@ mod copy {
     }
 
     fn fit_corner(panel: &Panel, output: Output, dpi: u32, client_height: u32) -> Option<Look> {
-        let Output { width, height, panel_percent, .. } = output;
+        let Output {
+            width,
+            height,
+            panel_percent,
+            ..
+        } = output;
         let at = |percent| scale_for(dpi, client_height, height, percent);
         let mut look = Look::corner(at(panel_percent.unwrap_or(100)));
         let (w, h) = size(panel, &look);
@@ -985,7 +1115,8 @@ mod copy {
         }
         let small = Look::corner(0.5);
         let pad = small.px(CORNER_INSET);
-        let alert_w = small.px(2 * small.margin + u32::from(super::advisor::ALERT_COLUMNS) * super::CELL_W);
+        let alert_w =
+            small.px(2 * small.margin + u32::from(super::advisor::ALERT_COLUMNS) * super::CELL_W);
         if inset + w + alert_w + 2 * pad <= width {
             return inset;
         }
@@ -996,7 +1127,13 @@ mod copy {
     /// The advisor's look: the top's own size (100% of the desktop's text
     /// scale), else smaller down to the glyph floor, at the first of
     /// [`SPOTS`] it fits at some size. `None` if it fits nowhere.
-    fn fit_alert(panel: &Panel, output: Output, room: Room, dpi: u32, client_height: u32) -> Option<Look> {
+    fn fit_alert(
+        panel: &Panel,
+        output: Output,
+        room: Room,
+        dpi: u32,
+        client_height: u32,
+    ) -> Option<Look> {
         let start = Look::corner(scale_for(dpi, client_height, output.height, 100));
         let (w, h) = size(panel, &start);
         for spot in SPOTS {
@@ -1018,8 +1155,20 @@ mod copy {
     /// Where the advisor's panel of `w` x `h` pixels goes in a `width` x
     /// `height` output at `spot`, `pad` from its edges; `None` if it does
     /// not fit there.
-    fn place_alert(width: u32, height: u32, room: Room, spot: Spot, w: u32, h: u32, pad: u32) -> Option<(u32, u32)> {
-        let mut y = if room.top_bottom > 0 { room.top_bottom + pad / 2 } else { pad };
+    fn place_alert(
+        width: u32,
+        height: u32,
+        room: Room,
+        spot: Spot,
+        w: u32,
+        h: u32,
+        pad: u32,
+    ) -> Option<(u32, u32)> {
+        let mut y = if room.top_bottom > 0 {
+            room.top_bottom + pad / 2
+        } else {
+            pad
+        };
         let mut left = pad;
         let right = width.checked_sub(pad)?;
         if room.corner_bottom > y {
@@ -1035,8 +1184,17 @@ mod copy {
     }
 
     /// The first of [`SPOTS`] where the advisor's panel fits, and its place.
-    fn alert_at(width: u32, height: u32, room: Room, w: u32, h: u32, pad: u32) -> Option<(Spot, u32, u32)> {
-        SPOTS.into_iter().find_map(|spot| place_alert(width, height, room, spot, w, h, pad).map(|(x, y)| (spot, x, y)))
+    fn alert_at(
+        width: u32,
+        height: u32,
+        room: Room,
+        w: u32,
+        h: u32,
+        pad: u32,
+    ) -> Option<(Spot, u32, u32)> {
+        SPOTS.into_iter().find_map(|spot| {
+            place_alert(width, height, room, spot, w, h, pad).map(|(x, y)| (spot, x, y))
+        })
     }
 
     fn prepare(
@@ -1048,7 +1206,10 @@ mod copy {
     ) -> Option<Prepared> {
         let pitch = (u64::from(picture.width) * texel.bytes() as u64)
             .next_multiple_of(u64::from(D3D12_TEXTURE_DATA_PITCH_ALIGNMENT));
-        let (buffer, data) = host.upload_buffer(crate::hostmem::Pool::Upload, pitch * u64::from(picture.height))?;
+        let (buffer, data) = host.upload_buffer(
+            crate::hostmem::Pool::Upload,
+            pitch * u64::from(picture.height),
+        )?;
         let footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT {
             Offset: 0,
             Footprint: D3D12_SUBRESOURCE_FOOTPRINT {
@@ -1061,7 +1222,11 @@ mod copy {
         };
         // SAFETY: the new mapped buffer holds pitch bytes for each row.
         unsafe { encode_with_white(picture, texel, data, pitch as usize, output.pq_white) };
-        Some(Prepared { buffer, footprint, inset })
+        Some(Prepared {
+            buffer,
+            footprint,
+            inset,
+        })
     }
 
     pub(super) fn prepare_corner(panel: &Panel, output: Output) -> Option<Prepared> {
@@ -1069,7 +1234,13 @@ mod copy {
         let format = output.format;
         let look = corner_look(panel, output)?;
         let picture = raster(panel, look);
-        prepare(host, &picture, output, texel(format)?, look.px(CORNER_INSET))
+        prepare(
+            host,
+            &picture,
+            output,
+            texel(format)?,
+            look.px(CORNER_INSET),
+        )
     }
 
     /// Records into `list` the copies of the panels shown into `back` (in
@@ -1086,11 +1257,18 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
-        let shown = |place: Place| SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire);
+        let shown = |place: Place| {
+            SLOTS[place as usize]
+                .shown
+                .load(std::sync::atomic::Ordering::Acquire)
+        };
         // The settings menu has the advisor's `Limiter:` row itself: no
         // alert or bar over the game while it shows.
         let menu = shown(Place::Middle);
-        let mut room = Room { reserve_alert: !menu && shown(Place::Alert), ..Room::default() };
+        let mut room = Room {
+            reserve_alert: !menu && shown(Place::Alert),
+            ..Room::default()
+        };
         let mut buffers = Vec::new();
         // All visible panels share one snapshot, even during a live adjustment.
         let hdr_white = crate::hdr::hdr_active().then(crate::hdr::paper_white);
@@ -1105,7 +1283,9 @@ mod copy {
                 continue;
             }
             let output = Output::new(place, width, height, format, hdr_white);
-            let Some((buffer, [x, y, w, h])) = record_one(host, list, back, output, texel, place, room) else {
+            let Some((buffer, [x, y, w, h])) =
+                record_one(host, list, back, output, texel, place, room)
+            else {
                 continue;
             };
             match place {
@@ -1133,15 +1313,23 @@ mod copy {
             let ready = perf::drawn(output)?;
             return record_prepared(list, back, width, height, place, room, &ready);
         }
-        let mut drawn = DRAWN[place as usize].lock().unwrap_or_else(|e| e.into_inner());
-        let d = fit_panel(&mut drawn, place, output, room, |number| changed_panel(place, number))?;
+        let mut drawn = DRAWN[place as usize]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let d = fit_panel(&mut drawn, place, output, room, |number| {
+            changed_panel(place, number)
+        })?;
         if d.panel.is_none() {
             // A panel that fits nowhere returns here until it, the output
             // or its room changes. A failed upload is tried again at the
             // next present.
             let look = d.look?;
             let picture = raster(&d.source, look);
-            let inset = if place == Place::Middle { 0 } else { look.px(CORNER_INSET) };
+            let inset = if place == Place::Middle {
+                0
+            } else {
+                look.px(CORNER_INSET)
+            };
             d.panel = Some(prepare(host, &picture, output, texel, inset)?);
         }
         record_prepared(list, back, width, height, place, room, d.panel.as_ref()?)
@@ -1156,12 +1344,26 @@ mod copy {
         room: Room,
         changed: impl FnOnce(u64) -> Option<(u64, Panel)>,
     ) -> Option<&mut Drawn> {
-        let room = if place == Place::Alert { room } else { Room::default() };
+        let room = if place == Place::Alert {
+            room
+        } else {
+            Room::default()
+        };
         let number = drawn.as_ref().map_or(0, |d| d.number);
         if let Some((number, source)) = changed(number) {
             // Even an unrenderable replacement invalidates the old upload.
-            *drawn = Some(Drawn { output, panel: None, number, source, room, look: None });
-        } else if drawn.as_ref().is_some_and(|d| d.output == output && d.room == room) {
+            *drawn = Some(Drawn {
+                output,
+                panel: None,
+                number,
+                source,
+                room,
+                look: None,
+            });
+        } else if drawn
+            .as_ref()
+            .is_some_and(|d| d.output == output && d.room == room)
+        {
             return drawn.as_mut();
         }
         let d = drawn.as_mut()?;
@@ -1197,7 +1399,11 @@ mod copy {
         room: Room,
         panel: &Prepared,
     ) -> Option<(ID3D12Resource, [u32; 4])> {
-        let Prepared { buffer, footprint, inset } = panel;
+        let Prepared {
+            buffer,
+            footprint,
+            inset,
+        } = panel;
         let inset = *inset;
         let f = footprint.Footprint;
         if f.Width + inset > width || f.Height + inset > height {
@@ -1205,21 +1411,30 @@ mod copy {
         }
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
-            Place::Corner => (inset, corner_y(width, height, f.Width, f.Height, inset, room.reserve_alert)),
+            Place::Corner => (
+                inset,
+                corner_y(width, height, f.Width, f.Height, inset, room.reserve_alert),
+            ),
             Place::Top => ((width - f.Width) / 2, inset),
-            Place::Alert => alert_at(width, height, room, f.Width, f.Height, inset).map(|(_, x, y)| (x, y))?,
+            Place::Alert => {
+                alert_at(width, height, room, f.Width, f.Height, inset).map(|(_, x, y)| (x, y))?
+            }
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: a borrowed pointer the location never releases.
             pResource: unsafe { std::mem::transmute_copy(buffer) },
             Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *footprint },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                PlacedFootprint: *footprint,
+            },
         };
         let to = D3D12_TEXTURE_COPY_LOCATION {
             // SAFETY: as above.
             pResource: unsafe { std::mem::transmute_copy(back) },
             Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: 0 },
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                SubresourceIndex: 0,
+            },
         };
         // SAFETY: an open list; the back buffer is a copy destination and
         // holds the footprint at (x, y); the caller keeps the buffer until
@@ -1235,7 +1450,13 @@ mod copy {
 
         #[test]
         fn panel_scale_preserves_default_rounding_and_accounts_for_desktop_scale() {
-            for (percent, expected) in [(75, 0.5625), (100, 0.75), (125, 0.9375), (150, 1.125), (200, 1.5)] {
+            for (percent, expected) in [
+                (75, 0.5625),
+                (100, 0.75),
+                (125, 0.9375),
+                (150, 1.125),
+                (200, 1.5),
+            ] {
                 assert_eq!(scale_for(96, 1080, 1080, percent), expected);
             }
             assert_eq!(scale_for(120, 1080, 1080, 100), 1.0);
@@ -1250,7 +1471,14 @@ mod copy {
             let output = |place| Output::new(place, 1920, 1080, DXGI_FORMAT_R8G8B8A8_UNORM, None);
             let original = PLACES.map(output);
             assert_eq!(panel_scale(), 100);
-            for (asked, kept) in [(50, 75), (75, 75), (125, 125), (200, 200), (900, 200), (100, 100)] {
+            for (asked, kept) in [
+                (50, 75),
+                (75, 75),
+                (125, 125),
+                (200, 200),
+                (900, 200),
+                (100, 100),
+            ] {
                 ask_panel_scale(asked);
                 let [menu, corner, banner, alert] = PLACES.map(output);
                 assert_eq!(corner.panel_percent, Some(kept));
@@ -1263,10 +1491,22 @@ mod copy {
 
         #[test]
         fn sdr_ten_bit_overlay_uses_display_values_without_a_pq_snapshot() {
-            let picture = Picture { width: 1, height: 1, pixels: vec![[255, 128, 0]] };
+            let picture = Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![[255, 128, 0]],
+            };
             let mut word = 0u32;
             // SAFETY: one writable R10G10B10A2 texel.
-            unsafe { encode_with_white(&picture, Texel::Rgb10a2, std::ptr::from_mut(&mut word).cast(), 4, None) };
+            unsafe {
+                encode_with_white(
+                    &picture,
+                    Texel::Rgb10a2,
+                    std::ptr::from_mut(&mut word).cast(),
+                    4,
+                    None,
+                )
+            };
             assert_eq!(word, 1023 | (513 << 10) | (3 << 30));
         }
 
@@ -1281,7 +1521,11 @@ mod copy {
                 assert_eq!(old.pq_white, Some(150.0f32.to_bits()));
                 assert_eq!(new.pq_white, Some(203.0f32.to_bits()));
                 assert_eq!(hdr(None).pq_white, None);
-                for format in [DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT] {
+                for format in [
+                    DXGI_FORMAT_R8G8B8A8_UNORM,
+                    DXGI_FORMAT_B8G8R8A8_UNORM,
+                    DXGI_FORMAT_R16G16B16A16_FLOAT,
+                ] {
                     assert_eq!(output(format, Some(203.0)).pq_white, None);
                 }
             }
@@ -1289,19 +1533,45 @@ mod copy {
 
         #[test]
         fn delayed_corner_upload_uses_the_captured_white() {
-            let picture = Picture { width: 1, height: 1, pixels: vec![[255; 3]] };
-            let snapshot = |white| Output::new(Place::Corner, 1920, 1080, DXGI_FORMAT_R10G10B10A2_UNORM, white);
+            let picture = Picture {
+                width: 1,
+                height: 1,
+                pixels: vec![[255; 3]],
+            };
+            let snapshot = |white| {
+                Output::new(
+                    Place::Corner,
+                    1920,
+                    1080,
+                    DXGI_FORMAT_R10G10B10A2_UNORM,
+                    white,
+                )
+            };
             let old = snapshot(Some(150.0));
             // The panel-scale test can change the global scale concurrently.
-            let new = Output { panel_percent: old.panel_percent, ..snapshot(Some(203.0)) };
+            let new = Output {
+                panel_percent: old.panel_percent,
+                ..snapshot(Some(203.0))
+            };
             assert!(old.only_white_changed(new));
             assert!(!old.only_white_changed(snapshot(None)));
             assert!(!old.only_white_changed(Output { width: 1280, ..new }));
-            assert!(!old.only_white_changed(Output { panel_percent: None, ..new }));
+            assert!(!old.only_white_changed(Output {
+                panel_percent: None,
+                ..new
+            }));
             let pixel = |output: Output| {
                 let mut word = 0u32;
                 // SAFETY: the single pixel occupies the entire four-byte destination.
-                unsafe { encode_with_white(&picture, Texel::Rgb10a2, std::ptr::from_mut(&mut word).cast(), 4, output.pq_white) };
+                unsafe {
+                    encode_with_white(
+                        &picture,
+                        Texel::Rgb10a2,
+                        std::ptr::from_mut(&mut word).cast(),
+                        4,
+                        output.pq_white,
+                    )
+                };
                 word
             };
             assert_eq!(pixel(new), crate::hdr::pq_word([255; 3], 203.0));
@@ -1311,10 +1581,26 @@ mod copy {
 
         #[test]
         fn large_panels_fit_both_axes_down_to_the_glyph_floor() {
-            let row = Row { spans: vec![Span { column: 0, text: "x".repeat(30), tone: Tone::Text }], band: Band::Plain };
-            let panel = Panel { columns: 30, rows: vec![row; 40] };
+            let row = Row {
+                spans: vec![Span {
+                    column: 0,
+                    text: "x".repeat(30),
+                    tone: Tone::Text,
+                }],
+                band: Band::Plain,
+            };
+            let panel = Panel {
+                columns: 30,
+                rows: vec![row; 40],
+            };
             let fit = |width, height, dpi, panel_percent| {
-                let output = Output { width, height, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent, pq_white: None };
+                let output = Output {
+                    width,
+                    height,
+                    format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    panel_percent,
+                    pq_white: None,
+                };
                 fit_corner(&panel, output, dpi, height)
             };
             for scale in [0.5, 0.5625, 0.75, 0.9375, 1.125, 1.5] {
@@ -1357,7 +1643,13 @@ mod copy {
             let format = DXGI_FORMAT_R8G8B8A8_UNORM;
             let mut room = Room::default();
             let f9 = f9.map(|(panel, percent)| {
-                let output = Output { width, height, format, panel_percent: Some(percent), pq_white: None };
+                let output = Output {
+                    width,
+                    height,
+                    format,
+                    panel_percent: Some(percent),
+                    pq_white: None,
+                };
                 let look = fit_corner(panel, output, dpi, height).expect("F9 fits");
                 let (w, h) = size(panel, &look);
                 let inset = look.px(CORNER_INSET);
@@ -1367,33 +1659,85 @@ mod copy {
                 rect
             });
             let top = top.map(|panel| {
-                let output = Output { width, height, format, panel_percent: None, pq_white: None };
+                let output = Output {
+                    width,
+                    height,
+                    format,
+                    panel_percent: None,
+                    pq_white: None,
+                };
                 let look = fit_corner(panel, output, dpi, height).expect("the top fits");
                 let (w, h) = size(panel, &look);
-                let rect = [(width - look.px(w)) / 2, look.px(CORNER_INSET), look.px(w), look.px(h)];
+                let rect = [
+                    (width - look.px(w)) / 2,
+                    look.px(CORNER_INSET),
+                    look.px(w),
+                    look.px(h),
+                ];
                 room.top_bottom = rect[1] + rect[3];
                 rect
             });
-            let output = Output { width, height, format, panel_percent: None, pq_white: None };
+            let output = Output {
+                width,
+                height,
+                format,
+                panel_percent: None,
+                pq_white: None,
+            };
             let look = fit_alert(alert, output, room, dpi, height)
                 .unwrap_or_else(|| panic!("the alert fits {width}x{height} {dpi} DPI {room:?}"));
             let (w, h) = size(alert, &look);
             let (w, h, pad) = (look.px(w), look.px(h), look.px(CORNER_INSET));
-            let (spot, x, y) = alert_at(width, height, room, w, h, pad).expect("the fitted look has a place");
-            Laid { look, spot, rect: [x, y, w, h], f9, top }
+            let (spot, x, y) =
+                alert_at(width, height, room, w, h, pad).expect("the fitted look has a place");
+            Laid {
+                look,
+                spot,
+                rect: [x, y, w, h],
+                f9,
+                top,
+            }
         }
 
         #[test]
         fn the_advisor_panel_shrinks_to_fit_and_never_covers_f9_or_the_top() {
             use super::super::advisor::{Cause, alert_panel};
             let alert = alert_panel(Cause::Shaders { left: 999_999 });
-            let row = Row { spans: vec![Span { column: 0, text: "x".repeat(30), tone: Tone::Text }], band: Band::Plain };
-            let simple = Panel { columns: 30, rows: vec![row.clone(); 4] };
-            let medium = Panel { columns: 30, rows: vec![row.clone(); 12] };
-            let full = Panel { columns: 30, rows: vec![row; 40] };
-            let progress = Panel { columns: 40, rows: vec![Row { band: Band::Plain, spans: Vec::new() }; 3] };
+            let row = Row {
+                spans: vec![Span {
+                    column: 0,
+                    text: "x".repeat(30),
+                    tone: Tone::Text,
+                }],
+                band: Band::Plain,
+            };
+            let simple = Panel {
+                columns: 30,
+                rows: vec![row.clone(); 4],
+            };
+            let medium = Panel {
+                columns: 30,
+                rows: vec![row.clone(); 12],
+            };
+            let full = Panel {
+                columns: 30,
+                rows: vec![row; 40],
+            };
+            let progress = Panel {
+                columns: 40,
+                rows: vec![
+                    Row {
+                        band: Band::Plain,
+                        spans: Vec::new()
+                    };
+                    3
+                ],
+            };
             let apart = |a: [u32; 4], b: [u32; 4]| {
-                a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0] || a[1] + a[3] <= b[1] || b[1] + b[3] <= a[1]
+                a[0] + a[2] <= b[0]
+                    || b[0] + b[2] <= a[0]
+                    || a[1] + a[3] <= b[1]
+                    || b[1] + b[3] <= a[1]
             };
             for (width, height) in [(1280, 720), (1920, 1080), (2560, 1440), (3840, 2160)] {
                 for dpi in [96, 168, 192] {
@@ -1402,12 +1746,22 @@ mod copy {
                             for top in [None, Some(&progress)] {
                                 let at = (width, height, dpi);
                                 let laid = lay_out_alert(&alert, at, f9.map(|p| (p, percent)), top);
-                                let Laid { look, spot, rect, .. } = laid;
-                                let case = format!("{width}x{height} {dpi} DPI F9 {percent}% {spot:?} {look:?} {rect:?}");
+                                let Laid {
+                                    look, spot, rect, ..
+                                } = laid;
+                                let case = format!(
+                                    "{width}x{height} {dpi} DPI F9 {percent}% {spot:?} {look:?} {rect:?}"
+                                );
                                 assert!(look.scale >= 0.5, "{case}");
-                                assert!(rect[0] + rect[2] <= width && rect[1] + rect[3] <= height, "{case}");
+                                assert!(
+                                    rect[0] + rect[2] <= width && rect[1] + rect[3] <= height,
+                                    "{case}"
+                                );
                                 // The startup progress bar is never covered.
-                                assert!(laid.top.is_none_or(|t| apart(rect, t)), "{case} covers the top");
+                                assert!(
+                                    laid.top.is_none_or(|t| apart(rect, t)),
+                                    "{case} covers the top"
+                                );
                                 assert!(laid.f9.is_none_or(|f| apart(rect, f)), "{case} covers F9");
                             }
                         }
@@ -1425,15 +1779,29 @@ mod copy {
             assert!(laid.rect[0] > (1280 - laid.rect[2]) / 2 && laid.rect[0] >= f9[0] + f9[2]);
             // At 200% desktop DPI and a 200% F9 it gets smaller beside it.
             let laid = lay_out_alert(&alert, (1920, 1080, 192), Some((&full, 200)), None);
-            assert!(laid.look.scale < scale_for(192, 1080, 1080, 100), "{:?}", laid.look);
+            assert!(
+                laid.look.scale < scale_for(192, 1080, 1080, 100),
+                "{:?}",
+                laid.look
+            );
             assert_eq!(laid.spot, Spot::Beside);
         }
 
         #[test]
         fn failed_geometry_keeps_the_generation_until_it_can_fit() {
             use super::super::advisor::{Cause, alert_panel};
-            let tiny = Output { width: 320, height: 200, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent: None, pq_white: None };
-            let normal = Output { width: 1280, height: 720, ..tiny };
+            let tiny = Output {
+                width: 320,
+                height: 200,
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                panel_percent: None,
+                pq_white: None,
+            };
+            let normal = Output {
+                width: 1280,
+                height: 720,
+                ..tiny
+            };
             let mut drawn = None;
             let mut snapshots = 0;
             let mut fit = |generation, output, room| {
@@ -1449,7 +1817,11 @@ mod copy {
                 assert_eq!(fit(1, tiny, Room::default()), None);
             }
             assert!(fit(1, normal, Room::default()).is_some());
-            let blocked = Room { corner_right: 1200, corner_bottom: 720, ..Room::default() };
+            let blocked = Room {
+                corner_right: 1200,
+                corner_bottom: 720,
+                ..Room::default()
+            };
             assert_eq!(fit(1, normal, blocked), None);
             assert!(fit(1, normal, Room::default()).is_some());
             assert!(fit(2, normal, Room::default()).is_some());
@@ -1458,9 +1830,28 @@ mod copy {
 
         #[test]
         fn the_advisor_panel_goes_under_f9_only_when_it_fits_nowhere_beside() {
-            let alert = Panel { columns: 84, rows: vec![Row { band: Band::Plain, spans: Vec::new() }; 3] };
-            let room = Room { corner_right: 900, corner_bottom: 300, ..Room::default() };
-            let output = Output { width: 1280, height: 720, format: DXGI_FORMAT_R8G8B8A8_UNORM, panel_percent: None, pq_white: None };
+            let alert = Panel {
+                columns: 84,
+                rows: vec![
+                    Row {
+                        band: Band::Plain,
+                        spans: Vec::new()
+                    };
+                    3
+                ],
+            };
+            let room = Room {
+                corner_right: 900,
+                corner_bottom: 300,
+                ..Room::default()
+            };
+            let output = Output {
+                width: 1280,
+                height: 720,
+                format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                panel_percent: None,
+                pq_white: None,
+            };
             let look = fit_alert(&alert, output, room, 96, 720).unwrap();
             // Under F9 it keeps the top's own size.
             assert_eq!(look.scale, 0.75);
@@ -1471,13 +1862,20 @@ mod copy {
             assert_eq!(spot, Spot::Under);
             assert!(y >= room.corner_bottom);
             // When neither direction fits, never paint over another panel.
-            let room = Room { corner_bottom: 700, ..room };
+            let room = Room {
+                corner_bottom: 700,
+                ..room
+            };
             assert_eq!(fit_alert(&alert, output, room, 96, 720), None);
             // The same F9 upload leaves enough space by moving up 17 px.
             assert_eq!(corner_y(1280, 720, 864, 648, 36, false), 36);
             assert_eq!(corner_y(1280, 720, 864, 648, 36, true), 19);
             // Too small an output fits it nowhere.
-            let tiny = Output { width: 320, height: 200, ..output };
+            let tiny = Output {
+                width: 320,
+                height: 200,
+                ..output
+            };
             assert_eq!(fit_alert(&alert, tiny, Room::default(), 96, 200), None);
         }
     }
@@ -1490,9 +1888,19 @@ mod theme_tests {
     #[test]
     fn small_f9_glyphs_keep_the_last_partial_column() {
         let look = Look::corner(0.5625); // 75% at 96 DPI.
-        let mut panel = Panel { columns: 5, rows: vec![Row { band: Band::Plain, spans: vec![] }] };
+        let mut panel = Panel {
+            columns: 5,
+            rows: vec![Row {
+                band: Band::Plain,
+                spans: vec![],
+            }],
+        };
         let blank = raster(&panel, look);
-        panel.rows[0].spans.push(Span { column: 2, text: "H".into(), tone: Tone::Text });
+        panel.rows[0].spans.push(Span {
+            column: 2,
+            text: "H".into(),
+            tone: Tone::Text,
+        });
         let image = raster(&panel, look);
         let x = look.px(look.margin + 2 * CELL_W + 1) + 5;
         assert!((0..image.height).any(|y| {
@@ -1506,10 +1914,21 @@ mod theme_tests {
         let panel = Panel {
             columns: 76,
             rows: vec![
-                Row { band: Band::Title, spans: vec![] },
-                Row { band: Band::Rule, spans: vec![] },
                 Row {
-                    band: Band::Slider { selected: true, start: 34, end: 57, mark: u16::MAX },
+                    band: Band::Title,
+                    spans: vec![],
+                },
+                Row {
+                    band: Band::Rule,
+                    spans: vec![],
+                },
+                Row {
+                    band: Band::Slider {
+                        selected: true,
+                        start: 34,
+                        end: 57,
+                        mark: u16::MAX,
+                    },
                     spans: vec![],
                 },
             ],

@@ -122,7 +122,13 @@ fn retained_pages_survive_remapping() {
     // fault or a stuck retry must fail this test without taking down the
     // suite. Only the small libtest summary and completion marker use stdout.
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--ignored", "--nocapture", "--test-threads=1"])
+        .args([
+            "--exact",
+            test,
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env(CHILD, "1")
         .stdout(Stdio::piped())
         .spawn()
@@ -130,7 +136,9 @@ fn retained_pages_survive_remapping() {
     let start = Instant::now();
     while child.try_wait().unwrap().is_none() {
         if start.elapsed() > Duration::from_secs(30) {
-            child.kill().expect("could not terminate stalled remapping control");
+            child
+                .kill()
+                .expect("could not terminate stalled remapping control");
             let _ = child.wait();
             panic!("remapping control timed out");
         }
@@ -138,7 +146,11 @@ fn retained_pages_survive_remapping() {
     }
     let result = child.wait_with_output().unwrap();
     let output = String::from_utf8_lossy(&result.stdout);
-    assert!(result.status.success() && output.contains(PASS), "{}: {output}", result.status);
+    assert!(
+        result.status.success() && output.contains(PASS),
+        "{}: {output}",
+        result.status
+    );
 }
 
 // Index from the start of the read-only region, without resetting at page
@@ -158,7 +170,10 @@ fn detects_swapped_retained_pages() {
     let mut words: Vec<_> = (0..2 * per_page).map(marker).collect();
     assert_eq!(first_mismatch(words.iter().copied()), None);
     words.rotate_left(per_page);
-    assert_eq!(first_mismatch(words.iter().copied()), Some((0, marker(per_page))));
+    assert_eq!(
+        first_mismatch(words.iter().copied()),
+        Some((0, marker(per_page)))
+    );
 }
 
 fn exercise_remapping() {
@@ -166,16 +181,25 @@ fn exercise_remapping() {
     const WORDS: usize = (PAGES - 2) * PAGE / size_of::<u64>();
 
     let (base, _) = placeholders_cut(&[], &[], None);
-    let mut fixture = Fixture { base, pages: [0; PAGES] };
+    let mut fixture = Fixture {
+        base,
+        pages: [0; PAGES],
+    };
     let mut count = PAGES;
-    assert_eq!(XMemAllocatePhysicalPages(0, &mut count, fixture.pages.as_mut_ptr()), 1);
+    assert_eq!(
+        XMemAllocatePhysicalPages(0, &mut count, fixture.pages.as_mut_ptr()),
+        1
+    );
     assert_eq!(count, PAGES);
     let pages = &fixture.pages;
     {
         // Only a whole SEC_COMMIT allocation starts with every bit set.
         let table = physical();
         let section = &table.pages[&pages[0]].section;
-        assert!(!section.4 && section.1[0].load(Acquire) == u64::MAX, "wrong section path");
+        assert!(
+            !section.4 && section.1[0].load(Acquire) == u64::MAX,
+            "wrong section path"
+        );
     }
     let last = base + (PAGES - 1) * PAGE;
     let check_view = |n| assert_eq!(physical().views.get(&base).map(|v| v.0), Some(n * PAGE));
@@ -231,7 +255,10 @@ fn exercise_remapping() {
         // Avoid a fixed barrier that would strand workers if a spawn failed.
         let deadline = Instant::now() + Duration::from_secs(5);
         while progress.iter().any(|n| n.load(Acquire) == 0) {
-            assert!(!done.load(Acquire) && Instant::now() < deadline, "worker failed to start: {progress:?}");
+            assert!(
+                !done.load(Acquire) && Instant::now() < deadline,
+                "worker failed to start: {progress:?}"
+            );
             std::thread::yield_now();
         }
         let tail = last as *mut c_void;
@@ -253,8 +280,15 @@ fn exercise_remapping() {
             remap();
         }
         let deadline = Instant::now() + Duration::from_secs(5);
-        while progress.iter().zip(halfway).any(|(now, then)| now.load(Acquire) == then) {
-            assert!(!done.load(Acquire) && Instant::now() < deadline, "missing worker progress: {progress:?}");
+        while progress
+            .iter()
+            .zip(halfway)
+            .any(|(now, then)| now.load(Acquire) == then)
+        {
+            assert!(
+                !done.load(Acquire) && Instant::now() < deadline,
+                "missing worker progress: {progress:?}"
+            );
             remap();
         }
     });
@@ -262,7 +296,10 @@ fn exercise_remapping() {
     // word, including any that neither reader sampled after the final cut.
     let words = (0..WORDS).map(|i| unsafe { load_word(marker_at(i)) });
     if let Some((i, word)) = first_mismatch(words) {
-        panic!("marker word {i} after remapping: expected {:#x}, got {word:#x}", marker(i));
+        panic!(
+            "marker word {i} after remapping: expected {:#x}, got {word:#x}",
+            marker(i)
+        );
     }
     eprintln!("{rounds} join/cut pairs, samples (two readers, writer) {progress:?}");
 }

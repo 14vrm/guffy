@@ -1,4 +1,3 @@
-
 use super::bitcode::{Attr, V};
 use super::container::SigElement;
 use super::shader::{Geometry, Shader};
@@ -46,10 +45,16 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
     }
     for k in 0..inputs.len() {
         let row = inputs[k].row;
-        let mode = if inputs.iter().any(|o| o.row == row && o.kind == 0 && o.comp != 9) {
+        let mode = if inputs
+            .iter()
+            .any(|o| o.row == row && o.kind == 0 && o.comp != 9)
+        {
             1
         } else {
-            inputs.iter().find(|o| o.row == row).map_or(inputs[k].interp, |o| o.interp)
+            inputs
+                .iter()
+                .find(|o| o.row == row)
+                .map_or(inputs[k].interp, |o| o.interp)
         };
         if inputs[k].kind == 0 {
             inputs[k].interp = mode;
@@ -73,7 +78,10 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
         if candidates.next().is_none() {
             return Some((id, 0));
         }
-        let mut exact = inputs.iter().enumerate().filter(|(_, o)| matches(o) && o.col == of.col);
+        let mut exact = inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| matches(o) && o.col == of.col);
         let (id, _) = exact.next()?;
         exact.next().is_none().then_some((id, 0))
     };
@@ -90,12 +98,19 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
             .and_then(|rest| {
                 let (k, name) = rest.split_once('_')?;
                 let k: usize = k.parse().ok().filter(|k| (0..=2).contains(k))?;
-                Some((k, SigElement { name: name.into(), ..pi.clone() }))
+                Some((
+                    k,
+                    SigElement {
+                        name: name.into(),
+                        ..pi.clone()
+                    },
+                ))
             });
         let (src, interp) = if pi.kind == 0 && pi.name == super::lower::EMULATED_BARYCENTRICS {
             (Src::Weights, mode.unwrap_or(pi.interp.max(2)))
         } else if let Some((k, of)) = corner {
-            let (id, col) = find(&of).ok_or_else(|| unsupported("barycentric corner without a vertex output"))?;
+            let (id, col) = find(&of)
+                .ok_or_else(|| unsupported("barycentric corner without a vertex output"))?;
             let src = Src::Corner { k, id, col };
             (src, 1)
         } else if pi.kind == 10 {
@@ -107,7 +122,14 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
         } else {
             continue;
         };
-        outputs.push((SigElement { interp, usage: (1 << pi.cols) - 1, ..pi.clone() }, src));
+        outputs.push((
+            SigElement {
+                interp,
+                usage: (1 << pi.cols) - 1,
+                ..pi.clone()
+            },
+            src,
+        ));
         described.push(mode.is_some());
     }
     for k in 0..outputs.len() {
@@ -122,42 +144,64 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
             outputs[k].0.interp = mode;
         }
     }
-    for (id, input) in inputs.iter().enumerate().filter(|(_, input)| matches!(input.kind, 3..=7)) {
-        let existing = outputs.iter().position(|(e, _)| e.kind == input.kind && e.index == input.index);
+    for (id, input) in inputs
+        .iter()
+        .enumerate()
+        .filter(|(_, input)| matches!(input.kind, 3..=7))
+    {
+        let existing = outputs
+            .iter()
+            .position(|(e, _)| e.kind == input.kind && e.index == input.index);
         if let Some(at) = existing {
             let (e, src) = &mut outputs[at];
             if e.comp != input.comp || e.cols > input.cols {
-                return Err(unsupported("incompatible rasterizer output in barycentric geometry stage"));
+                return Err(unsupported(
+                    "incompatible rasterizer output in barycentric geometry stage",
+                ));
             }
             if input.kind == 3 || input.cols > e.cols {
                 e.cols = input.cols;
-                if input.kind == 3 { e.col = 0; }
+                if input.kind == 3 {
+                    e.col = 0;
+                }
                 e.usage = (1 << e.cols) - 1;
                 *src = Src::Pass { id, col: 0 };
             }
         } else {
             let mut occupied = [0u8; 32];
             for (e, _) in &outputs {
-                let row = e.row.ok_or_else(|| unsupported("unpacked geometry output"))? as usize;
+                let row = e
+                    .row
+                    .ok_or_else(|| unsupported("unpacked geometry output"))?
+                    as usize;
                 if row >= 32 || e.col >= 4 || e.cols == 0 || e.cols > 4 - e.col {
                     return Err(unsupported("invalid packed geometry output"));
                 }
                 occupied[row] |= ((1u8 << e.cols) - 1) << e.col;
             }
-            let row = occupied.iter().position(|&mask| mask == 0)
-                .ok_or_else(|| unsupported("no row for a rasterizer output in barycentric geometry stage"))? as u32;
-            let e = SigElement { row: Some(row), col: 0, ..input.clone() };
+            let row = occupied.iter().position(|&mask| mask == 0).ok_or_else(|| {
+                unsupported("no row for a rasterizer output in barycentric geometry stage")
+            })? as u32;
+            let e = SigElement {
+                row: Some(row),
+                col: 0,
+                ..input.clone()
+            };
             outputs.push((e, Src::Pass { id, col: 0 }));
         }
     }
     if inputs[position].comp != 9 || inputs[position].cols != 4 {
-        return Err(unsupported("incomplete position in barycentric geometry stage"));
+        return Err(unsupported(
+            "incomplete position in barycentric geometry stage",
+        ));
     }
     let output_signature: Vec<_> = outputs.iter().map(|(e, _)| e.clone()).collect();
     validate_raster_signature(&output_signature)?;
     let scalars: u32 = outputs.iter().map(|(e, _)| u32::from(e.cols)).sum();
     if scalars * 3 > MAX_SCALARS {
-        return Err(unsupported("more pixel inputs than a geometry shader emits for a triangle"));
+        return Err(unsupported(
+            "more pixel inputs than a geometry shader emits for a triangle",
+        ));
     }
 
     let mut s = Shader::new(false);
@@ -177,7 +221,11 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
                 let value = match *src {
                     Src::Pass { id, col } => column(&mut s, id, col + c, vertex, float),
                     Src::Corner { k, id, col } => column(&mut s, id, col + c, k as u32, float),
-                    Src::Weights => s.m.f32(if u32::from(c) == vertex { 1f32.to_bits() } else { 0 }),
+                    Src::Weights => s.m.f32(if u32::from(c) == vertex {
+                        1f32.to_bits()
+                    } else {
+                        0
+                    }),
                     Src::Primitive => primitive.unwrap_or_else(|| s.m.i32(0)),
                     Src::Zero => {
                         if float {
@@ -187,7 +235,11 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
                         }
                     }
                 };
-                let name = if float { "storeOutput.f32" } else { "storeOutput.i32" };
+                let name = if float {
+                    "storeOutput.f32"
+                } else {
+                    "storeOutput.i32"
+                };
                 let args = [s.m.i32(out as u32), s.m.i32(0), s.m.i8(c), value];
                 s.op(b, name, Attr::NoUnwind, s.t.void, 5, &args);
             }
@@ -200,37 +252,67 @@ pub fn barycentric_gs(vs: &[u8], ps: &[u8]) -> Result<Vec<u8>, ShaderError> {
 }
 
 pub fn mesh_position_guard_gs(vs: &[u8], ps: Option<&[u8]>) -> Result<Vec<u8>, ShaderError> {
-    use super::bitcode::{Bin, Cast, Term};
     use super::bitcode::pred;
+    use super::bitcode::{Bin, Cast, Term};
     let unsupported = |what| ShaderError::Unsupported { offset: 0, what };
     let vs = Container::parse(vs)?;
-    let mut inputs = super::signature(vs.part(FourCC::OSG1)
-        .ok_or_else(|| unsupported("guard geometry requires a vertex output signature"))?.data)?;
+    let mut inputs = super::signature(
+        vs.part(FourCC::OSG1)
+            .ok_or_else(|| unsupported("guard geometry requires a vertex output signature"))?
+            .data,
+    )?;
     validate_raster_signature(&inputs)?;
-    if inputs.iter().any(|e| !matches!(e.kind, 0 | 3) || !matches!(e.comp, 4 | 5 | 9))
+    if inputs
+        .iter()
+        .any(|e| !matches!(e.kind, 0 | 3) || !matches!(e.comp, 4 | 5 | 9))
         || inputs.iter().filter(|e| e.kind == 3).count() != 1
         || inputs.iter().map(|e| u32::from(e.cols)).sum::<u32>() * 3 > MAX_SCALARS
     {
         return Err(unsupported("unsupported guard geometry output signature"));
     }
-    let position = inputs.iter().position(|e| e.kind == 3 && e.comp == 9 && e.cols == 4)
+    let position = inputs
+        .iter()
+        .position(|e| e.kind == 3 && e.comp == 9 && e.cols == 4)
         .ok_or_else(|| unsupported("guard geometry requires a complete float position"))?;
     let (ps_inputs, interps) = match ps {
         Some(ps) => {
             let ps = Container::parse(ps)?;
-            let sig = ps.part(FourCC::ISG1).map(|p| super::signature(p.data)).transpose()?.unwrap_or_default();
-            let interps = ps.part(FourCC::PSV0).map(|p| super::mesh_emu::psv_input_interps(p.data)).unwrap_or_default();
+            let sig = ps
+                .part(FourCC::ISG1)
+                .map(|p| super::signature(p.data))
+                .transpose()?
+                .unwrap_or_default();
+            let interps = ps
+                .part(FourCC::PSV0)
+                .map(|p| super::mesh_emu::psv_input_interps(p.data))
+                .unwrap_or_default();
             (sig, interps)
         }
         None => (Vec::new(), Vec::new()),
     };
-    if ps_inputs.iter().any(|e| !matches!(e.kind, 0 | 3) || (e.kind == 0 && !inputs.iter().any(|i|
-        i.kind == e.kind && i.name.eq_ignore_ascii_case(&e.name) && i.index == e.index
-        && i.comp == e.comp && i.cols >= e.cols))) {
-        return Err(unsupported("guard geometry cannot preserve the pixel signature"));
+    if ps_inputs.iter().any(|e| {
+        !matches!(e.kind, 0 | 3)
+            || (e.kind == 0
+                && !inputs.iter().any(|i| {
+                    i.kind == e.kind
+                        && i.name.eq_ignore_ascii_case(&e.name)
+                        && i.index == e.index
+                        && i.comp == e.comp
+                        && i.cols >= e.cols
+                }))
+    }) {
+        return Err(unsupported(
+            "guard geometry cannot preserve the pixel signature",
+        ));
     }
     for e in &mut inputs {
-        e.interp = if e.kind == 3 { 4 } else if e.comp == 9 { 2 } else { 1 };
+        e.interp = if e.kind == 3 {
+            4
+        } else if e.comp == 9 {
+            2
+        } else {
+            1
+        };
         e.usage = (1 << e.cols) - 1;
     }
     for k in 0..inputs.len() {
@@ -241,14 +323,26 @@ pub fn mesh_position_guard_gs(vs: &[u8], ps: Option<&[u8]>) -> Result<Vec<u8>, S
     let mut outputs = inputs.clone();
     for e in &mut outputs {
         if e.kind == 0 {
-            let mode = ps_inputs.iter().find(|p| p.kind == 0 && p.name.eq_ignore_ascii_case(&e.name)
-                && p.index == e.index && p.col == e.col)
-                .and_then(|p| interps.iter().find(|&&(r,c,k,_)| Some(r) == p.row && c == p.col && k == p.kind))
-                .map(|&(_,_,_,m)| m);
+            let mode = ps_inputs
+                .iter()
+                .find(|p| {
+                    p.kind == 0
+                        && p.name.eq_ignore_ascii_case(&e.name)
+                        && p.index == e.index
+                        && p.col == e.col
+                })
+                .and_then(|p| {
+                    interps
+                        .iter()
+                        .find(|&&(r, c, k, _)| Some(r) == p.row && c == p.col && k == p.kind)
+                })
+                .map(|&(_, _, _, m)| m);
             if let Some(mode) = mode {
                 e.interp = mode;
             } else if ps.is_some() {
-                return Err(unsupported("guard geometry without known pixel interpolation"));
+                return Err(unsupported(
+                    "guard geometry without known pixel interpolation",
+                ));
             }
         }
     }
@@ -276,13 +370,36 @@ pub fn mesh_position_guard_gs(vs: &[u8], ps: Option<&[u8]>) -> Result<Vec<u8>, S
         for (id, e) in outputs.iter().enumerate() {
             let float = e.comp == 9;
             for c in 0..e.cols {
-                let value = if id == position { positions[vertex as usize][c as usize] }
-                    else { column(&mut s, id, c, vertex, float) };
-                let safe = if id == position { s.m.f32(if c == 3 { 1f32.to_bits() } else { (-2f32).to_bits() }) }
-                    else if float { s.m.f32(0) } else { s.m.i32(0) };
+                let value = if id == position {
+                    positions[vertex as usize][c as usize]
+                } else {
+                    column(&mut s, id, c, vertex, float)
+                };
+                let safe = if id == position {
+                    s.m.f32(if c == 3 {
+                        1f32.to_bits()
+                    } else {
+                        (-2f32).to_bits()
+                    })
+                } else if float {
+                    s.m.f32(0)
+                } else {
+                    s.m.i32(0)
+                };
                 let value = s.m.select(b, bad, safe, value);
                 let args = [s.m.i32(id as u32), row, s.m.i8(c), value];
-                s.op(b, if float { "storeOutput.f32" } else { "storeOutput.i32" }, Attr::NoUnwind, s.t.void, 5, &args);
+                s.op(
+                    b,
+                    if float {
+                        "storeOutput.f32"
+                    } else {
+                        "storeOutput.i32"
+                    },
+                    Attr::NoUnwind,
+                    s.t.void,
+                    5,
+                    &args,
+                );
             }
         }
         s.op(b, "emitStream", Attr::NoUnwind, s.t.void, 97, &[stream]);
@@ -293,7 +410,10 @@ pub fn mesh_position_guard_gs(vs: &[u8], ps: Option<&[u8]>) -> Result<Vec<u8>, S
 }
 
 pub(super) fn validate_raster_signature(elements: &[SigElement]) -> Result<(), ShaderError> {
-    let invalid = || ShaderError::Unsupported { offset: 0, what: "invalid or overlapping rasterizer output signature" };
+    let invalid = || ShaderError::Unsupported {
+        offset: 0,
+        what: "invalid or overlapping rasterizer output signature",
+    };
     let mut rows = [0u8; 32];
     for e in elements {
         let row = e.row.ok_or_else(invalid)? as usize;
@@ -315,7 +435,11 @@ fn column(s: &mut Shader, id: usize, col: u8, vertex: u32, float: bool) -> V {
         return if float { s.m.f32(0) } else { s.m.i32(0) };
     }
     let input_float = e.comp == 9;
-    let (name, ty) = if input_float { ("loadInput.f32", s.t.f32) } else { ("loadInput.i32", s.t.i32) };
+    let (name, ty) = if input_float {
+        ("loadInput.f32", s.t.f32)
+    } else {
+        ("loadInput.i32", s.t.i32)
+    };
     let args = [s.m.i32(id as u32), s.m.i32(0), s.m.i8(col), s.m.i32(vertex)];
     let entry = s.entry;
     let v = s.op(entry, name, Attr::ReadNone, ty, 4, &args);
@@ -327,10 +451,16 @@ fn column(s: &mut Shader, id: usize, col: u8, vertex: u32, float: bool) -> V {
 }
 
 pub fn reads_emulated_barycentrics(ps: &[u8]) -> bool {
-    let Ok(c) = Container::parse(ps) else { return false };
-    let Some(Ok(inputs)) = c.part(FourCC::ISG1).map(|p| super::signature(p.data)) else { return false };
+    let Ok(c) = Container::parse(ps) else {
+        return false;
+    };
+    let Some(Ok(inputs)) = c.part(FourCC::ISG1).map(|p| super::signature(p.data)) else {
+        return false;
+    };
     inputs.iter().any(|e| {
-        e.kind == 0 && (e.name == super::lower::EMULATED_BARYCENTRICS || e.name.starts_with(super::lower::EMULATED_CORNER))
+        e.kind == 0
+            && (e.name == super::lower::EMULATED_BARYCENTRICS
+                || e.name.starts_with(super::lower::EMULATED_CORNER))
     })
 }
 
@@ -451,7 +581,9 @@ mod tests {
         use super::super::validator::Validator;
         let path = Validator::default_path();
         match Validator::load(path.as_deref()) {
-            Ok(mut validator) => validator.validate(&mut bytes.to_vec()).expect("generated shader DXIL validation"),
+            Ok(mut validator) => validator
+                .validate(&mut bytes.to_vec())
+                .expect("generated shader DXIL validation"),
             Err(e) if std::env::var_os("VICTORY_DXIL").is_some() => panic!("{e}"),
             Err(e) => eprintln!("DXIL validation unavailable: {e}"),
         }
@@ -475,7 +607,9 @@ mod tests {
         validate_generated(&gs);
         let outputs = signature(&gs, FourCC::OSG1);
         for wanted in signature(&ps, FourCC::ISG1) {
-            assert!(outputs.iter().any(|e| e.name == wanted.name && e.index == wanted.index && e.cols == wanted.cols));
+            assert!(outputs.iter().any(|e| e.name == wanted.name
+                && e.index == wanted.index
+                && e.cols == wanted.cols));
         }
     }
     #[test]
@@ -486,11 +620,21 @@ mod tests {
         ]);
         let ps = pixel(vec![
             element("SV_Position", 3, 4, 0, 4),
-            SigElement { col: 2, ..element("TEXCOORD", 0, 1, 1, 2) },
-            SigElement { col: 2, ..element("LARPV1_TEXCOORD", 0, 1, 2, 2) },
+            SigElement {
+                col: 2,
+                ..element("TEXCOORD", 0, 1, 1, 2)
+            },
+            SigElement {
+                col: 2,
+                ..element("LARPV1_TEXCOORD", 0, 1, 2, 2)
+            },
         ]);
         let gs = barycentric_gs(&vs, &ps).unwrap();
-        assert!(signature(&gs, FourCC::OSG1).iter().any(|e| e.name == "LARPV1_TEXCOORD" && e.col == 2 && e.cols == 2));
+        assert!(
+            signature(&gs, FourCC::OSG1)
+                .iter()
+                .any(|e| e.name == "LARPV1_TEXCOORD" && e.col == 2 && e.cols == 2)
+        );
     }
 
     #[test]
@@ -537,10 +681,28 @@ mod tests {
     #[test]
     fn invalid_raster_signatures_are_rejected() {
         let a = element("A", 0, 1, 31, 2);
-        let b = SigElement { col: 2, ..element("B", 0, 1, 31, 2) };
+        let b = SigElement {
+            col: 2,
+            ..element("B", 0, 1, 31, 2)
+        };
         assert!(super::validate_raster_signature(&[a.clone(), b.clone()]).is_ok());
-        assert!(super::validate_raster_signature(&[a.clone(), SigElement { col: 1, ..b.clone() }]).is_err());
-        assert!(super::validate_raster_signature(&[SigElement { row: Some(32), ..a.clone() }]).is_err());
+        assert!(
+            super::validate_raster_signature(&[
+                a.clone(),
+                SigElement {
+                    col: 1,
+                    ..b.clone()
+                }
+            ])
+            .is_err()
+        );
+        assert!(
+            super::validate_raster_signature(&[SigElement {
+                row: Some(32),
+                ..a.clone()
+            }])
+            .is_err()
+        );
         assert!(super::validate_raster_signature(&[SigElement { cols: 0, ..a }]).is_err());
     }
 
@@ -548,11 +710,35 @@ mod tests {
     fn mesh_unpack_produces_synthetic_inputs() {
         use super::super::mesh_emu::{MeshEmu, MeshOutput, unpack_vertex_shader};
         let emu = MeshEmu {
-            threads: 32, max_vertices: 3, max_primitives: 1,
-            vertex_dwords: 8, prim_dwords: 0, reads_group_id: false,
+            threads: 32,
+            max_vertices: 3,
+            max_primitives: 1,
+            vertex_dwords: 8,
+            prim_dwords: 0,
+            reads_group_id: false,
             vertex_outputs: vec![
-                MeshOutput { name: "SV_Position".into(), index: 0, kind: 3, comp: 9, interp: 4, row: Some(0), col: 0, cols: 4, dword_offset: 0 },
-                MeshOutput { name: "TEXCOORD".into(), index: 0, kind: 0, comp: 9, interp: 2, row: Some(1), col: 0, cols: 4, dword_offset: 4 },
+                MeshOutput {
+                    name: "SV_Position".into(),
+                    index: 0,
+                    kind: 3,
+                    comp: 9,
+                    interp: 4,
+                    row: Some(0),
+                    col: 0,
+                    cols: 4,
+                    dword_offset: 0,
+                },
+                MeshOutput {
+                    name: "TEXCOORD".into(),
+                    index: 0,
+                    kind: 0,
+                    comp: 9,
+                    interp: 2,
+                    row: Some(1),
+                    col: 0,
+                    cols: 4,
+                    dword_offset: 4,
+                },
             ],
             prim_outputs: vec![],
         };
@@ -562,7 +748,9 @@ mod tests {
         validate_generated(&vs);
         let outputs = signature(&vs, FourCC::OSG1);
         for wanted in signature(&ps, FourCC::ISG1) {
-            assert!(outputs.iter().any(|e| e.name == wanted.name && e.index == wanted.index && e.cols == wanted.cols));
+            assert!(outputs.iter().any(|e| e.name == wanted.name
+                && e.index == wanted.index
+                && e.cols == wanted.cols));
         }
     }
 }

@@ -111,7 +111,8 @@ fn a_program_that_does_not_translate_takes_its_replacement_only_with_an_interfac
         let path = shader_replace::apply(DECAL_RESOLVE, "compute", &mut host)
             .unwrap_or_else(|| panic!("{DECAL_RESOLVE}: replacement refused, heap limit {limit}"));
         let expected = if limit == 2_097_151 {
-            dir.join("heap-2097152").join(format!("{DECAL_RESOLVE}.compute.dxil"))
+            dir.join("heap-2097152")
+                .join(format!("{DECAL_RESOLVE}.compute.dxil"))
         } else {
             dir.join(format!("{DECAL_RESOLVE}.compute.dxil"))
         };

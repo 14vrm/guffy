@@ -34,15 +34,17 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use victory_game::hooks::SettingsManager;
-use victory_game::settings::{BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of};
+use victory_game::settings::{
+    BLOCK_SIZE, Kind, SETTINGS, ScreenEffect, Setting, Target, When, size, size_of,
+};
 
 #[cfg(test)]
 pub(crate) use menu::first_binding_row;
-pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
 pub use menu::{
     BACK, CONFIRM, DOWN, FIRST_PERSON, LEFT, NEXT_PAGE, PREV_PAGE, RIGHT, TOGGLE, UP, input,
     input_with_keys,
 };
+pub(crate) use menu::{BACK_PADS, BackPads, PAD_BACK, SCRIPT_BACK, input_with_pad_ids};
 
 /// An option's value: one of its choices, or `None`, the title's own (the
 /// layer's, for one of the layer's options).
@@ -83,8 +85,13 @@ impl Opt {
             When::Now | When::Reset if !live && self.def.target.in_block() => {
                 When::Start("no hook of the condition of the settings manager's update")
             }
-            When::Reset if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale) && !victory_gpu::dlss::live() => {
-                When::Start("none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset")
+            When::Reset
+                if matches!(self.def.target, Target::Upscaler | Target::UpscalerScale)
+                    && !victory_gpu::dlss::live() =>
+            {
+                When::Start(
+                    "none of DLSS, FSR and XeSS is there, or no hook of the title's frame reset",
+                )
             }
             w => w,
         }
@@ -93,8 +100,13 @@ impl Opt {
     fn text(&self, pick: Pick) -> String {
         match pick {
             None if self.def.target == Target::FirstPersonFov => "Game default".to_owned(),
-            Some(i) if self.def.target == Target::FirstPersonFov => format!("{} deg", self.def.choices[i].text),
-            Some(i) if matches!(self.def.target, Target::Upscaler) && self.def.choices[i].text == "off" => {
+            Some(i) if self.def.target == Target::FirstPersonFov => {
+                format!("{} deg", self.def.choices[i].text)
+            }
+            Some(i)
+                if matches!(self.def.target, Target::Upscaler)
+                    && self.def.choices[i].text == "off" =>
+            {
                 "Game Default (TAAU)".to_owned()
             }
             Some(i) => self.def.choices[i].text.to_owned(),
@@ -229,8 +241,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
     let var = s.env?;
     let text = std::env::var(var).ok()?;
     let value = match s.target {
-        Target::UpscalerScale => s.choices.iter()
-            .find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value)
+        Target::UpscalerScale => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value)
             .or_else(|| parse_scale_env(&text, 0.33, 1.0)),
         Target::Field { .. } => text
             .trim()
@@ -246,7 +261,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" => Some(1.0),
             "2" => Some(2.0),
             "4" if s.target == Target::Upscaler => Some(3.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // A strength from 0 to 1, or off.
         Target::Sharpening => match text.trim() {
@@ -260,7 +279,11 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             _ => None,
         },
         // One of the option's own values, by its text.
-        Target::Reflex => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::Reflex => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         // `frame_warp` is intentionally settings-only (`env: None`).
         Target::FrameWarp => None,
         // Degrees, using the exact same parse + clamp policy as `victory_gpu::framewarp`.
@@ -272,29 +295,48 @@ fn env(s: &Setting) -> Option<(String, f64)> {
             "1" | "2" => Some(1.0),
             "3" => Some(2.0),
             "4" => Some(3.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         // One of the title's sizes, by its text (`2560x1440`).
-        Target::OutputSize { .. } => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(text.trim())).map(|c| c.value),
+        Target::OutputSize { .. } => s
+            .choices
+            .iter()
+            .find(|c| c.text.eq_ignore_ascii_case(text.trim()))
+            .map(|c| c.value),
         // The levels down, 0 to 2 (0 or 1 for a switch), or one of the
         // option's own values.
         Target::TextureDetail | Target::FirstPerson => match text.trim() {
             "0" => Some(0.0),
             "1" => Some(1.0),
             "2" if s.target == Target::TextureDetail => Some(2.0),
-            t => s.choices.iter().find(|c| c.text.eq_ignore_ascii_case(t)).map(|c| c.value),
+            t => s
+                .choices
+                .iter()
+                .find(|c| c.text.eq_ignore_ascii_case(t))
+                .map(|c| c.value),
         },
         Target::RayReconstruction | Target::ScreenEffect(_) | Target::Hdr => switch_value(&text),
         Target::DisplayMode => match text.trim().to_ascii_lowercase().as_str() {
             "windowed" | "window" | "0" => Some(0.0),
-            "borderless" | "borderless-fullscreen" | "borderless_fullscreen" | "fullscreen" | "exclusive" | "1" => {
-                Some(1.0)
-            }
+            "borderless"
+            | "borderless-fullscreen"
+            | "borderless_fullscreen"
+            | "fullscreen"
+            | "exclusive"
+            | "1" => Some(1.0),
             _ => None,
         },
         Target::HdrPaperWhite => nits_value(&text, 80.0, 500.0),
         Target::HdrPeakNits => nits_value(&text, 200.0, 10000.0),
-        Target::Fov(_) => text.trim().parse::<f64>().ok().filter(|v| v.is_finite() && (30.0..=160.0).contains(v)),
+        Target::Fov(_) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite() && (30.0..=160.0).contains(v)),
 
         // `perf_alerts` is settings.ini only, like `frame_warp`: no
         // launch variable, nothing in the shader cache's key.
@@ -331,7 +373,11 @@ fn switch_value(text: &str) -> Option<f64> {
 /// A variable's number of nits, brought within `least` to `most` (as
 /// `victory_gpu::hdr` always took these variables); none if it is no number.
 fn nits_value(text: &str, least: f64, most: f64) -> Option<f64> {
-    text.trim().parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(least, most))
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(least, most))
 }
 
 /// The frame cap the title runs at, for the performance advisor's
@@ -351,9 +397,9 @@ fn ours(target: Target, value: Option<f64>) {
             Some(2.0) => Mode::Boost,
             _ => Mode::On,
         }),
-        Target::FrameWarp => victory_gpu::framewarp::set_mode(victory_gpu::framewarp::Mode::from_u8(
-            value.unwrap_or(0.0) as u8,
-        )),
+        Target::FrameWarp => victory_gpu::framewarp::set_mode(
+            victory_gpu::framewarp::Mode::from_u8(value.unwrap_or(0.0) as u8),
+        ),
         Target::FrameWarpReach => victory_gpu::framewarp::set_reach(value.map(|v| v as f32)),
         Target::FrameGeneration => {
             victory_gpu::dlssfg::ask(value.unwrap_or(0.0) as u32);
@@ -366,9 +412,13 @@ fn ours(target: Target, value: Option<f64>) {
         Target::NeuralRendering => victory_gpu::dlss::nr::ask(value.map(|v| v != 0.0)),
         Target::NeuralRenderingScale => victory_gpu::dlss::nr::ask_scale(value),
         Target::FrameGenerator => victory_gpu::dlssfg::ask_generator(value.map(|v| v as u32)),
-        Target::TextureDetail => victory_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32),
+        Target::TextureDetail => {
+            victory_gpu::cardmem::ask_texture_drop(value.unwrap_or(0.0) as u32)
+        }
         Target::FirstPerson => crate::firstperson::set(value == Some(1.0)),
-        Target::FirstPersonFov => FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed),
+        Target::FirstPersonFov => {
+            FIRST_PERSON_FOV.store(value.unwrap_or(0.0) as u8, Ordering::Relaxed)
+        }
         // Read once, at the first translation; the aim vignette by `apps/victory` through
         // [`screen_effect_kept`].
         Target::ScreenEffect(effect) => {
@@ -389,8 +439,13 @@ fn ours(target: Target, value: Option<f64>) {
         Target::Fov(view) => crate::fov::set(view, value.map(|v| v as f32)),
         Target::CrowdDensity => crate::population::set_crowd(value.map(|v| v as f32)),
         Target::TrafficDensity => crate::population::set_traffic(value.map(|v| v as f32)),
-        Target::RainFix => RAIN_FIX.store(value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }), Ordering::Relaxed),
-        Target::PanelScale => victory_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32),
+        Target::RainFix => RAIN_FIX.store(
+            value.map_or(0, |v| if v == 0.0 { 1 } else { 2 }),
+            Ordering::Relaxed,
+        ),
+        Target::PanelScale => {
+            victory_gpu::overlay::ask_panel_scale((value.unwrap_or(1.0) * 100.0).round() as u32)
+        }
         Target::StickSensitivity(stick) => sticks::set_sensitivity(stick, value.unwrap_or(1.0)),
         Target::StickCurve(stick) => sticks::set_quadratic(stick, value == Some(1.0)),
         Target::PerfAlerts => {
@@ -404,7 +459,10 @@ fn ours(target: Target, value: Option<f64>) {
 /// How one of the layer's own options stands, where it can say: a line
 /// for the menu, empty with nothing to say.
 fn ours_status(def: &Setting) -> String {
-    if matches!(def.key, "hdr_peak_brightness" | "hdr_black_level" | "hdr_brightness" | "hdr_paper_white") {
+    if matches!(
+        def.key,
+        "hdr_peak_brightness" | "hdr_black_level" | "hdr_brightness" | "hdr_paper_white"
+    ) {
         if !victory_gpu::hdr::hdr_active() {
             return "No effect while HDR10 is inactive.".into();
         }
@@ -655,7 +713,10 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
             format!("; fixed by the environment: {}", fixed.join(", "))
         }
     );
-    for o in opts.iter().filter(|o| matches!(o.def.target, Target::OutputSize { .. })) {
+    for o in opts
+        .iter()
+        .filter(|o| matches!(o.def.target, Target::OutputSize { .. }))
+    {
         let given = match &o.env {
             Some((_, v)) => format!("{} from {}", o.number(*v), o.def.env.unwrap_or_default()),
             None => "the title's own, its saved setting".to_owned(),
@@ -678,7 +739,10 @@ fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
 pub fn output_size() -> Option<(u32, u32)> {
     let guard = state();
     let s = guard.as_ref()?;
-    let o = s.opts.iter().find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
+    let o = s
+        .opts
+        .iter()
+        .find(|o| matches!(o.def.target, Target::OutputSize { .. }))?;
     o.env.as_ref().map(|(_, v)| size_of(*v))
 }
 
@@ -836,7 +900,10 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
     unsafe {
         match target {
             Target::Field { at, kind } => Some(read(block, at, kind)),
-            Target::OutputSize { width_at, height_at } => Some(size(
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => Some(size(
                 read(block, width_at, Kind::U32) as u32,
                 read(block, height_at, Kind::U32) as u32,
             )),
@@ -883,7 +950,10 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
     unsafe {
         match target {
             Target::Field { at, kind } => write(block, at, kind, v),
-            Target::OutputSize { width_at, height_at } => {
+            Target::OutputSize {
+                width_at,
+                height_at,
+            } => {
                 let (w, h) = size_of(v);
                 write(block, width_at, Kind::U32, f64::from(w));
                 write(block, height_at, Kind::U32, f64::from(h));
@@ -983,7 +1053,11 @@ unsafe fn apply_draw_scale(block: *mut u8, opts: &[Opt], scale: Option<f64>) {
 
 fn render_scale(def: &Setting, value: Option<f64>) -> Option<(u32, u32)> {
     let v = value?;
-    let text = def.choices.iter().find(|c| (c.value - v).abs() < 1e-4)?.text;
+    let text = def
+        .choices
+        .iter()
+        .find(|c| (c.value - v).abs() < 1e-4)?
+        .text;
     let (n, d) = text.split_once('/')?;
     Some((n.trim().parse().ok()?, d.trim().parse().ok()?))
 }
@@ -1016,7 +1090,9 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
 }
 
 fn ask_render_scale(o: &Opt) {
-    victory_gpu::dlss::ask_own_scale(env_render_scale().or_else(|| render_scale(o.def, o.written())));
+    victory_gpu::dlss::ask_own_scale(
+        env_render_scale().or_else(|| render_scale(o.def, o.written())),
+    );
 }
 
 /// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
@@ -1189,7 +1265,8 @@ unsafe fn settle_output(
 
 /// Called once with the run's output size at the first settings apply,
 /// before the title makes its back buffers ([`on_output`]).
-static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> = std::sync::OnceLock::new();
+static ON_OUTPUT: std::sync::OnceLock<Box<dyn Fn(u32, u32) + Send + Sync>> =
+    std::sync::OnceLock::new();
 
 /// `f` is called once with the run's output size, at the title's first
 /// settings apply: the size whichever way it was chosen (the environment,
@@ -1246,7 +1323,10 @@ fn listed_within(w: u32, h: u32) -> (u32, u32) {
 /// `block` must be the title's settings block, writable.
 unsafe fn ui_layout(block: *mut u8, first: bool) {
     let Some((width_at, height_at)) = SETTINGS.iter().find_map(|d| match d.target {
-        Target::OutputSize { width_at, height_at } => Some((width_at, height_at)),
+        Target::OutputSize {
+            width_at,
+            height_at,
+        } => Some((width_at, height_at)),
         _ => None,
     }) else {
         return;
@@ -1471,7 +1551,10 @@ fn hdr_title_level(was: f64, step: u8, from: u32) -> f64 {
 }
 
 fn parse_hdr_refresh(value: &str) -> bool {
-    !matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
+    !matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "0" | "off" | "false" | "no"
+    )
 }
 
 fn hdr_refresh_enabled() -> bool {
@@ -1614,10 +1697,13 @@ fn stepped(level: u32) -> u32 {
 
 /// Where the title's settings block holds its HDR black level.
 fn black_level_at() -> Option<usize> {
-    SETTINGS.iter().find(|s| s.key == "hdr_black_level").and_then(|s| match s.target {
-        Target::Field { at, .. } => Some(at),
-        _ => None,
-    })
+    SETTINGS
+        .iter()
+        .find(|s| s.key == "hdr_black_level")
+        .and_then(|s| match s.target {
+            Target::Field { at, .. } => Some(at),
+            _ => None,
+        })
 }
 
 /// Whether the title has drawn its world for two seconds without a break.
@@ -1639,26 +1725,49 @@ mod tests {
     fn upscaler_mode_keeps_auto_distinct_from_every_explicit_choice() {
         let read = |text: &str| {
             let mut opts = options(Path::new("settings.ini"), &file::File::parse(text));
-            let opt = opts.iter_mut().find(|o| o.def.target == Target::UpscalerScale).unwrap();
+            let opt = opts
+                .iter_mut()
+                .find(|o| o.def.target == Target::UpscalerScale)
+                .unwrap();
             opt.env = None;
             opt.written()
         };
         assert_eq!(read(""), None);
         assert_eq!(read(&file::default_text()), None);
         for reset in ["default", "Auto"] {
-            assert_eq!(read(&format!("upscaler_mode = performance\nupscaler_mode = {reset}\n")), None);
+            assert_eq!(
+                read(&format!(
+                    "upscaler_mode = performance\nupscaler_mode = {reset}\n"
+                )),
+                None
+            );
         }
-        let def = SETTINGS.iter().find(|d| d.target == Target::UpscalerScale).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::UpscalerScale)
+            .unwrap();
         for choice in def.choices {
             for value in [choice.text.to_string(), choice.value.to_string()] {
-                assert_eq!(read(&format!("upscaler_mode = {value}\n")), Some(choice.value));
+                assert_eq!(
+                    read(&format!("upscaler_mode = {value}\n")),
+                    Some(choice.value)
+                );
             }
         }
-        let mut opts = options(Path::new("settings.ini"), &file::File::parse("upscaler = off\nupscaler_mode = quality"));
-        let up = opts.iter_mut().find(|o| o.def.target == Target::Upscaler).unwrap();
+        let mut opts = options(
+            Path::new("settings.ini"),
+            &file::File::parse("upscaler = off\nupscaler_mode = quality"),
+        );
+        let up = opts
+            .iter_mut()
+            .find(|o| o.def.target == Target::Upscaler)
+            .unwrap();
         up.env = None;
         assert_eq!(up.written(), Some(f64::from(victory_gpu::dlss::OWN)));
-        let mode = opts.iter_mut().find(|o| o.def.target == Target::UpscalerScale).unwrap();
+        let mode = opts
+            .iter_mut()
+            .find(|o| o.def.target == Target::UpscalerScale)
+            .unwrap();
         mode.env = Some(("0.5".into(), 0.5));
         assert_eq!(mode.written(), Some(0.5));
     }
@@ -1725,7 +1834,8 @@ mod tests {
 
     #[test]
     fn frame_rate_uses_the_effective_setting_and_keeps_the_title_default_separate() {
-        let file = file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
+        let file =
+            file::File::parse("[picture]\nframe_rate = 30\nframe_rate = 40\nframe_rate = 45\n");
         let mut opts = options(Path::new("settings.ini"), &file);
         let rate = opts.iter_mut().find(|o| o.def.key == "frame_rate").unwrap();
         rate.env = None;
@@ -1762,16 +1872,27 @@ mod tests {
     fn frame_warp_and_its_reach_are_live_picture_options() {
         let picture: Vec<_> = SETTINGS
             .iter()
-            .filter(|s| s.page == victory_game::settings::Page::Picture && !s.at_launch() && !s.ini_only())
+            .filter(|s| {
+                s.page == victory_game::settings::Page::Picture && !s.at_launch() && !s.ini_only()
+            })
             .map(|s| s.key)
             .collect();
         assert!(picture.contains(&"frame_warp") && picture.contains(&"frame_warp_reach"));
         let text = file::default_text();
-        assert!(text.contains("frame_warp = default\n") && text.contains("frame_warp_reach = default\n"));
-        let warp = SETTINGS.iter().find(|d| d.target == Target::FrameWarp).unwrap();
+        assert!(
+            text.contains("frame_warp = default\n")
+                && text.contains("frame_warp_reach = default\n")
+        );
+        let warp = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::FrameWarp)
+            .unwrap();
         assert_eq!(warp.when, When::Now);
         assert_eq!(parse(warp, "on"), Some(Some(1)));
-        let reach = SETTINGS.iter().find(|d| d.target == Target::FrameWarpReach).unwrap();
+        let reach = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::FrameWarpReach)
+            .unwrap();
         assert_eq!(reach.when, When::Now);
         assert_eq!(parse(reach, "default"), Some(None));
         assert_eq!(parse(reach, "1.9"), Some(Some(2)));
@@ -1779,24 +1900,38 @@ mod tests {
         assert_eq!(parse(reach, "2.2"), None);
         let file = file::File::parse("[picture]\nframe_warp_reach = 3.0\n");
         let mut opts = options(Path::new("settings.ini"), &file);
-        let opt = opts.iter_mut().find(|o| o.def.target == Target::FrameWarpReach).unwrap();
+        let opt = opts
+            .iter_mut()
+            .find(|o| o.def.target == Target::FrameWarpReach)
+            .unwrap();
         opt.env = None;
         assert_eq!(opt.written(), Some(3.0));
     }
 
     #[test]
     fn panel_scale_env_takes_a_percent_or_a_factor_within_bounds() {
-        let def = SETTINGS.iter().find(|d| d.target == Target::PanelScale).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::PanelScale)
+            .unwrap();
         assert_eq!(parse(def, "50%"), None);
         assert_eq!(parse(def, "default"), Some(None));
         assert!(file::default_text().contains("panel_scale = default\n"));
         for (text, factor) in [
-            ("120", 1.2), ("120%", 1.2), ("1.2", 1.2), (" 75 % ", 0.75),
-            ("0.75", 0.75), ("200", 2.0), ("2", 2.0), ("200%", 2.0),
+            ("120", 1.2),
+            ("120%", 1.2),
+            ("1.2", 1.2),
+            (" 75 % ", 0.75),
+            ("0.75", 0.75),
+            ("200", 2.0),
+            ("2", 2.0),
+            ("200%", 2.0),
         ] {
             assert_eq!(parse_panel_scale_env(text), Some(factor), "{text}");
         }
-        for text in ["50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf"] {
+        for text in [
+            "50", "74.99%", "200.01", "0.5", "3", "1.2%", "big", "", "NaN", "inf",
+        ] {
             assert_eq!(parse_panel_scale_env(text), None, "{text}");
         }
     }
@@ -1805,15 +1940,21 @@ mod tests {
     fn the_advisor_knows_the_highest_frame_rate_cap_f10_offers() {
         let def = SETTINGS.iter().find(|d| d.key == "frame_rate").unwrap();
         let highest = def.choices.iter().map(|c| c.value).fold(f64::MIN, f64::max);
-        assert_eq!(highest, f64::from(victory_gpu::overlay::advisor::HIGHEST_CAP));
+        assert_eq!(
+            highest,
+            f64::from(victory_gpu::overlay::advisor::HIGHEST_CAP)
+        );
     }
 
     #[test]
     fn perf_alerts_round_trips_the_file_and_switches_live_in_f10() {
-        use victory_gpu::overlay::advisor::{self, Mode};
         use std::fs;
+        use victory_gpu::overlay::advisor::{self, Mode};
 
-        let def = SETTINGS.iter().find(|d| d.target == Target::PerfAlerts).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::PerfAlerts)
+            .unwrap();
         assert_eq!(env(def), None);
         assert_eq!(parse(def, "Always"), Some(Some(1)));
         assert_eq!(parse(def, "0"), Some(Some(2)));
@@ -1825,7 +1966,11 @@ mod tests {
         const CHILD: &str = "VICTORY_TEST_PERF_ALERTS";
         if std::env::var(CHILD).is_err() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
@@ -1838,7 +1983,8 @@ mod tests {
             return;
         }
 
-        let path = std::env::temp_dir().join(format!("victory-perf-alerts-{}.ini", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("victory-perf-alerts-{}.ini", std::process::id()));
         let text = "[picture]\nperf_alerts = always\n; keep\n";
         fs::write(&path, text).unwrap();
         load(path.clone());
@@ -1851,12 +1997,20 @@ mod tests {
         press(NEXT_PAGE);
         press(UP); // Wrap to the performance alerts row at the bottom of HDR & FX.
         // F10 offers default, auto, always, off; each applies at once.
-        for (label, mode) in [("off", Mode::Off), ("default", Mode::Auto), ("auto", Mode::Auto), ("always", Mode::Always)] {
+        for (label, mode) in [
+            ("off", Mode::Off),
+            ("default", Mode::Auto),
+            ("auto", Mode::Auto),
+            ("always", Mode::Always),
+        ] {
             press(CONFIRM);
             press(RIGHT);
             press(CONFIRM);
             assert_eq!(advisor::mode(), mode, "{label}");
-            assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("always", label));
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                text.replace("always", label)
+            );
             assert!(!QUEUED.load(Ordering::Acquire));
         }
         press(TOGGLE);
@@ -1872,15 +2026,19 @@ mod tests {
 
     #[test]
     fn panel_scale_menu_saves_resets_and_respects_the_environment() {
-        use victory_gpu::overlay::panel_scale;
         use std::fs;
+        use victory_gpu::overlay::panel_scale;
 
         // Isolate the menu state and environment from concurrent settings tests.
         const CHILD: &str = "VICTORY_TEST_PANEL_SCALE";
         let Ok(case) = std::env::var(CHILD) else {
             for value in ["50", "1.236"] {
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
-                    .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                    .args([
+                        "--exact",
+                        std::thread::current().name().unwrap(),
+                        "--nocapture",
+                    ])
                     .env(CHILD, value)
                     .env("VICTORY_PANEL_SCALE", value)
                     .output()
@@ -1911,13 +2069,21 @@ mod tests {
             // An invalid override leaves the saved choice editable.
             assert_eq!(panel_scale(), 75);
             for (label, percent) in [
-                ("100%", 100), ("125%", 125), ("150%", 150), ("200%", 200), ("default", 100), ("75%", 75),
+                ("100%", 100),
+                ("125%", 125),
+                ("150%", 150),
+                ("200%", 200),
+                ("default", 100),
+                ("75%", 75),
             ] {
                 press(CONFIRM);
                 press(RIGHT);
                 press(CONFIRM);
                 assert_eq!(panel_scale(), percent);
-                assert_eq!(fs::read_to_string(&path).unwrap(), text.replace("75%", label));
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    text.replace("75%", label)
+                );
                 assert!(!QUEUED.load(Ordering::Acquire));
             }
         } else {
@@ -1935,10 +2101,15 @@ mod tests {
 
     #[test]
     fn hdr_paper_white_setting_reaches_the_hud_at_once() {
-        let def = SETTINGS.iter().find(|d| d.target == Target::HdrPaperWhite).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|d| d.target == Target::HdrPaperWhite)
+            .unwrap();
         assert!(file::default_text().contains("hdr_paper_white = default\n"));
         assert_eq!(parse(def, "190"), None);
-        if std::env::var_os("VICTORY_HDR_PAPER_WHITE").is_some() || std::env::var_os("DARNER_HDR_PAPER_WHITE").is_some() {
+        if std::env::var_os("VICTORY_HDR_PAPER_WHITE").is_some()
+            || std::env::var_os("DARNER_HDR_PAPER_WHITE").is_some()
+        {
             return;
         }
         for (text, nits) in [("203", 203.0), ("80", 80.0), ("default", 150.0)] {
@@ -1950,7 +2121,10 @@ mod tests {
 
     #[test]
     fn first_person_fov_has_a_native_default_and_whole_degree_choices() {
-        let def = SETTINGS.iter().find(|s| s.key == "first_person_fov").unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|s| s.key == "first_person_fov")
+            .unwrap();
         assert_eq!(def.target, Target::FirstPersonFov);
         assert!(!def.target.in_block());
         assert_eq!(def.when, When::Now);
@@ -1971,8 +2145,19 @@ mod tests {
     fn game_default_is_a_display_label_only_for_the_upscaler() {
         for (key, expected) in [("upscaler", "Game Default (TAAU)"), ("reflex", "off")] {
             let def = SETTINGS.iter().find(|d| d.key == key).unwrap();
-            let i = def.choices.iter().position(|choice| choice.text == "off").unwrap();
-            let opt = Opt { def, wanted: Some(i), running: Some(i), queued: None, title: None, env: None };
+            let i = def
+                .choices
+                .iter()
+                .position(|choice| choice.text == "off")
+                .unwrap();
+            let opt = Opt {
+                def,
+                wanted: Some(i),
+                running: Some(i),
+                queued: None,
+                title: None,
+                env: None,
+            };
             assert_eq!(opt.text(Some(i)), expected);
             assert_eq!(opt.def.choices[i].text, "off");
         }
@@ -2066,7 +2251,10 @@ mod tests {
     fn from_env(key: &str, var: &'static str, value: &str) -> Option<f64> {
         let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
         assert!(def.env.is_some(), "{key} has no variable");
-        let s = Setting { env: Some(var), ..*def };
+        let s = Setting {
+            env: Some(var),
+            ..*def
+        };
         // SAFETY: only the one test that names this variable reads or writes it.
         unsafe { std::env::set_var(var, value) };
         let got = env(&s).map(|(_, v)| v);
@@ -2128,10 +2316,26 @@ mod tests {
     fn the_effect_and_hdr_rows_are_at_default_in_a_new_settings_file() {
         // Nothing is asked of the title or the layer until a player says so.
         let file = file::File::parse(&file::default_text());
-        for key in ["vignette", "film_grain", "lens_flares", "motion_blur", "hdr", "hdr_paper_white", "hdr_peak_nits"] {
+        for key in [
+            "vignette",
+            "film_grain",
+            "lens_flares",
+            "motion_blur",
+            "hdr",
+            "hdr_paper_white",
+            "hdr_peak_nits",
+        ] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
-            let entry = file.entries().find(|e| e.key == key).unwrap_or_else(|| panic!("{key} is not in the file"));
-            assert_eq!(parse(def, entry.value), Some(None), "{key} = {}", entry.value);
+            let entry = file
+                .entries()
+                .find(|e| e.key == key)
+                .unwrap_or_else(|| panic!("{key} is not in the file"));
+            assert_eq!(
+                parse(def, entry.value),
+                Some(None),
+                "{key} = {}",
+                entry.value
+            );
         }
     }
 
@@ -2154,11 +2358,17 @@ mod tests {
     fn menu_preserves_unreadable_settings_and_merges_after_recovery() {
         use std::fs;
         let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let root = std::env::temp_dir().join(format!("victory-ini-{}-{unique}", std::process::id()));
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root =
+            std::env::temp_dir().join(format!("victory-ini-{}-{unique}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let path = root.join("settings.ini");
-        let def = SETTINGS.iter().find(|s| s.target == Target::FirstPersonFov).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|s| s.target == Target::FirstPersonFov)
+            .unwrap();
         let mut parsed = file::File::parse("");
         for bytes in [b"\xff\xfeh\0d\0r\0".as_slice(), b"h\0d\0r\0", b"; \xe9"] {
             fs::write(&path, bytes).unwrap();
@@ -2171,15 +2381,25 @@ mod tests {
         #[cfg(windows)]
         {
             use std::os::windows::fs::OpenOptionsExt;
-            let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            let lock = fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
             assert!(save_choice(&path, &mut parsed, def, "85").is_err());
             drop(lock);
             assert_eq!(fs::read_to_string(&path).unwrap(), actual);
         }
         save_choice(&path, &mut parsed, def, "85").unwrap();
-        assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            actual.replace("80", "85")
+        );
         assert!(save(&path, Some(actual), "stale").is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), actual.replace("80", "85"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            actual.replace("80", "85")
+        );
         assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_file(&path).unwrap();
         save(&path, None, actual).unwrap();
@@ -2189,7 +2409,10 @@ mod tests {
 
     #[test]
     fn ray_reconstruction_changes_live_and_saves_from_picture_menu() {
-        let def = SETTINGS.iter().find(|setting| setting.target == Target::RayReconstruction).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|setting| setting.target == Target::RayReconstruction)
+            .unwrap();
         let path = std::env::temp_dir().join(format!("victory-rr-menu-{}.ini", std::process::id()));
         let contents = "[picture]\nray_reconstruction = off\n";
         let off = parse(def, "off").unwrap();
@@ -2197,7 +2420,14 @@ mod tests {
         *state() = Some(State {
             path: path.clone(),
             file: file::File::parse(contents),
-            opts: vec![Opt { def, wanted: off, running: off, queued: None, title: None, env: None }],
+            opts: vec![Opt {
+                def,
+                wanted: off,
+                running: off,
+                queued: None,
+                title: None,
+                env: None,
+            }],
             menu: menu::Menu::default(),
             manager: None,
             live: false,
@@ -2215,14 +2445,22 @@ mod tests {
         press(CONFIRM);
         assert!(victory_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, on);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = on"));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("ray_reconstruction = on")
+        );
 
         press(CONFIRM);
         press(LEFT);
         press(CONFIRM);
         assert!(!victory_gpu::rr::asked());
         assert_eq!(state().as_ref().unwrap().opts[0].running, off);
-        assert!(std::fs::read_to_string(&path).unwrap().contains("ray_reconstruction = off"));
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("ray_reconstruction = off")
+        );
 
         press(TOGGLE);
         *state() = None;
@@ -2232,7 +2470,10 @@ mod tests {
 
     #[test]
     fn neural_rendering_is_off_by_default() {
-        let def = SETTINGS.iter().find(|setting| setting.target == Target::NeuralRendering).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|setting| setting.target == Target::NeuralRendering)
+            .unwrap();
         assert_eq!(def.key, "neural_rendering");
         assert_eq!(def.target.layer_default(), Some("off"));
         assert_eq!(def.choices[0].text, "off");
@@ -2244,15 +2485,25 @@ mod tests {
 
     #[test]
     fn neural_rendering_resolution_defaults_to_full() {
-        let def = SETTINGS.iter().find(|setting| setting.target == Target::NeuralRenderingScale).unwrap();
+        let def = SETTINGS
+            .iter()
+            .find(|setting| setting.target == Target::NeuralRenderingScale)
+            .unwrap();
         assert_eq!(def.key, "neural_rendering_scale");
         assert_eq!(def.target.layer_default(), Some("100%"));
-        assert_eq!(def.choices[0].text, "100%", "left at default, the model works at full size");
+        assert_eq!(
+            def.choices[0].text, "100%",
+            "left at default, the model works at full size"
+        );
         for (text, scale) in [("100%", 1.0), ("75%", 0.75), ("50%", 0.5), ("25%", 0.25)] {
             let pick = parse(def, text).unwrap().expect("one of the choices");
             assert_eq!(def.choices[pick].value, scale);
         }
-        assert_eq!(parse(def, "0.75").unwrap(), Some(1), "a number names its choice too");
+        assert_eq!(
+            parse(def, "0.75").unwrap(),
+            Some(1),
+            "a number names its choice too"
+        );
         assert_eq!(parse(def, "0.25"), Some(Some(3)));
     }
 }

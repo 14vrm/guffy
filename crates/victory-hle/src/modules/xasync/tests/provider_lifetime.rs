@@ -415,7 +415,11 @@ fn termination_during_begin(early_success: bool) {
         if early_success {
             assert_eq!(
                 *lock(&probe.events),
-                [("begin exit", S_OK), ("cleanup", S_OK), ("terminated", S_OK)]
+                [
+                    ("begin exit", S_OK),
+                    ("cleanup", S_OK),
+                    ("terminated", S_OK)
+                ]
             );
             return;
         }
@@ -698,7 +702,10 @@ fn cancel_closes_admission_and_can_complete_reentrantly() {
     );
     XAsyncCancel(ptr);
     XTaskQueueCloseHandle(block.queue);
-    assert_eq!(*lock(&probe.events), ["cancel", "exit", "cleanup", "complete"]);
+    assert_eq!(
+        *lock(&probe.events),
+        ["cancel", "exit", "cleanup", "complete"]
+    );
     assert_eq!(XAsyncGetStatus(ptr, false), S_OK);
     assert!(call(ptr).is_none());
 }

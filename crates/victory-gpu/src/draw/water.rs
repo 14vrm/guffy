@@ -19,7 +19,9 @@ pub(super) struct FullRecord {
 // the grid, not the GPU's active count. Only route a redirected record
 // through the split pass when the grid can exceed the host X limit.
 fn needs_split((width, height): Extent) -> bool {
-    let tiles = width.div_ceil(16).saturating_mul(u64::from(height.div_ceil(16)));
+    let tiles = width
+        .div_ceil(16)
+        .saturating_mul(u64::from(height.div_ceil(16)));
     tiles > u64::from(crate::indirect::PART / 4)
 }
 
@@ -148,7 +150,10 @@ impl State {
                 "water reflections: temporal resolve"
             );
         }
-        record.map(|address| FullRecord { address, needs_split: needs_split(written) })
+        record.map(|address| FullRecord {
+            address,
+            needs_split: needs_split(written),
+        })
     }
 }
 
@@ -234,7 +239,10 @@ mod tests {
         }
         // Both records are covered by the shadow but only the second
         // belongs to the resource passed to ExecuteIndirect.
-        assert_eq!(full_record(&args(4160, 12, 4160), (4096, 96), full, full), None);
+        assert_eq!(
+            full_record(&args(4160, 12, 4160), (4096, 96), full, full),
+            None
+        );
         assert_eq!(full_record(&args(64, 12, 0), (0, 96), (0, 0), (0, 0)), None);
         assert_eq!(full_record(&args(32, 12, 0), (0, 96), full, full), None);
         assert_eq!(full_record(&args(64, 8, 0), (0, 96), full, full), None);

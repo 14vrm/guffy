@@ -1,6 +1,14 @@
 use victory_shader::emit::{MeshEmu, MeshOutput, unpack_vertex_shader};
 
-fn output(name: &str, kind: u8, comp: u8, interp: u8, row: u32, cols: u8, offset: u32) -> MeshOutput {
+fn output(
+    name: &str,
+    kind: u8,
+    comp: u8,
+    interp: u8,
+    row: u32,
+    cols: u8,
+    offset: u32,
+) -> MeshOutput {
     MeshOutput {
         name: name.into(),
         index: 0,
@@ -39,7 +47,10 @@ fn main() {
     assert_eq!(emu.group_bytes(), 112);
     let dxil = unpack_vertex_shader(&emu, Some(&ps)).expect("production vertex shader");
     let code = if mode.as_deref().is_some_and(|arg| arg == "--guard-gs") {
-        victory_shader::emit::mesh_position_guard_gs(&dxil, Some(&ps)).expect("production guarded geometry shader")
-    } else { dxil };
+        victory_shader::emit::mesh_position_guard_gs(&dxil, Some(&ps))
+            .expect("production guarded geometry shader")
+    } else {
+        dxil
+    };
     std::fs::write(out, code).expect("write shader");
 }

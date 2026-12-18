@@ -440,35 +440,66 @@ fn figures() -> Vec<Figure> {
     // These independent snapshots are not atomic. Explicitly flag observed
     // churn during the read, or a live layout larger than the tagged total,
     // instead of reporting a precise-looking difference for those samples.
-    let outside = if before_alias == alias { alias.bytes.checked_sub(layout_bytes) } else { None };
-    out.push(Figure::count("alias split unavailable", u64::from(outside.is_none())));
+    let outside = if before_alias == alias {
+        alias.bytes.checked_sub(layout_bytes)
+    } else {
+        None
+    };
+    out.push(Figure::count(
+        "alias split unavailable",
+        u64::from(outside.is_none()),
+    ));
     if let Some(bytes) = outside {
         out.push(Figure::bytes("alias memory outside current layouts", bytes));
     }
     out.push(Figure::count("alias heap tags added", alias.added.0));
     out.push(Figure::bytes("alias tagged memory added", alias.added.1));
     out.push(Figure::count("alias heap tags removed", alias.removed.0));
-    out.push(Figure::bytes("alias tagged memory removed", alias.removed.1));
+    out.push(Figure::bytes(
+        "alias tagged memory removed",
+        alias.removed.1,
+    ));
     let (pipelines, unused) = crate::pipeline::cache_counts();
     out.push(Figure::count("pipeline cache entries", pipelines));
     out.push(Figure::count("cache-only pipelines", unused));
     let [shaders, shader_bytes, _, translation_bytes] = crate::pipeline::kept();
     out.push(Figure::count("shader cache entries", shaders));
     out.push(Figure::bytes("shader cache containers", shader_bytes));
-    out.push(Figure::bytes("shader cache translations", translation_bytes));
-    out.push(Figure::count("retirement queue objects", crate::host::retired_waiting() as u64));
-    out.push(Figure::count("unretired submission tags", crate::host::started().saturating_sub(crate::host::finished())));
-    for (name, backlog) in ["graphics queue fence backlog", "compute queue fence backlog"].into_iter().zip(crate::host::queue_retirement_backlogs()) {
+    out.push(Figure::bytes(
+        "shader cache translations",
+        translation_bytes,
+    ));
+    out.push(Figure::count(
+        "retirement queue objects",
+        crate::host::retired_waiting() as u64,
+    ));
+    out.push(Figure::count(
+        "unretired submission tags",
+        crate::host::started().saturating_sub(crate::host::finished()),
+    ));
+    for (name, backlog) in [
+        "graphics queue fence backlog",
+        "compute queue fence backlog",
+    ]
+    .into_iter()
+    .zip(crate::host::queue_retirement_backlogs())
+    {
         if let Some(count) = backlog {
             out.push(Figure::count(name, count));
         }
     }
     // Last, so the figures before keep their places: the process's commit
     // (its private bytes), then the system's, to tell the two apart.
-    out.push(Figure::bytes("the process's commit", crate::host::private_bytes()));
+    out.push(Figure::bytes(
+        "the process's commit",
+        crate::host::private_bytes(),
+    ));
     if let Some((used, limit)) = crate::host::system_commit() {
         out.push(Figure::bytes("the system's commit", used));
-        out.push(Figure::bytes("system commit headroom", limit.saturating_sub(used)));
+        out.push(Figure::bytes(
+            "system commit headroom",
+            limit.saturating_sub(used),
+        ));
     }
     out
 }
@@ -493,7 +524,9 @@ fn settings_sample(secs: f64, fps: f64, gpu_ms: f64) {
     if epoch == 0 {
         return;
     }
-    let mut watch = WATCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut watch = WATCH
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let w = watch.get_or_insert_with(SettingsWatch::default);
     if epoch != w.epoch {
         w.epoch = epoch;
@@ -526,9 +559,18 @@ fn maintenance_pressure(card: Option<(u64, u64)>, commit: Option<(u64, u64)>) ->
 fn memory_maintenance_uses_independent_known_pressure() {
     let g = 1 << 30;
     assert_eq!(maintenance_pressure(None, None), (false, false));
-    assert_eq!(maintenance_pressure(Some((6*g, 5*g)), Some((3*g, 16*g))), (true, false));
-    assert_eq!(maintenance_pressure(Some((4*g, 5*g)), Some((12*g, 16*g))), (false, true));
-    assert_eq!(maintenance_pressure(Some((5*g, 5*g)), Some((16*g, 16*g))), (true, true));
+    assert_eq!(
+        maintenance_pressure(Some((6 * g, 5 * g)), Some((3 * g, 16 * g))),
+        (true, false)
+    );
+    assert_eq!(
+        maintenance_pressure(Some((4 * g, 5 * g)), Some((12 * g, 16 * g))),
+        (false, true)
+    );
+    assert_eq!(
+        maintenance_pressure(Some((5 * g, 5 * g)), Some((16 * g, 16 * g))),
+        (true, true)
+    );
 }
 
 fn texture_trim_pressure(used: u64, budget: u64) -> bool {
@@ -562,7 +604,9 @@ fn memory_maintenance() {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let now = crate::host::now_ms();
     let last = LAST.load(Relaxed);
-    if now.saturating_sub(last) < 5_000 || LAST.compare_exchange(last, now, Relaxed, Relaxed).is_err() {
+    if now.saturating_sub(last) < 5_000
+        || LAST.compare_exchange(last, now, Relaxed, Relaxed).is_err()
+    {
         return;
     }
     let figures = crate::cardmem::figures();

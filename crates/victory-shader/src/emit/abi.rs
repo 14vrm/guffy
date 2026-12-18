@@ -154,7 +154,10 @@ pub(crate) fn stage_weight(stage: crate::native::HwStage, kind: Kind) -> u64 {
 #[test]
 fn weights_favor_stage_local_work() {
     use crate::native::HwStage::*;
-    let texture = Kind::View { shape: 2, props1: 0x409 };
+    let texture = Kind::View {
+        shape: 2,
+        props1: 0x409,
+    };
     assert!(stage_weight(Ps, texture) > stage_weight(Cs, texture));
     assert!(stage_weight(Ms, Kind::Raw) > stage_weight(Ps, Kind::Raw));
 }
@@ -187,7 +190,11 @@ pub(crate) fn plan<'a>(candidates: &'a [Candidate], limits: Limits) -> Plan {
     });
     let mut left = limits.budget;
     let mut raw_left = limits.raw_views.min(RAW_VIEWS);
-    let views_all: Vec<&Candidate> = ranked.iter().copied().filter(|c| matches!(c.kind, Kind::View { .. })).collect();
+    let views_all: Vec<&Candidate> = ranked
+        .iter()
+        .copied()
+        .filter(|c| matches!(c.kind, Kind::View { .. }))
+        .collect();
     // Every view in one table: its DWORD is set aside first.
     let bundle_all = limits.bundle == Bundle::All && views_all.len() >= 2 && left >= 1;
     if bundle_all {
@@ -225,11 +232,12 @@ pub(crate) fn plan<'a>(candidates: &'a [Candidate], limits: Limits) -> Plan {
         }
         let shortfall = (need - *left) as usize;
         // 1) Try reclaiming individual view tables alone first.
-        let move_v = if *bundle_reserved { shortfall } else { shortfall + 1 };
-        if !*bundle_raw
-            && picked_views.len() >= move_v
-            && spare.len() + move_v <= MOST_BUNDLED
-        {
+        let move_v = if *bundle_reserved {
+            shortfall
+        } else {
+            shortfall + 1
+        };
+        if !*bundle_raw && picked_views.len() >= move_v && spare.len() + move_v <= MOST_BUNDLED {
             for _ in 0..move_v {
                 if let Some(v) = picked_views.pop() {
                     spare.push(v);
@@ -354,7 +362,10 @@ pub(crate) fn plan<'a>(candidates: &'a [Candidate], limits: Limits) -> Plan {
                     if out.raw_tables.len() + spare.len() < MOST_BUNDLED {
                         spare.push(c);
                     }
-                } else if !bundle_reserved && left >= 1 && out.raw_tables.len() + picked_views.len() < MOST_TABLES {
+                } else if !bundle_reserved
+                    && left >= 1
+                    && out.raw_tables.len() + picked_views.len() < MOST_TABLES
+                {
                     left -= 1;
                     picked_views.push(c);
                 } else if bundle_reserved && spare.len() < MOST_BUNDLED {
@@ -410,7 +421,10 @@ pub(crate) fn plan<'a>(candidates: &'a [Candidate], limits: Limits) -> Plan {
     if bundle_raw {
         out.bundle_raw = true;
         spare.sort_by(|a, b| b.weight.cmp(&a.weight).then_with(|| a.place.cmp(&b.place)));
-        for c in spare.into_iter().take(MOST_BUNDLED.saturating_sub(out.raw_tables.len())) {
+        for c in spare
+            .into_iter()
+            .take(MOST_BUNDLED.saturating_sub(out.raw_tables.len()))
+        {
             if let Kind::View { shape, props1 } = c.kind {
                 out.bundled.push((c.place, shape, props1));
             }
@@ -453,7 +467,10 @@ pub(crate) fn plan<'a>(candidates: &'a [Candidate], limits: Limits) -> Plan {
             // Zero free DWORDs and zero individual views, but raw tables exist:
             // fold raw tables + spare views into ONE 1-DWORD SRV bundle!
             out.bundle_raw = true;
-            for c in spare.into_iter().take(MOST_BUNDLED.saturating_sub(out.raw_tables.len())) {
+            for c in spare
+                .into_iter()
+                .take(MOST_BUNDLED.saturating_sub(out.raw_tables.len()))
+            {
                 if let Kind::View { shape, props1 } = c.kind {
                     out.bundled.push((c.place, shape, props1));
                 }
@@ -462,7 +479,10 @@ pub(crate) fn plan<'a>(candidates: &'a [Candidate], limits: Limits) -> Plan {
         } else {
             spare.clear();
         }
-        for c in spare.into_iter().take(MOST_BUNDLED.saturating_sub(members.len())) {
+        for c in spare
+            .into_iter()
+            .take(MOST_BUNDLED.saturating_sub(members.len()))
+        {
             if let Kind::View { shape, props1 } = c.kind {
                 members.push((c.place, shape, props1));
             }
@@ -505,7 +525,8 @@ pub(crate) fn loop_depths(blocks: &[Block]) -> Vec<u32> {
         }
     };
     // One body per header: loops that share a header are one loop.
-    let mut bodies: std::collections::BTreeMap<usize, Vec<bool>> = std::collections::BTreeMap::new();
+    let mut bodies: std::collections::BTreeMap<usize, Vec<bool>> =
+        std::collections::BTreeMap::new();
     for &b in &order {
         for s in blocks[b].exit.successors() {
             if index[s] == usize::MAX || !dominates(s, b) {
@@ -573,11 +594,22 @@ mod tests {
     use crate::ir::Exit;
 
     fn cand(place: Place, kind: Kind, weight: u64) -> Candidate {
-        Candidate { place, kind, weight }
+        Candidate {
+            place,
+            kind,
+            weight,
+        }
     }
 
     fn view(n: u32, weight: u64) -> Candidate {
-        cand((0, n), Kind::View { shape: 2, props1: 0x409 }, weight)
+        cand(
+            (0, n),
+            Kind::View {
+                shape: 2,
+                props1: 0x409,
+            },
+            weight,
+        )
     }
 
     fn limits(budget: u32, bundle: Bundle) -> Limits {
@@ -599,16 +631,31 @@ mod tests {
         let mut all = Vec::new();
         for n in 0..40u32 {
             all.push(cand((1, n), Kind::Cbv, u64::from(n % 7 + 1)));
-            all.push(cand((2, n), Kind::ConstRaw { max_bytes: 64 }, u64::from(n % 5 + 1)));
+            all.push(cand(
+                (2, n),
+                Kind::ConstRaw { max_bytes: 64 },
+                u64::from(n % 5 + 1),
+            ));
             all.push(cand((3, n), Kind::Raw, u64::from(n % 3 + 1)));
             all.push(view(n, u64::from(n % 11 + 1)));
-            all.push(cand((4, n), Kind::Uav { shape: 2, props1: 0x409 }, 1));
+            all.push(cand(
+                (4, n),
+                Kind::Uav {
+                    shape: 2,
+                    props1: 0x409,
+                },
+                1,
+            ));
             all.push(cand((5 + (n % 3) as u8, n), Kind::Samplers { count: 4 }, 2));
         }
         for bundle in [Bundle::Off, Bundle::Overflow, Bundle::All] {
             for budget in 0..=64u32 {
                 let p = plan(&all, limits(budget, bundle));
-                assert!(p.dwords() <= budget, "{bundle:?} {budget}: {} dwords", p.dwords());
+                assert!(
+                    p.dwords() <= budget,
+                    "{bundle:?} {budget}: {} dwords",
+                    p.dwords()
+                );
                 assert!(p.cbvs.len() <= MOST_CBVS);
                 let raw_uavs = p.uavs.iter().filter(|u| u.1 == 11).count();
                 assert!(p.root_srvs.len() + p.raw_tables.len() + raw_uavs <= RAW_VIEWS);
@@ -650,22 +697,35 @@ mod tests {
     fn candidates_are_taken_by_weight_per_dword() {
         // A root CBV costs two DWORDs: at the same weight a table wins, at
         // more than twice the weight the CBV does.
-        let c = [cand((0, 0), Kind::Cbv, 10), cand((0, 1), Kind::Raw, 10), cand((0, 2), Kind::Cbv, 30)];
+        let c = [
+            cand((0, 0), Kind::Cbv, 10),
+            cand((0, 1), Kind::Raw, 10),
+            cand((0, 2), Kind::Cbv, 30),
+        ];
         let p = plan(&c, limits(3, Bundle::Off));
         assert_eq!(p.cbvs, vec![(0, 2)]);
         assert_eq!(p.raw_tables, vec![(0, 1)]);
         // Ties go to the lower place.
         let c = [view(5, 1), view(3, 1), view(4, 1)];
         let p = plan(&c, limits(2, Bundle::Off));
-        assert_eq!(p.views.iter().map(|v| v.0.1).collect::<Vec<_>>(), vec![3, 4]);
+        assert_eq!(
+            p.views.iter().map(|v| v.0.1).collect::<Vec<_>>(),
+            vec![3, 4]
+        );
         // Nothing with no use, nothing without budget.
-        assert_eq!(plan(&[view(0, 0)], limits(8, Bundle::Overflow)), Plan::default());
+        assert_eq!(
+            plan(&[view(0, 0)], limits(8, Bundle::Overflow)),
+            Plan::default()
+        );
         assert_eq!(plan(&c, limits(0, Bundle::All)), Plan::default());
     }
 
     #[test]
     fn a_constant_offset_raw_view_is_a_root_srv_or_a_table() {
-        let c = [cand((0, 0), Kind::ConstRaw { max_bytes: 96 }, 4), cand((0, 1), Kind::ConstRaw { max_bytes: 16 }, 3)];
+        let c = [
+            cand((0, 0), Kind::ConstRaw { max_bytes: 96 }, 4),
+            cand((0, 1), Kind::ConstRaw { max_bytes: 16 }, 3),
+        ];
         let p = plan(&c, limits(3, Bundle::Off));
         assert_eq!(p.root_srvs, vec![((0, 0), 96)]);
         assert_eq!(p.raw_tables, vec![(0, 1)]);
@@ -673,10 +733,22 @@ mod tests {
         let many: Vec<Candidate> = (0..20).map(|n| cand((0, n), Kind::Raw, 1)).collect();
         let p = plan(&many, limits(64, Bundle::Off));
         assert_eq!(p.raw_tables.len(), RAW_VIEWS);
-        let p = plan(&many, Limits { raw_views: 3, ..limits(64, Bundle::Off) });
+        let p = plan(
+            &many,
+            Limits {
+                raw_views: 3,
+                ..limits(64, Bundle::Off)
+            },
+        );
         assert_eq!(p.raw_tables.len(), 3);
         // Where raw tables are off, the one that finds no two DWORDs stays.
-        let p = plan(&c, Limits { raw_tables: false, ..limits(3, Bundle::Off) });
+        let p = plan(
+            &c,
+            Limits {
+                raw_tables: false,
+                ..limits(3, Bundle::Off)
+            },
+        );
         assert_eq!((p.root_srvs.len(), p.raw_tables.len()), (1, 0));
     }
 
@@ -692,8 +764,14 @@ mod tests {
         // Three DWORDs: the two heaviest keep a table, the third joins the
         // three that found none.
         let p = plan(&v, limits(3, Bundle::Overflow));
-        assert_eq!(p.views.iter().map(|x| x.0.1).collect::<Vec<_>>(), vec![0, 1]);
-        assert_eq!(p.bundled.iter().map(|x| x.0.1).collect::<Vec<_>>(), vec![2, 3, 4, 5]);
+        assert_eq!(
+            p.views.iter().map(|x| x.0.1).collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        assert_eq!(
+            p.bundled.iter().map(|x| x.0.1).collect::<Vec<_>>(),
+            vec![2, 3, 4, 5]
+        );
         assert_eq!(p.dwords(), 3);
         // Off: the rest stays in the heap.
         let p = plan(&v, limits(3, Bundle::Off));
@@ -738,16 +816,37 @@ mod tests {
             c.push(cand((0, n), Kind::Raw, 20));
         }
         for n in 0..6u32 {
-            c.push(cand((1, n), Kind::View { shape: 2, props1: 0x409 }, 15));
+            c.push(cand(
+                (1, n),
+                Kind::View {
+                    shape: 2,
+                    props1: 0x409,
+                },
+                15,
+            ));
         }
         for n in 0..4u32 {
             c.push(cand((2, n), Kind::Cbv, 18));
         }
         for n in 0..2u32 {
-            c.push(cand((3, n), Kind::Uav { shape: 11, props1: 0 }, 16));
+            c.push(cand(
+                (3, n),
+                Kind::Uav {
+                    shape: 11,
+                    props1: 0,
+                },
+                16,
+            ));
         }
         for n in 2..4u32 {
-            c.push(cand((3, n), Kind::Uav { shape: 2, props1: 0x409 }, 12));
+            c.push(cand(
+                (3, n),
+                Kind::Uav {
+                    shape: 2,
+                    props1: 0x409,
+                },
+                12,
+            ));
         }
         let p = plan(&c, limits(10, Bundle::Overflow));
         assert_eq!(p.cbvs.len(), 4);
@@ -782,7 +881,13 @@ mod tests {
     }
 
     fn block(preds: &[usize], exit: Exit) -> Block {
-        Block { offset: 0, preds: preds.to_vec(), phis: Vec::new(), insts: Vec::new(), exit }
+        Block {
+            offset: 0,
+            preds: preds.to_vec(),
+            phis: Vec::new(),
+            insts: Vec::new(),
+            exit,
+        }
     }
 
     #[test]
@@ -792,8 +897,20 @@ mod tests {
             block(&[], Exit::Jump(1)),
             block(&[0, 4], Exit::Jump(2)),
             block(&[1, 3], Exit::Jump(3)),
-            block(&[2], Exit::Branch { taken: 2, not_taken: 4 }),
-            block(&[3], Exit::Branch { taken: 1, not_taken: 5 }),
+            block(
+                &[2],
+                Exit::Branch {
+                    taken: 2,
+                    not_taken: 4,
+                },
+            ),
+            block(
+                &[3],
+                Exit::Branch {
+                    taken: 1,
+                    not_taken: 5,
+                },
+            ),
             block(&[4], Exit::End),
         ];
         assert_eq!(loop_depths(&blocks), vec![0, 1, 2, 2, 1, 0]);

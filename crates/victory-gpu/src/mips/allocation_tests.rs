@@ -545,7 +545,10 @@ fn queued_array_recovery_waits_for_incomplete_growth() {
         });
         assert_eq!(r.changes.len(), 2);
         assert!(Arc::ptr_eq(r.changes[0].hosted.as_ref().unwrap(), &first));
-        assert!(Arc::ptr_eq(r.changes[1].hosted.as_ref().unwrap(), &recovery));
+        assert!(Arc::ptr_eq(
+            r.changes[1].hosted.as_ref().unwrap(),
+            &recovery
+        ));
         assert_base(&store, &r, &old, &hashes);
         assert_eq!(store.by_name.len(), 1);
 
@@ -556,7 +559,10 @@ fn queued_array_recovery_waits_for_incomplete_growth() {
             assert!(Arc::ptr_eq(&before.shown.as_ref().unwrap().2, &old));
             assert_eq!(base, 0);
             assert!(Arc::ptr_eq(&h, &recovery));
-            assert!(ops.is_empty(), "full recovery must not copy retained levels");
+            assert!(
+                ops.is_empty(),
+                "full recovery must not copy retained levels"
+            );
             shows += 1;
         });
         assert!(r.changes.is_empty());

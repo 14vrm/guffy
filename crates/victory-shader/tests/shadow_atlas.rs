@@ -94,7 +94,8 @@ fn translated_writers_keep_the_visibility_in_the_high_bits() {
 
 #[test]
 fn replacements_keep_the_visibility_in_the_high_bits() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
     if !dir.is_dir() {
         // vodka-rdna keeps no replacement shader sources (they come from VODKA's release).
         return;
@@ -131,17 +132,30 @@ fn replacements_keep_the_visibility_in_the_high_bits() {
 /// the leader's bit from the other lanes' prefix counts (larpcity/larp #3958).
 #[test]
 fn local_shadow_allocations_reuse_the_ballot_that_reserved_the_slots() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
     if !dir.is_dir() {
         return; // vodka-rdna uses the release pack.
     }
     // (predicate, ballot before the atomic, mask used for the prefix) for
     // the atlas allocation and then for the 12-byte denoiser records.
     for (hash, sites) in [
-        ("002e93a6cc2aa355", [(17684, 17685, 17706), (17749, 17750, 17769)]),
-        ("0e64f14fae060d04", [(19378, 19379, 19400), (19446, 19447, 19466)]),
-        ("96ccb14ef981fd85", [(22448, 22449, 22470), (22516, 22517, 22536)]),
-        ("dbdbf36298727135", [(33430, 33431, 33460), (33514, 33515, 33546)]),
+        (
+            "002e93a6cc2aa355",
+            [(17684, 17685, 17706), (17749, 17750, 17769)],
+        ),
+        (
+            "0e64f14fae060d04",
+            [(19378, 19379, 19400), (19446, 19447, 19466)],
+        ),
+        (
+            "96ccb14ef981fd85",
+            [(22448, 22449, 22470), (22516, 22517, 22536)],
+        ),
+        (
+            "dbdbf36298727135",
+            [(33430, 33431, 33460), (33514, 33515, 33546)],
+        ),
     ] {
         let text = std::fs::read_to_string(dir.join(format!("{hash}.compute.hlsl"))).unwrap();
         for (predicate, mask, prefix) in sites {
@@ -161,7 +175,8 @@ fn local_shadow_allocations_reuse_the_ballot_that_reserved_the_slots() {
 
 #[test]
 fn shadow_candidates_keep_shifted_vector_loads_and_validate_rays_before_tracing() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
+    let dir =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
     if !dir.is_dir() {
         return;
     }
@@ -177,11 +192,16 @@ fn shadow_candidates_keep_shifted_vector_loads_and_validate_rays_before_tracing(
         assert_eq!(text.matches(load).count(), count, "{load}");
     }
     for slot in ["_11832", "_11938"] {
-        assert!(text.contains(&format!("ResourceDescriptorHeap[NonUniformResourceIndex({slot})]")));
+        assert!(text.contains(&format!(
+            "ResourceDescriptorHeap[NonUniformResourceIndex({slot})]"
+        )));
     }
     let (before, _) = text.split_once("q.TraceRayInline(").unwrap();
     let (_, guard) = before.split_once("float t0 = max(tmin, 0.0f);").unwrap();
-    assert!(guard.contains("!(t0 < tmax) || isnan(tmin) || any(isnan(origin)) || any(isnan(direction))"));
+    assert!(
+        guard
+            .contains("!(t0 < tmax) || isnan(tmin) || any(isnan(origin)) || any(isnan(direction))")
+    );
     assert!(guard.contains("return h;"));
     assert!(guard.contains("RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES"));
     assert!(guard.contains("RayDesc ray = { origin, t0, direction, tmax };"));

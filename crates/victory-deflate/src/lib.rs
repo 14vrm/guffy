@@ -45,7 +45,11 @@ impl Decompressor {
     /// Like [`Self::zlib`], but accepts uninitialized storage. Only an
     /// `Ok(n)` guarantees that the first `n` bytes are initialized and
     /// verified. A failed decode may have partially written the output.
-    pub fn zlib_uninit(&mut self, input: &[u8], out: &mut [MaybeUninit<u8>]) -> Result<usize, Error> {
+    pub fn zlib_uninit(
+        &mut self,
+        input: &[u8],
+        out: &mut [MaybeUninit<u8>],
+    ) -> Result<usize, Error> {
         let (mut used, mut written) = (0usize, 0usize);
         // SAFETY: a live decompressor, readable input and exclusive writable
         // output. libdeflate needs no initial contents in the output buffer.

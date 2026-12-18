@@ -1,11 +1,11 @@
 //! GPU detiling of addressable, non-XOR streamed block-compressed mips.
 
-use victory_formats::texture::{Dimension, Layout, Swizzle};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use windows::core::{Interface, s};
+use victory_formats::texture::{Dimension, Layout, Swizzle};
 use windows::Win32::Graphics::Direct3D12::*;
+use windows::core::{Interface, s};
 
 use crate::hostmem::Pool;
 
@@ -84,7 +84,11 @@ fn arena_limit_for(tight: bool, figures: Option<(crate::cardmem::Figures, u64)>)
     match figures {
         Some((f, _)) if f.over_budget() => 1,
         Some((f, _)) if f.budget != 0 && f.used > f.target() => {
-            if tight { 1 } else { 2 }
+            if tight {
+                1
+            } else {
+                2
+            }
         }
         Some((f, threshold)) if tight && f.budget != 0 && f.used > threshold => 2,
         _ => {
@@ -194,7 +198,13 @@ pub(crate) fn trim_idle() {
     let over_budget = figures.is_some_and(|f| f.over_budget());
     let limit = current_arena_limit();
     let keep = if over_budget { 0 } else { 1 };
-    let dropped = trim_idle_in(&SCRATCH, crate::host::now_ms(), limit, keep, SCRATCH_IDLE_MS);
+    let dropped = trim_idle_in(
+        &SCRATCH,
+        crate::host::now_ms(),
+        limit,
+        keep,
+        SCRATCH_IDLE_MS,
+    );
     drop(dropped);
 }
 
@@ -295,10 +305,17 @@ fn make_scratch(size: u64) -> Option<ID3D12Resource> {
 /// Call after gameplay host initialization. A full-size reservation cannot
 /// consume space in an active arena. Dropping it leaves the whole arena idle.
 pub(crate) fn prewarm() {
-    if !enabled() || crate::cardmem::figures().is_some_and(|f| f.over_budget()) || pass().is_none() {
+    if !enabled() || crate::cardmem::figures().is_some_and(|f| f.over_budget()) || pass().is_none()
+    {
         return;
     }
-    drop(output_buffer_in(&SCRATCH, SCRATCH_BYTES, crate::frame::current(), 1, make_scratch));
+    drop(output_buffer_in(
+        &SCRATCH,
+        SCRATCH_BYTES,
+        crate::frame::current(),
+        1,
+        make_scratch,
+    ));
 }
 
 /// The source upload and scratch output must live until the mip send finishes.
@@ -329,7 +346,8 @@ pub(crate) fn prepare(
     mut footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
     output_bytes: u64,
 ) -> Option<Prepared> {
-    if !enabled() || !supports(layout, mip) || pass().is_none() || source.len() > u32::MAX as usize {
+    if !enabled() || !supports(layout, mip) || pass().is_none() || source.len() > u32::MAX as usize
+    {
         return None;
     }
     let params = parameters(layout, mip, footprint.Footprint.RowPitch)?;
@@ -388,7 +406,11 @@ fn parameters(layout: &Layout, mip: u32, row_pitch: u32) -> Option<[u32; 24]> {
 
 // Runtime recording only, outside the manifest's VICTORY_ inputs.
 fn batch_setting(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| ["0", "off", "false", "no"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
+    !value.is_some_and(|v| {
+        ["0", "off", "false", "no"]
+            .iter()
+            .any(|s| v.trim().eq_ignore_ascii_case(s))
+    })
 }
 
 fn batch_enabled() -> bool {
@@ -675,7 +697,13 @@ mod tests {
                 })
                 .sum();
             assert_eq!(count, expected);
-            assert_eq!(events.iter().filter(|e| matches!(e, Event::BindPass)).count(), 1);
+            assert_eq!(
+                events
+                    .iter()
+                    .filter(|e| matches!(e, Event::BindPass))
+                    .count(),
+                1
+            );
             assert_eq!(events[1], Event::BindPass);
             assert_eq!(events.len(), expected + 2 * ops.len() + 1);
         }
@@ -730,7 +758,8 @@ mod tests {
         assert!(!Arc::ptr_eq(&frame1.2, &frame2.2));
         assert_eq!(frame2.1, 0);
         // Same-frame mips pack into frame 2's arena.
-        let frame2_b = output_buffer_in(&pool, 256 << 10, 2, 2, |_| panic!("pack same frame")).unwrap();
+        let frame2_b =
+            output_buffer_in(&pool, 256 << 10, 2, 2, |_| panic!("pack same frame")).unwrap();
         assert!(Arc::ptr_eq(&frame2.2, &frame2_b.2));
         assert_eq!(frame2_b.1, 256 << 10);
         // Frame 3 arrives with both arenas in flight at limit=2: arena 0 is >=50%
@@ -747,17 +776,85 @@ mod tests {
     #[test]
     fn scratch_pool_trims_idle_arenas_and_respects_vram_pressure() {
         use crate::cardmem::Figures;
-        let f = Figures { budget: 7 << 30, system: 8 << 30, used: 4 << 30 };
+        let f = Figures {
+            budget: 7 << 30,
+            system: 8 << 30,
+            used: 4 << 30,
+        };
         let threshold = crate::cardmem::compaction_threshold_for(f, true);
-        assert_eq!(arena_limit_for(false, Some((f, threshold))), SCRATCH_ARENAS_MAX);
-        assert_eq!(arena_limit_for(true, Some((f, threshold))), SCRATCH_ARENAS_TIGHT);
-        let invalid = Figures { budget: 0, system: 0, ..f };
-        assert_eq!(arena_limit_for(true, Some((invalid, 0))), SCRATCH_ARENAS_TIGHT);
-        assert_eq!(arena_limit_for(false, Some((invalid, 0))), SCRATCH_ARENAS_MAX);
-        assert_eq!(arena_limit_for(true, Some((Figures { used: threshold + 1, ..f }, threshold))), 2);
-        assert_eq!(arena_limit_for(true, Some((Figures { used: f.target() + 1, ..f }, threshold))), 1);
-        assert_eq!(arena_limit_for(false, Some((Figures { used: f.target() + 1, ..f }, threshold))), 2);
-        assert_eq!(arena_limit_for(false, Some((Figures { used: f.budget + 1, ..f }, threshold))), 1);
+        assert_eq!(
+            arena_limit_for(false, Some((f, threshold))),
+            SCRATCH_ARENAS_MAX
+        );
+        assert_eq!(
+            arena_limit_for(true, Some((f, threshold))),
+            SCRATCH_ARENAS_TIGHT
+        );
+        let invalid = Figures {
+            budget: 0,
+            system: 0,
+            ..f
+        };
+        assert_eq!(
+            arena_limit_for(true, Some((invalid, 0))),
+            SCRATCH_ARENAS_TIGHT
+        );
+        assert_eq!(
+            arena_limit_for(false, Some((invalid, 0))),
+            SCRATCH_ARENAS_MAX
+        );
+        assert_eq!(
+            arena_limit_for(
+                true,
+                Some((
+                    Figures {
+                        used: threshold + 1,
+                        ..f
+                    },
+                    threshold
+                ))
+            ),
+            2
+        );
+        assert_eq!(
+            arena_limit_for(
+                true,
+                Some((
+                    Figures {
+                        used: f.target() + 1,
+                        ..f
+                    },
+                    threshold
+                ))
+            ),
+            1
+        );
+        assert_eq!(
+            arena_limit_for(
+                false,
+                Some((
+                    Figures {
+                        used: f.target() + 1,
+                        ..f
+                    },
+                    threshold
+                ))
+            ),
+            2
+        );
+        assert_eq!(
+            arena_limit_for(
+                false,
+                Some((
+                    Figures {
+                        used: f.budget + 1,
+                        ..f
+                    },
+                    threshold
+                ))
+            ),
+            1
+        );
 
         let pool = Mutex::new(ScratchPool::new());
         let a = output_buffer_in(&pool, SCRATCH_BYTES, 1, 3, Some).unwrap();
@@ -780,10 +877,16 @@ mod tests {
     #[test]
     fn scratch_allocation_is_unlocked_and_failure_allows_retry() {
         let pool = Mutex::new(ScratchPool::<u64>::new());
-        assert!(output_buffer_in(&pool, 512, 1, 2, |_| {
-            assert!(output_buffer_in(&pool, 512, 1, 2, |_| panic!("concurrent allocation")).is_none());
-            None
-        }).is_none());
+        assert!(
+            output_buffer_in(&pool, 512, 1, 2, |_| {
+                assert!(
+                    output_buffer_in(&pool, 512, 1, 2, |_| panic!("concurrent allocation"))
+                        .is_none()
+                );
+                None
+            })
+            .is_none()
+        );
         assert!(output_buffer_in(&pool, 512, 1, 2, Some).is_some());
     }
 
@@ -901,14 +1004,14 @@ mod tests {
     #[test]
     #[ignore = "requires a D3D12 device"]
     fn gpu_matches_cpu_detile_byte_for_byte() {
-        use windows::core::Interface;
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         use windows::Win32::Graphics::Dxgi::Common::{
             DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC4_UNORM,
             DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC6H_UF16, DXGI_FORMAT_BC7_UNORM, DXGI_SAMPLE_DESC,
         };
-        use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject, INFINITE};
+        use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+        use windows::core::Interface;
 
         // SAFETY: the device, queue, buffers and list live until the fence completes.
         unsafe {

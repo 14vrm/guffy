@@ -13,15 +13,27 @@ struct Page {
 
 impl Page {
     fn new() -> Self {
-        Self { slots: None, generation: vec![1; PAGE].into_boxed_slice(), free: [u64::MAX; WORDS], available: PAGE }
+        Self {
+            slots: None,
+            generation: vec![1; PAGE].into_boxed_slice(),
+            free: [u64::MAX; WORDS],
+            available: PAGE,
+        }
     }
 
     fn insert(&mut self, view: View) -> usize {
-        let (word, mask) = self.free.iter_mut().enumerate().find(|(_, mask)| **mask != 0).expect("page has a free entry");
+        let (word, mask) = self
+            .free
+            .iter_mut()
+            .enumerate()
+            .find(|(_, mask)| **mask != 0)
+            .expect("page has a free entry");
         let bit = mask.trailing_zeros() as usize;
         *mask &= !(1 << bit);
         let offset = word * 64 + bit;
-        let slots = self.slots.get_or_insert_with(|| (0..PAGE).map(|_| None).collect());
+        let slots = self
+            .slots
+            .get_or_insert_with(|| (0..PAGE).map(|_| None).collect());
         slots[offset] = Some(view);
         self.available -= 1;
         offset
@@ -50,14 +62,22 @@ pub(super) struct Entries {
 
 impl Entries {
     pub(super) const fn new() -> Self {
-        Self { pages: Vec::new(), available: BTreeSet::new(), high: 0, live: 0 }
+        Self {
+            pages: Vec::new(),
+            available: BTreeSet::new(),
+            high: 0,
+            live: 0,
+        }
     }
 
     pub(super) fn get(&self, i: u32) -> Option<(&View, u32)> {
         let i = i as usize;
         let page = self.pages.get(i / PAGE)?;
         let offset = i % PAGE;
-        Some((page.slots.as_ref()?.get(offset)?.as_ref()?, page.generation[offset]))
+        Some((
+            page.slots.as_ref()?.get(offset)?.as_ref()?,
+            page.generation[offset],
+        ))
     }
 
     pub(super) fn insert(&mut self, view: View) -> u32 {
@@ -80,7 +100,9 @@ impl Entries {
     pub(super) fn release(&mut self, i: u32, generation: u32) -> bool {
         let i = i as usize;
         let p = i / PAGE;
-        let Some(page) = self.pages.get_mut(p) else { return false };
+        let Some(page) = self.pages.get_mut(p) else {
+            return false;
+        };
         let old = page.available;
         if !page.release(i % PAGE, generation) {
             return false;
@@ -104,17 +126,26 @@ impl Entries {
     }
 
     #[cfg(any(test, feature = "diagnostics"))]
-    pub(super) fn len(&self) -> usize { self.high }
+    pub(super) fn len(&self) -> usize {
+        self.high
+    }
     #[cfg(feature = "diagnostics")]
-    pub(super) fn free_len(&self) -> usize { self.high - self.live }
+    pub(super) fn free_len(&self) -> usize {
+        self.high - self.live
+    }
     #[cfg(feature = "diagnostics")]
     pub(super) fn bytes(&self) -> u64 {
         let held = self.pages.iter().filter(|p| p.slots.is_some()).count();
-        (held * PAGE * size_of::<Option<View>>() + self.pages.len() * PAGE * size_of::<u32>() + self.pages.capacity() * size_of::<Page>()) as u64
+        (held * PAGE * size_of::<Option<View>>()
+            + self.pages.len() * PAGE * size_of::<u32>()
+            + self.pages.capacity() * size_of::<Page>()) as u64
     }
     #[cfg(feature = "diagnostics")]
     pub(super) fn views(&self) -> impl Iterator<Item = &View> {
-        self.pages.iter().filter_map(|p| p.slots.as_ref()).flat_map(|s| s.iter().filter_map(Option::as_ref))
+        self.pages
+            .iter()
+            .filter_map(|p| p.slots.as_ref())
+            .flat_map(|s| s.iter().filter_map(Option::as_ref))
     }
 }
 
@@ -122,7 +153,7 @@ impl Entries {
 fn empty_page_reclaim_keeps_generations_and_live_entries() {
     let mut entries = Entries::new();
     let view = || View::Unordered(1, 2, None);
-    let ids: Vec<_> = (0..PAGE+1).map(|_| entries.insert(view())).collect();
+    let ids: Vec<_> = (0..PAGE + 1).map(|_| entries.insert(view())).collect();
     for &id in &ids[..PAGE] {
         assert!(entries.release(id, 1));
         assert!(entries.get(id).is_none());
@@ -131,7 +162,9 @@ fn empty_page_reclaim_keeps_generations_and_live_entries() {
     assert_eq!(entries.get(ids[PAGE]).unwrap().1, 1);
     assert!(!entries.release(0, 1));
     assert_eq!(entries.insert(view()), ids[PAGE] + 1);
-    for _ in 0..PAGE-2 { entries.insert(view()); }
+    for _ in 0..PAGE - 2 {
+        entries.insert(view());
+    }
     let id = entries.insert(view());
     assert_eq!(id, 0);
     assert_eq!(entries.get(id).unwrap().1, 2);

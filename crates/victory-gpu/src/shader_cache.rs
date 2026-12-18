@@ -3,14 +3,14 @@
 //! Both paths include variant, per-program rules, strips and container.
 //! Manifest framework adapted from ka1qux / Clancy. VSH5 stays key-bound.
 
-use victory_shader::emit::{
-    self,
-    key::{self, Covered, Expected, Manifest},
-};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::sync::{Once, OnceLock};
+use victory_shader::emit::{
+    self,
+    key::{self, Covered, Expected, Manifest},
+};
 
 use victory_pipeline::{Cache, CacheKey};
 use victory_shader::emit::{HostShader, MeshEmu, MeshOutput, StaticSampler, Strips, UserData};
@@ -142,8 +142,11 @@ pub(crate) fn replacement_abi(container: &[u8], hash: &str, stage: Option<&str>)
         |stage| crate::shader_replace::has(hash, stage),
         || {
             let c = victory_shader::Container::parse(container).ok()?;
-            let programs = victory_shader::native_programs(c.part(victory_shader::FourCC::DXIL)?.data).ok()?;
-            programs.iter().find_map(|p| crate::shader_replace::stage_name(p.stage))
+            let programs =
+                victory_shader::native_programs(c.part(victory_shader::FourCC::DXIL)?.data).ok()?;
+            programs
+                .iter()
+                .find_map(|p| crate::shader_replace::stage_name(p.stage))
         },
         || postfx_strips(container).any(),
     )
@@ -251,7 +254,10 @@ fn hash_source_normalized(hash: &mut blake3::Hasher, source: &str) {
         }
         if b == b'"' {
             in_str = true;
-        } else if b == b'\'' && i + 2 < bytes.len() && (bytes[i + 1] == b'\\' || bytes[i + 2] == b'\'') {
+        } else if b == b'\''
+            && i + 2 < bytes.len()
+            && (bytes[i + 1] == b'\\' || bytes[i + 2] == b'\'')
+        {
             in_char = true;
         }
         norm.push(b);
@@ -327,7 +333,12 @@ fn build() -> Arc<BuildState> {
             crate::descriptor::host::probe_view_limit();
         }
         let generation = emit::settings_generation();
-        if let Some(state) = STATE.read().unwrap().as_ref().filter(|s| s.generation == generation && s.warp == warp) {
+        if let Some(state) = STATE
+            .read()
+            .unwrap()
+            .as_ref()
+            .filter(|s| s.generation == generation && s.warp == warp)
+        {
             return state.clone();
         }
         let settings = emit::effective_settings();
@@ -343,10 +354,20 @@ fn build() -> Arc<BuildState> {
             && !emit::sites::host_no_rt()
             && !emit::host_wave64_only()
             && crate::vendor::policy().translation_supported;
-        let profile = matching_profile(key::manifest(), key::SOURCES_DIGEST, &settings, &signature, eligible);
+        let profile = matching_profile(
+            key::manifest(),
+            key::SOURCES_DIGEST,
+            &settings,
+            &signature,
+            eligible,
+        );
         let mut legacy_stamp = blake3::Hasher::new();
         legacy_stamp.update(&settings_hash);
-        legacy_stamp.update(&legacy_translation_settings(settings.float_bits, settings.wave32, emit::host_wave64_only()));
+        legacy_stamp.update(&legacy_translation_settings(
+            settings.float_bits,
+            settings.wave32,
+            emit::host_wave64_only(),
+        ));
         let source = source_stamp(legacy_stamp.finalize().as_bytes(), warp);
         let state = Arc::new(BuildState {
             generation,
@@ -358,7 +379,9 @@ fn build() -> Arc<BuildState> {
             profile,
             ready,
         });
-        if generation != emit::settings_generation() || warp != offline_warp() || selected != crate::vendor::selected()
+        if generation != emit::settings_generation()
+            || warp != offline_warp()
+            || selected != crate::vendor::selected()
         {
             continue;
         }
@@ -367,7 +390,10 @@ fn build() -> Arc<BuildState> {
             if generation != emit::settings_generation() || warp != offline_warp() {
                 continue;
             }
-            if let Some(current) = cache.as_ref().filter(|s| s.generation == generation && s.warp == warp) {
+            if let Some(current) = cache
+                .as_ref()
+                .filter(|s| s.generation == generation && s.warp == warp)
+            {
                 return current.clone();
             }
             let reason = if !eligible {
@@ -466,7 +492,9 @@ pub(crate) fn warm_index_allowed() -> bool {
         return false;
     }
     if state.profile.is_some() {
-        let Some(opened) = CACHE.disk.get() else { return false };
+        let Some(opened) = CACHE.disk.get() else {
+            return false;
+        };
         if !opened.trust(state.signature).trusted() {
             return false;
         }
@@ -503,7 +531,9 @@ fn translate_uncached(c: &[u8], variant: Variant, strips: Strips) -> Result<Host
         Variant::Quad | Variant::QuadUnpromoted => emit::translate_quad_masked(c),
     };
     emit::with_postfx_strips(strips, || match variant {
-        Variant::BaseUnpromoted | Variant::QuadUnpromoted => emit::with_promote_cbvs_disabled(translate),
+        Variant::BaseUnpromoted | Variant::QuadUnpromoted => {
+            emit::with_promote_cbvs_disabled(translate)
+        }
         _ => translate(),
     })
     .map_err(|e| e.to_string())
@@ -518,14 +548,23 @@ enum Variant {
 }
 
 fn screen_probe_compat_requested(value: Option<&str>) -> bool {
-    !value.is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no"))
+    !value.is_some_and(|v| {
+        matches!(
+            v.trim().to_ascii_lowercase().as_str(),
+            "0" | "off" | "false" | "no"
+        )
+    })
 }
 
 fn screen_probe_compat_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     victory_shader::emit::host_is_amd()
         && victory_shader::emit::sites::host_no_rt()
-        && *ENABLED.get_or_init(|| screen_probe_compat_requested(std::env::var("VICTORY_SCREEN_PROBE_LEAN").ok().as_deref()))
+        && *ENABLED.get_or_init(|| {
+            screen_probe_compat_requested(
+                std::env::var("VICTORY_SCREEN_PROBE_LEAN").ok().as_deref(),
+            )
+        })
 }
 
 fn screen_probe_compat(hash: &[u8; 8], enabled: bool) -> bool {
@@ -537,10 +576,17 @@ fn base_variant(container: &[u8]) -> Variant {
         return Variant::BaseUnpromoted;
     }
     if screen_probe_compat_enabled()
-        && screen_probe_compat(blake3::hash(container).as_bytes()[..8].try_into().unwrap(), true)
+        && screen_probe_compat(
+            blake3::hash(container).as_bytes()[..8].try_into().unwrap(),
+            true,
+        )
     {
         static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| tracing::info!("ScreenProbes ActivateRays: using the unpromoted binding ABI on Radeon without DXR"));
+        SAID.call_once(|| {
+            tracing::info!(
+                "ScreenProbes ActivateRays: using the unpromoted binding ABI on Radeon without DXR"
+            )
+        });
         return Variant::BaseUnpromoted;
     }
     Variant::Base
@@ -583,7 +629,13 @@ impl Lookup {
     }
 }
 
-fn basis(state: &BuildState, table: Option<&Manifest>, container: &[u8], variant: Variant, strips: Strips) -> KeyBasis {
+fn basis(
+    state: &BuildState,
+    table: Option<&Manifest>,
+    container: &[u8],
+    variant: Variant,
+    strips: Strips,
+) -> KeyBasis {
     let Some(profile) = state.profile else {
         return KeyBasis::Source;
     };
@@ -627,7 +679,12 @@ fn output_key(
     CacheKey::for_version(id, 3, &input)
 }
 
-fn translation_key(state: &BuildState, container: &[u8], variant: Variant, strips: Strips) -> Lookup {
+fn translation_key(
+    state: &BuildState,
+    container: &[u8],
+    variant: Variant,
+    strips: Strips,
+) -> Lookup {
     let id = variant_id(variant);
     let wave32 = state.settings.wave32;
     let diagnostics = emit::differs_by_diagnostics(container);
@@ -641,12 +698,22 @@ fn translation_key(state: &BuildState, container: &[u8], variant: Variant, strip
         trust: None,
     };
     let basis = basis(state, key::manifest(), container, variant, strips);
-    if let KeyBasis::Output { signature, digest, .. } = basis
+    if let KeyBasis::Output {
+        signature, digest, ..
+    } = basis
         && let Some(disk) = CACHE.disk.get()
     {
         let trust = disk.trust(signature);
         if trust.trusted() {
-            lookup.key = output_key(id, &signature, digest, wave32, diagnostics, &rules, container);
+            lookup.key = output_key(
+                id,
+                &signature,
+                digest,
+                wave32,
+                diagnostics,
+                &rules,
+                container,
+            );
             lookup.basis = basis;
             lookup.trust = Some(trust);
         }
@@ -661,7 +728,11 @@ pub(crate) fn cached_dxil(container: &[u8], quad: bool) -> Option<Vec<u8>> {
 }
 
 /// Variant-aware persistence probe (promoted vs unpromoted fallback).
-pub(crate) fn cached_dxil_variant(container: &[u8], quad: bool, unpromoted: bool) -> Option<Vec<u8>> {
+pub(crate) fn cached_dxil_variant(
+    container: &[u8],
+    quad: bool,
+    unpromoted: bool,
+) -> Option<Vec<u8>> {
     let variant = match (quad, unpromoted) {
         (false, false) => base_variant(container),
         (true, false) => Variant::Quad,
@@ -684,7 +755,9 @@ fn mesh_vertex_scope(rules: &[u8; 32], emu: &MeshEmu, ps: Option<&[u8]>) -> [u8;
     hash.update(&(layout.len() as u64).to_le_bytes());
     hash.update(layout.as_bytes());
     match ps {
-        None => { hash.update(&[0]); }
+        None => {
+            hash.update(&[0]);
+        }
         Some(bytes) => {
             hash.update(&[1]);
             hash.update(blake3::hash(bytes).as_bytes());
@@ -693,37 +766,71 @@ fn mesh_vertex_scope(rules: &[u8; 32], emu: &MeshEmu, ps: Option<&[u8]>) -> [u8;
     *hash.finalize().as_bytes()
 }
 
-pub(crate) fn mesh_output_pruned_shader(container: &[u8], emu: &MeshEmu, ps: Option<&[u8]>) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate_mesh_output_pruned(c, emu, ps).map_err(|e| e.to_string());
-    if CACHE.disk.get().is_none() { return translate(container); }
+pub(crate) fn mesh_output_pruned_shader(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps: Option<&[u8]>,
+) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        victory_shader::emit::translate_mesh_output_pruned(c, emu, ps).map_err(|e| e.to_string())
+    };
+    if CACHE.disk.get().is_none() {
+        return translate(container);
+    }
     let scope = mesh_vertex_scope(&victory_shader::emit::rules_for(container), emu, ps);
     translation_scoped(container, "mesh-output-pruned.dxil", &scope, translate)
 }
 
-pub(crate) fn mesh_fused_index_shader(container: &[u8], emu: &MeshEmu) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate_mesh_fused_index(c, emu).map_err(|e| e.to_string());
-    if CACHE.disk.get().is_none() { return translate(container); }
+pub(crate) fn mesh_fused_index_shader(
+    container: &[u8],
+    emu: &MeshEmu,
+) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        victory_shader::emit::translate_mesh_fused_index(c, emu).map_err(|e| e.to_string())
+    };
+    if CACHE.disk.get().is_none() {
+        return translate(container);
+    }
     let scope = mesh_vertex_scope(&victory_shader::emit::rules_for(container), emu, None);
     translation_scoped(container, "mesh-fused-index.dxil", &scope, translate)
 }
 
-pub(crate) fn mesh_depth_packed_shader(container: &[u8], emu: &MeshEmu) -> Result<HostShader, String> {
-    let translate = |c: &[u8]| victory_shader::emit::translate_mesh_depth_packed(c, emu).map_err(|e| e.to_string());
-    if CACHE.disk.get().is_none() { return translate(container); }
+pub(crate) fn mesh_depth_packed_shader(
+    container: &[u8],
+    emu: &MeshEmu,
+) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        victory_shader::emit::translate_mesh_depth_packed(c, emu).map_err(|e| e.to_string())
+    };
+    if CACHE.disk.get().is_none() {
+        return translate(container);
+    }
     let scope = mesh_vertex_scope(&victory_shader::emit::rules_for(container), emu, None);
     translation_scoped(container, "mesh-depth-packed.dxil", &scope, translate)
 }
 
-pub(crate) fn mesh_vertex_shader(container: &[u8], emu: &MeshEmu, ps: Option<&[u8]>, indexed: bool) -> Result<HostShader, String> {
+pub(crate) fn mesh_vertex_shader(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps: Option<&[u8]>,
+    indexed: bool,
+) -> Result<HostShader, String> {
     let translate = |c: &[u8]| {
         (if indexed {
             victory_shader::emit::translate_mesh_vertex_indexed(c, emu, ps)
         } else {
             victory_shader::emit::translate_mesh_vertex(c, emu, ps)
-        }).map_err(|e| e.to_string())
+        })
+        .map_err(|e| e.to_string())
     };
-    if CACHE.disk.get().is_none() { return translate(container); }
-    let id = if indexed { "mesh-vertex-indexed.dxil" } else { "mesh-vertex-corner.dxil" };
+    if CACHE.disk.get().is_none() {
+        return translate(container);
+    }
+    let id = if indexed {
+        "mesh-vertex-indexed.dxil"
+    } else {
+        "mesh-vertex-corner.dxil"
+    };
     let scope = mesh_vertex_scope(&victory_shader::emit::rules_for(container), emu, ps);
     translation_scoped(container, id, &scope, translate)
 }
@@ -734,9 +841,14 @@ pub(crate) fn mesh_indices_shader(container: &[u8], indexed: bool) -> Result<Hos
             victory_shader::emit::translate_mesh_indices_indexed(c)
         } else {
             victory_shader::emit::translate_mesh_index_only(c)
-        }).map_err(|e| e.to_string())
+        })
+        .map_err(|e| e.to_string())
     };
-    let id = if indexed { "mesh-indices-indexed.dxil" } else { "mesh-indices-corner.dxil" };
+    let id = if indexed {
+        "mesh-indices-indexed.dxil"
+    } else {
+        "mesh-indices-corner.dxil"
+    };
     translation_scoped(container, id, &emit::rules_for(container), translate)
 }
 
@@ -753,16 +865,33 @@ fn translation_scoped(
         if !state.ready || CACHE.disk.get().is_none() {
             break translated(container);
         }
-        let key = cache_key(id, &state.source, emit::host_uses_wave32(),
-            emit::differs_by_diagnostics(container), &postfx_key(*scope, strips), container);
-        let result = CACHE.cached(container, Variant::Base, || Lookup {
-            key, source: key, basis: KeyBasis::Source, generation: state.generation, trust: None,
-        }, &translated);
+        let key = cache_key(
+            id,
+            &state.source,
+            emit::host_uses_wave32(),
+            emit::differs_by_diagnostics(container),
+            &postfx_key(*scope, strips),
+            container,
+        );
+        let result = CACHE.cached(
+            container,
+            Variant::Base,
+            || Lookup {
+                key,
+                source: key,
+                basis: KeyBasis::Source,
+                generation: state.generation,
+                trust: None,
+            },
+            &translated,
+        );
         if state.generation == emit::settings_generation() {
             break result;
         }
     };
-    if strips.any() { stripped(container, id, strips, &out); }
+    if strips.any() {
+        stripped(container, id, strips, &out);
+    }
     out
 }
 
@@ -926,7 +1055,12 @@ fn stripped(container: &[u8], id: &'static str, strips: Strips, out: &Result<Hos
             error = %e,
             "screen effects left out: the program does not translate without them"
         ),
-        Ok(_) => tracing::debug!(hash, entry = id, ?strips, "screen effects left out of this program"),
+        Ok(_) => tracing::debug!(
+            hash,
+            entry = id,
+            ?strips,
+            "screen effects left out of this program"
+        ),
     }
 }
 
@@ -964,8 +1098,11 @@ struct Opened {
 }
 impl Opened {
     fn trust(&self, signature: [u8; 16]) -> Arc<Trust> {
-        let find =
-            |list: &Vec<([u8; 16], Arc<Trust>)>| list.iter().find(|(s, _)| *s == signature).map(|(_, t)| t.clone());
+        let find = |list: &Vec<([u8; 16], Arc<Trust>)>| {
+            list.iter()
+                .find(|(s, _)| *s == signature)
+                .map(|(_, t)| t.clone())
+        };
         if let Some(t) = find(&self.trusts.lock().unwrap()) {
             return t;
         }
@@ -1002,7 +1139,8 @@ impl Trust {
         !self.rejected.load(Ordering::Acquire)
     }
     fn check_marker(&self) {
-        if !matches!(std::fs::symlink_metadata(&self.marker),Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+        if !matches!(std::fs::symlink_metadata(&self.marker),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+        {
             let _guard = self.publication.lock().unwrap();
             self.rejected.store(true, Ordering::Release);
         }
@@ -1067,7 +1205,8 @@ impl ShaderCache {
             let _guard = lookup.trust.as_ref().map(|t| t.publication.lock().unwrap());
             if lookup.allowed() {
                 if lookup.trust.is_some() {
-                    self.canaries.enqueue(container, variant, &lookup, &disk.cache);
+                    self.canaries
+                        .enqueue(container, variant, &lookup, &disk.cache);
                 }
                 self.hits.fetch_add(1, Ordering::Relaxed);
                 return Ok(shader);
@@ -1103,7 +1242,11 @@ impl ShaderCache {
             if !lookup.current() {
                 return Ok(shader);
             }
-            if lookup.allowed() { lookup.key } else { lookup.source }
+            if lookup.allowed() {
+                lookup.key
+            } else {
+                lookup.source
+            }
         };
         if let Err(error) = disk.cache.store(&key, &bind_body(&key, body)) {
             self.store_failures.fetch_add(1, Ordering::Relaxed);
@@ -1124,7 +1267,10 @@ struct Canary {
 impl Canary {
     /// Returns `Ok(true)` if verified, `Ok(false)` if stale/invalidated and
     /// discarded, or `Err` on a real digest mismatch or cache-write failure.
-    fn replay(&self, translate: impl FnOnce() -> Result<HostShader, String>) -> Result<bool, String> {
+    fn replay(
+        &self,
+        translate: impl FnOnce() -> Result<HostShader, String>,
+    ) -> Result<bool, String> {
         let lookup = &self.lookup;
         if !lookup.allowed() {
             return Ok(false);
@@ -1132,19 +1278,22 @@ impl Canary {
         let KeyBasis::Output { digest, .. } = lookup.basis else {
             return Ok(false);
         };
-        let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| translate().map(|s| encode_body(&s))))
-            .ok()
-            .and_then(Result::ok);
+        let body = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            translate().map(|s| encode_body(&s))
+        }))
+        .ok()
+        .and_then(Result::ok);
         if !lookup.current() {
             return Ok(false);
         }
         let actual = body.as_deref().map(digest_body_bytes);
         if actual != Some(digest) {
-            lookup
-                .trust
-                .as_ref()
-                .unwrap()
-                .reject(&self.container, self.variant, lookup.basis, actual);
+            lookup.trust.as_ref().unwrap().reject(
+                &self.container,
+                self.variant,
+                lookup.basis,
+                actual,
+            );
             if let Some(bytes) = body {
                 self.cache
                     .store(&lookup.source, &bind_body(&lookup.source, bytes))
@@ -1161,7 +1310,9 @@ struct Worker {
 }
 impl Worker {
     fn start() -> Result<Self, String> {
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
+        use windows::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+        };
         let (tx, rx) = std::sync::mpsc::sync_channel::<Canary>(CANARY_LIMIT);
         let join = crate::pipeline::worker_builder()
             .name("translation-canary".into())
@@ -1172,7 +1323,9 @@ impl Worker {
                 }
                 let mut completed = 0;
                 for job in rx.into_iter().take(CANARY_LIMIT) {
-                    if job.replay(|| translate_uncached(&job.container, job.variant, Strips::default()))? {
+                    if job.replay(|| {
+                        translate_uncached(&job.container, job.variant, Strips::default())
+                    })? {
                         completed += 1;
                     }
                 }
@@ -1226,7 +1379,9 @@ impl Canaries {
                     0
                 };
                 if completed != expected {
-                    return Err(format!("incomplete translation canaries: {completed}/{expected}"));
+                    return Err(format!(
+                        "incomplete translation canaries: {completed}/{expected}"
+                    ));
                 }
                 Ok(completed)
             })
@@ -1236,7 +1391,12 @@ impl Canaries {
 pub fn finish_canaries() -> Result<usize, String> {
     let count = CACHE.canaries.finish()?;
     if let Some(disk) = CACHE.disk.get()
-        && disk.trusts.lock().unwrap().iter().any(|(_, t)| !t.trusted())
+        && disk
+            .trusts
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, t)| !t.trusted())
     {
         return Err("translation manifest distrusted".into());
     }
@@ -1316,7 +1476,12 @@ pub fn abi_digest(shader: &HostShader) -> [u8; 32] {
 }
 
 fn encode_body(s: &HostShader) -> Vec<u8> {
-    let mut out = if s.mesh_emu.is_some() { MESH_MAGIC } else { MAGIC }.to_vec();
+    let mut out = if s.mesh_emu.is_some() {
+        MESH_MAGIC
+    } else {
+        MAGIC
+    }
+    .to_vec();
     let word = |out: &mut Vec<u8>, v: u32| out.extend(v.to_le_bytes());
     let stage = STAGES.iter().position(|&x| x == s.stage).unwrap_or(0) as u32;
     word(&mut out, stage);
@@ -1556,66 +1721,75 @@ fn decode(key: &CacheKey, bytes: &[u8]) -> Option<HostShader> {
     let n = r.word()? as usize;
     let mut constant_reads = Vec::with_capacity(n.min(256));
     for _ in 0..n {
-        constant_reads.push((u8::try_from(r.word()?).ok()?, r.word()?, r.word()?, r.word()?));
+        constant_reads.push((
+            u8::try_from(r.word()?).ok()?,
+            r.word()?,
+            r.word()?,
+            r.word()?,
+        ));
     }
     let n = r.word()? as usize;
     let mut slot_views = Vec::with_capacity(n.min(256));
     for _ in 0..n {
         slot_views.push((u8::try_from(r.word()?).ok()?, r.word()?));
     }
-    let mesh_emu = if mesh_format { match r.word()? {
-        0 => return None,
-        1 => {
-            let threads = r.word()?;
-            let max_vertices = r.word()?;
-            let max_primitives = r.word()?;
-            let vertex_dwords = r.word()?;
-            let prim_dwords = r.word()?;
-            let reads_group_id = r.word()? != 0;
-            let decode_outputs = |r: &mut Reader<'_>| -> Option<Vec<MeshOutput>> {
-                let n = r.word()? as usize;
-                let mut out = Vec::with_capacity(n.min(64));
-                for _ in 0..n {
-                    let name_len = r.word()? as usize;
-                    let name = std::str::from_utf8(r.take(name_len)?).ok()?.to_string();
-                    let index = r.word()?;
-                    let kind = u8::try_from(r.word()?).ok()?;
-                    let comp = u8::try_from(r.word()?).ok()?;
-                    let interp = u8::try_from(r.word()?).ok()?;
-                    let row_raw = r.word()?;
-                    let row = (row_raw != u32::MAX).then_some(row_raw);
-                    let col = u8::try_from(r.word()?).ok()?;
-                    let cols = u8::try_from(r.word()?).ok()?;
-                    let dword_offset = r.word()?;
-                    out.push(MeshOutput {
-                        name,
-                        index,
-                        kind,
-                        comp,
-                        interp,
-                        row,
-                        col,
-                        cols,
-                        dword_offset,
-                    });
-                }
-                Some(out)
-            };
-            let vertex_outputs = decode_outputs(&mut r)?;
-            let prim_outputs = decode_outputs(&mut r)?;
-            Some(MeshEmu {
-                threads,
-                max_vertices,
-                max_primitives,
-                vertex_dwords,
-                prim_dwords,
-                reads_group_id,
-                vertex_outputs,
-                prim_outputs,
-            })
+    let mesh_emu = if mesh_format {
+        match r.word()? {
+            0 => return None,
+            1 => {
+                let threads = r.word()?;
+                let max_vertices = r.word()?;
+                let max_primitives = r.word()?;
+                let vertex_dwords = r.word()?;
+                let prim_dwords = r.word()?;
+                let reads_group_id = r.word()? != 0;
+                let decode_outputs = |r: &mut Reader<'_>| -> Option<Vec<MeshOutput>> {
+                    let n = r.word()? as usize;
+                    let mut out = Vec::with_capacity(n.min(64));
+                    for _ in 0..n {
+                        let name_len = r.word()? as usize;
+                        let name = std::str::from_utf8(r.take(name_len)?).ok()?.to_string();
+                        let index = r.word()?;
+                        let kind = u8::try_from(r.word()?).ok()?;
+                        let comp = u8::try_from(r.word()?).ok()?;
+                        let interp = u8::try_from(r.word()?).ok()?;
+                        let row_raw = r.word()?;
+                        let row = (row_raw != u32::MAX).then_some(row_raw);
+                        let col = u8::try_from(r.word()?).ok()?;
+                        let cols = u8::try_from(r.word()?).ok()?;
+                        let dword_offset = r.word()?;
+                        out.push(MeshOutput {
+                            name,
+                            index,
+                            kind,
+                            comp,
+                            interp,
+                            row,
+                            col,
+                            cols,
+                            dword_offset,
+                        });
+                    }
+                    Some(out)
+                };
+                let vertex_outputs = decode_outputs(&mut r)?;
+                let prim_outputs = decode_outputs(&mut r)?;
+                Some(MeshEmu {
+                    threads,
+                    max_vertices,
+                    max_primitives,
+                    vertex_dwords,
+                    prim_dwords,
+                    reads_group_id,
+                    vertex_outputs,
+                    prim_outputs,
+                })
+            }
+            _ => return None,
         }
-        _ => return None,
-    } } else { None };
+    } else {
+        None
+    };
     let n = r.word()? as usize;
     let mut promoted_cbvs = Vec::with_capacity(n.min(64));
     for _ in 0..n {
@@ -1712,7 +1886,10 @@ mod tests {
             assert!(!screen_probe_compat_requested(Some(v)));
         }
         assert!(screen_probe_compat_requested(Some("1")));
-        assert_ne!(variant_id(Variant::Base), variant_id(Variant::BaseUnpromoted));
+        assert_ne!(
+            variant_id(Variant::Base),
+            variant_id(Variant::BaseUnpromoted)
+        );
     }
 
     #[test]
@@ -1727,7 +1904,11 @@ mod tests {
             assert!(matches!(base_variant(name), Variant::BaseUnpromoted));
             assert_ne!(variant_id(base_variant(name)), variant_id(Variant::Base));
         }
-        for name in [&b"CS_Unrelated"[..], b"CS_RayMiss_Volumetrics", b"CS_SpatialFilter_Std"] {
+        for name in [
+            &b"CS_Unrelated"[..],
+            b"CS_RayMiss_Volumetrics",
+            b"CS_SpatialFilter_Std",
+        ] {
             assert!(matches!(base_variant(name), Variant::Base));
         }
     }
@@ -1762,7 +1943,8 @@ mod tests {
             for replacement in [None, Some(actual), Some("compute")] {
                 for stripped in [false, true] {
                     let has = |stage: &str| replacement == Some(stage);
-                    let live = use_replacement_abi(Some(actual), has, || unreachable!(), || stripped);
+                    let live =
+                        use_replacement_abi(Some(actual), has, || unreachable!(), || stripped);
                     let offline = use_replacement_abi(None, has, || Some(actual), || stripped);
                     assert_eq!(live, replacement == Some(actual) && !stripped);
                     assert_eq!(offline, live);
@@ -1785,7 +1967,10 @@ mod tests {
 
     impl Fixture {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("victory-shader-cache-{name}-{}", std::process::id()));
+            let root = std::env::temp_dir().join(format!(
+                "victory-shader-cache-{name}-{}",
+                std::process::id()
+            ));
             std::fs::create_dir(&root).unwrap();
             let cache = ShaderCache::new();
             cache.open(root.clone());
@@ -1800,14 +1985,24 @@ mod tests {
         }
 
         fn key() -> CacheKey {
-            cache_key(variant_id(Variant::Base), &[3; 32], true, false, &[7; 32], b"container")
+            cache_key(
+                variant_id(Variant::Base),
+                &[3; 32],
+                true,
+                false,
+                &[7; 32],
+                b"container",
+            )
         }
 
         fn failures(&self) -> u64 {
             self.cache.store_failures.load(Ordering::Relaxed)
         }
 
-        fn load(&self, translate: impl FnOnce() -> Result<HostShader, String>) -> Result<HostShader, String> {
+        fn load(
+            &self,
+            translate: impl FnOnce() -> Result<HostShader, String>,
+        ) -> Result<HostShader, String> {
             self.cache.test_cached(b"container", Self::key, |bytes| {
                 assert_eq!(bytes, b"container");
                 translate()
@@ -1937,7 +2132,9 @@ mod tests {
         let wave64 = || key(2, false);
         let wave32 = || key(2, true);
         for existing in [previous(), wave64()] {
-            cache.test_cached(b"container", || existing, |_| Ok(shader())).unwrap();
+            cache
+                .test_cached(b"container", || existing, |_| Ok(shader()))
+                .unwrap();
         }
         assert_eq!(cache.test_probe(wave32), None);
         let refused = cache.test_cached(b"container", wave32, |_| Err("lane pairs refused".into()));
@@ -1972,7 +2169,10 @@ mod tests {
             assert_eq!(fixture.load(|| Ok(shader())).unwrap(), shader());
             assert_eq!(std::fs::read(&fixture.path).unwrap(), clean);
             assert_eq!(cache.test_probe(Fixture::key), Some(shader().dxil));
-            assert_eq!(fixture.load(|| panic!("expected warm hit")).unwrap(), shader());
+            assert_eq!(
+                fixture.load(|| panic!("expected warm hit")).unwrap(),
+                shader()
+            );
         }
         assert_eq!(cache.misses.load(Ordering::Relaxed), 4);
         assert_eq!(cache.hits.load(Ordering::Relaxed), 3);
@@ -1984,7 +2184,16 @@ mod tests {
         let fixture = Fixture::new("swapped");
         let cache = &fixture.cache;
         let disk = &cache.disk.get().unwrap().cache;
-        let quad = || cache_key(variant_id(Variant::Quad), &[3; 32], true, false, &[7; 32], b"container");
+        let quad = || {
+            cache_key(
+                variant_id(Variant::Quad),
+                &[3; 32],
+                true,
+                false,
+                &[7; 32],
+                b"container",
+            )
+        };
         let mut masked = shader();
         masked.dxil[0] ^= 1;
         let base_bytes = encode(&Fixture::key(), &shader());
@@ -1996,7 +2205,9 @@ mod tests {
         assert_eq!(cache.test_probe(Fixture::key), None);
         assert_eq!(cache.test_probe(quad), None);
         assert_eq!(fixture.load(|| Ok(shader())).unwrap(), shader());
-        let rebuilt = cache.test_cached(b"container", quad, |_| Ok(masked.clone())).unwrap();
+        let rebuilt = cache
+            .test_cached(b"container", quad, |_| Ok(masked.clone()))
+            .unwrap();
         assert_eq!(rebuilt, masked);
         assert_eq!(cache.test_probe(Fixture::key), Some(shader().dxil));
         assert_eq!(cache.test_probe(quad), Some(masked.dxil));
@@ -2030,7 +2241,9 @@ mod tests {
         assert_eq!(fixture.failures(), 1);
         assert_eq!(fixture.cache.test_probe(Fixture::key), None);
         assert_eq!(
-            fixture.load(|| Err("validation failed".into())).unwrap_err(),
+            fixture
+                .load(|| Err("validation failed".into()))
+                .unwrap_err(),
             "validation failed"
         );
         assert_eq!(std::fs::read(shard).unwrap(), b"blocked");
@@ -2060,10 +2273,16 @@ mod tests {
         corrupt.pop();
         std::fs::create_dir_all(fixture.path.parent().unwrap()).unwrap();
         std::fs::write(&fixture.path, &corrupt).unwrap();
-        assert_eq!(fixture.load(|| Err("bad shader".into())).unwrap_err(), "bad shader");
+        assert_eq!(
+            fixture.load(|| Err("bad shader".into())).unwrap_err(),
+            "bad shader"
+        );
         assert_eq!(std::fs::read(&fixture.path).unwrap(), corrupt);
         assert_eq!(fixture.load(|| Ok(shader())).unwrap(), shader());
-        assert_eq!(fixture.load(|| panic!("expected repair")).unwrap(), shader());
+        assert_eq!(
+            fixture.load(|| panic!("expected repair")).unwrap(),
+            shader()
+        );
     }
 
     #[test]
@@ -2094,8 +2313,20 @@ mod tests {
         assert_eq!(postfx_key([7; 32], none), [7; 32]);
         assert_eq!(postfx_key([0; 32], none), [0; 32]);
         let keys = [
-            postfx_key([7; 32], Strips { vignette: true, ..none }),
-            postfx_key([7; 32], Strips { gradient: true, ..none }),
+            postfx_key(
+                [7; 32],
+                Strips {
+                    vignette: true,
+                    ..none
+                },
+            ),
+            postfx_key(
+                [7; 32],
+                Strips {
+                    gradient: true,
+                    ..none
+                },
+            ),
             postfx_key([7; 32], Strips { dof: true, ..none }),
             postfx_key(
                 [7; 32],
@@ -2127,7 +2358,16 @@ mod tests {
             assert!(keys[n + 1..].iter().all(|other| other != key));
         }
         // And of the rules too.
-        assert_ne!(postfx_key([8; 32], Strips { vignette: true, ..none }), keys[0]);
+        assert_ne!(
+            postfx_key(
+                [8; 32],
+                Strips {
+                    vignette: true,
+                    ..none
+                }
+            ),
+            keys[0]
+        );
     }
 
     #[test]
@@ -2136,9 +2376,24 @@ mod tests {
         // Every effect kept, as by default: nothing is left out.
         assert_eq!(strips_of(true, true, true, true), none);
         assert!(!strips_of(true, true, true, true).any());
-        assert_eq!(strips_of(false, true, true, true), Strips { dof: true, ..none });
-        assert_eq!(strips_of(true, false, true, true), Strips { vignette: true, ..none });
-        assert_eq!(strips_of(true, true, false, true), Strips { gradient: true, ..none });
+        assert_eq!(
+            strips_of(false, true, true, true),
+            Strips { dof: true, ..none }
+        );
+        assert_eq!(
+            strips_of(true, false, true, true),
+            Strips {
+                vignette: true,
+                ..none
+            }
+        );
+        assert_eq!(
+            strips_of(true, true, false, true),
+            Strips {
+                gradient: true,
+                ..none
+            }
+        );
         assert_eq!(
             strips_of(true, true, true, false),
             Strips {
@@ -2169,8 +2424,14 @@ mod tests {
             reads_group_id: true,
             vertex_outputs: vec![MeshOutput {
                 name: "SV_Position".to_owned(),
-                index: 0, kind: 3, comp: 9, interp: 0,
-                row: Some(0), col: 0, cols: 4, dword_offset: 0,
+                index: 0,
+                kind: 3,
+                comp: 9,
+                interp: 0,
+                row: Some(0),
+                col: 0,
+                cols: 4,
+                dword_offset: 0,
             }],
             prim_outputs: Vec::new(),
         });
@@ -2181,7 +2442,12 @@ mod tests {
         let native = shader();
         let native_body = encode_body(&native);
         assert_eq!(&native_body[..4], MAGIC);
-        assert!(decode(&key, &bind_body(&key, native_body)).unwrap().mesh_emu.is_none());
+        assert!(
+            decode(&key, &bind_body(&key, native_body))
+                .unwrap()
+                .mesh_emu
+                .is_none()
+        );
     }
 
     #[test]
@@ -2189,7 +2455,13 @@ mod tests {
         let mut s = shader();
         s.promoted_cbvs = vec![(128, 0, 2), (129, 1, 5)];
         s.promoted_srvs = vec![(160, 0, 3, 256)];
-        s.promoted_table_srvs = vec![(0, 0, 1, 2), (1, 0, 2, 11), (2, 1, 0, 2), (3, 1, 1, 7), (5, 1, 4, 2)];
+        s.promoted_table_srvs = vec![
+            (0, 0, 1, 2),
+            (1, 0, 2, 11),
+            (2, 1, 0, 2),
+            (3, 1, 1, 7),
+            (5, 1, 4, 2),
+        ];
         s.promoted_bundle = 3;
         s.promoted_samplers = vec![(0, 2, 1, 4), (4, 2, 8, 2)];
         s.promoted_table_uavs = vec![(0, 1, 10, 11), (1, 1, 11, 2)];
@@ -2275,7 +2547,13 @@ mod tests {
     fn source_basis_when_no_profile_matches() {
         let (s, t) = matched_fixture();
         let check = |settings: &emit::EffectiveSettings, eligible| {
-            matching_profile(Some(&t), key::SOURCES_DIGEST, settings, &s.signature, eligible)
+            matching_profile(
+                Some(&t),
+                key::SOURCES_DIGEST,
+                settings,
+                &s.signature,
+                eligible,
+            )
         };
         assert_eq!(check(&s.settings, false), None);
         for n in [0, 32, 128] {
@@ -2310,8 +2588,14 @@ mod tests {
             basis(&s, Some(&t), b"container", Variant::Quad, plain),
             KeyBasis::Source
         );
-        assert_eq!(basis(&s, Some(&t), b"unknown", Variant::Base, plain), KeyBasis::Source);
-        assert_eq!(basis(&s, None, b"container", Variant::Base, plain), KeyBasis::Source);
+        assert_eq!(
+            basis(&s, Some(&t), b"unknown", Variant::Base, plain),
+            KeyBasis::Source
+        );
+        assert_eq!(
+            basis(&s, None, b"container", Variant::Base, plain),
+            KeyBasis::Source
+        );
         s.ready = false;
         assert_eq!(
             basis(&s, Some(&t), b"container", Variant::Base, plain),
@@ -2362,7 +2646,10 @@ mod tests {
     #[test]
     fn output_and_source_key_spaces_are_disjoint() {
         assert_ne!(Fixture::key(), out([3; 16], 10, Variant::Base));
-        assert_ne!(out([3; 16], 10, Variant::Quad), out([3; 16], 10, Variant::Base));
+        assert_ne!(
+            out([3; 16], 10, Variant::Quad),
+            out([3; 16], 10, Variant::Base)
+        );
     }
 
     #[test]
@@ -2437,8 +2724,10 @@ mod tests {
         let disk = &f.cache.disk.get().unwrap().cache;
         let mut forged = shader();
         forged.dxil.push(1);
-        disk.store(&lookup.key, &encode(&lookup.key, &forged)).unwrap();
-        disk.store(&lookup.source, &encode(&lookup.source, &forged)).unwrap();
+        disk.store(&lookup.key, &encode(&lookup.key, &forged))
+            .unwrap();
+        disk.store(&lookup.source, &encode(&lookup.source, &forged))
+            .unwrap();
         assert!(f.cache.cached_dxil(|| lookup.clone()).is_none());
         assert_eq!(f.cache.misses.load(Ordering::Relaxed), 0);
         let mut calls = 0;
@@ -2466,11 +2755,24 @@ mod tests {
         let f = Fixture::new("mismatch");
         let lookup = verified(&f, 99);
         f.cache
-            .cached(b"container", Variant::Base, || lookup.clone(), |_| Ok(shader()))
+            .cached(
+                b"container",
+                Variant::Base,
+                || lookup.clone(),
+                |_| Ok(shader()),
+            )
             .unwrap();
         assert!(!lookup.allowed());
         assert_eq!(f.cache.test_probe(Fixture::key), Some(shader().dxil));
-        assert!(!f.cache.disk.get().unwrap().cache.path_for(&lookup.key).exists());
+        assert!(
+            !f.cache
+                .disk
+                .get()
+                .unwrap()
+                .cache
+                .path_for(&lookup.key)
+                .exists()
+        );
         let other = Fixture::new("error");
         let expected = verified(&other, 99);
         assert!(
@@ -2537,7 +2839,8 @@ mod tests {
             let f = Fixture::new(case);
             let lookup = verified(&f, body_digest(&shader));
             let disk = &f.cache.disk.get().unwrap().cache;
-            disk.store(&lookup.key, &encode(&lookup.key, &shader)).unwrap();
+            disk.store(&lookup.key, &encode(&lookup.key, &shader))
+                .unwrap();
             for _ in 0..n {
                 f.cache
                     .cached(&container, Variant::Base, || lookup.clone(), |_| panic!())
@@ -2563,12 +2866,18 @@ mod tests {
                 cmd.env_remove(name);
             }
             let child = cmd
-                .args(["--exact", "shader_cache::tests::pre_init_key_recomputed_after_init"])
+                .args([
+                    "--exact",
+                    "shader_cache::tests::pre_init_key_recomputed_after_init",
+                ])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
             let stdout = String::from_utf8_lossy(&child.stdout);
-            assert!(child.status.success() && stdout.contains("1 passed"), "{stdout}");
+            assert!(
+                child.status.success() && stdout.contains("1 passed"),
+                "{stdout}"
+            );
             return;
         }
         let early = build();
@@ -2622,7 +2931,8 @@ mod tests {
         let disk = &f.cache.disk.get().unwrap().cache;
         assert!(!disk.path_for(&lookup.key).exists());
         assert_eq!(f.cache.test_probe(Fixture::key), Some(shader().dxil));
-        disk.store(&lookup.key, &encode(&lookup.key, &shader())).unwrap();
+        disk.store(&lookup.key, &encode(&lookup.key, &shader()))
+            .unwrap();
         assert!(f.cache.cached_dxil(|| lookup.clone()).is_none());
     }
 
@@ -2631,7 +2941,8 @@ mod tests {
         let f = Fixture::new("stale");
         let mut lookup = verified(&f, body_digest(&shader()));
         let disk = &f.cache.disk.get().unwrap().cache;
-        disk.store(&lookup.key, &encode(&lookup.key, &shader())).unwrap();
+        disk.store(&lookup.key, &encode(&lookup.key, &shader()))
+            .unwrap();
         assert_eq!(f.cache.test_probe(Fixture::key), None);
         lookup.generation = lookup.generation.wrapping_add(1);
         assert_eq!(f.cache.cached_dxil(|| lookup.clone()), None);

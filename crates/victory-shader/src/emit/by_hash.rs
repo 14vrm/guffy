@@ -143,15 +143,26 @@ pub(super) fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     code_rules_for_key(len, fnv, super::host_uses_wave32(), clean_miss)
 }
 
-fn code_rules_for_key(len: usize, fnv: u64, wave32: bool, clean_miss: bool) -> impl Iterator<Item = &'static Code> {
-    code_rules_with(len, fnv, sun_tile_pack).chain(water_tap_rules(len, fnv, water_taps_enabled))
+fn code_rules_for_key(
+    len: usize,
+    fnv: u64,
+    wave32: bool,
+    clean_miss: bool,
+) -> impl Iterator<Item = &'static Code> {
+    code_rules_with(len, fnv, sun_tile_pack)
+        .chain(water_tap_rules(len, fnv, water_taps_enabled))
         .filter(move |r| r.len == len && r.fnv == fnv)
         .filter(move |r| r.every_host || wave32)
         .filter(move |r| r.fnv != PHONE_LUX_FNV || clean_miss)
 }
 
 fn code_rules_for(len: usize, fnv: u64) -> impl Iterator<Item = &'static Code> {
-    code_rules_for_key(len, fnv, super::host_uses_wave32(), fnv == PHONE_LUX_FNV && super::sites::missed())
+    code_rules_for_key(
+        len,
+        fnv,
+        super::host_uses_wave32(),
+        fnv == PHONE_LUX_FNV && super::sites::missed(),
+    )
 }
 
 fn code_rules_with(
@@ -163,9 +174,7 @@ fn code_rules_with(
     let sun = SUN_TILE_PACK
         .iter()
         .filter(move |r| matches(r) && sun_pack());
-    CODE.iter()
-        .filter(matches)
-        .chain(sun)
+    CODE.iter().filter(matches).chain(sun)
 }
 
 /// Apply the active rules to the program's GFX10 code as stored.
@@ -196,7 +205,10 @@ pub fn code_key(bytes: &[u8]) -> u64 {
 const LDS_BYTES: &[(usize, u64, u32)] = include!("by_hash/lds_bytes.rs");
 
 fn lds_rule(len: usize, fnv: u64) -> Option<u32> {
-    LDS_BYTES.iter().find(|e| e.0 == len && e.1 == fnv).map(|e| e.2)
+    LDS_BYTES
+        .iter()
+        .find(|e| e.0 == len && e.1 == fnv)
+        .map(|e| e.2)
 }
 
 /// Only hash candidates. This runs once per lowering attempt, on the original code.
@@ -522,7 +534,11 @@ fn parse_profile_spec(spec: &str) -> EnvProfiles {
             }
         }
     }
-    EnvProfiles { map, wildcard, file_digest: None }
+    EnvProfiles {
+        map,
+        wildcard,
+        file_digest: None,
+    }
 }
 
 fn env_profiles() -> &'static EnvProfiles {
@@ -807,8 +823,12 @@ fn classifier_defaults_follow_the_adapter() {
 }
 
 fn classifier_flags(hash: u64, enabled: bool) -> Option<(u8, u32)> {
-    (enabled && matches!(hash, 0x9991e29feaa26e3e | 0x67353810417f6c19 | 0x4e9b58cc637d9272))
-        .then_some((4, 480))
+    (enabled
+        && matches!(
+            hash,
+            0x9991e29feaa26e3e | 0x67353810417f6c19 | 0x4e9b58cc637d9272
+        ))
+    .then_some((4, 480))
 }
 
 #[test]
@@ -925,8 +945,10 @@ pub(super) fn rule(c: &Container) -> Option<Rule> {
 }
 
 fn rule_of(h: u64) -> Option<Rule> {
-    if matches!(h, 0x922e1d0ee1e19a85 | 0xbe6ce5d849d51127 | 0x2620_6188_6907_2a85)
-        && !crate::paired_shadows()
+    if matches!(
+        h,
+        0x922e1d0ee1e19a85 | 0xbe6ce5d849d51127 | 0x2620_6188_6907_2a85
+    ) && !crate::paired_shadows()
     {
         return (h == 0x2620_6188_6907_2a85).then_some(Rule::WaveWide);
     }
@@ -938,8 +960,7 @@ fn rule_of(h: u64) -> Option<Rule> {
 // taps' ray-ID check. These are byte offsets in this exact program.
 const WATER_RESOLVE: u64 = 0x9a33_a94e_2820_9a2f;
 const WATER_FALLBACK_LOADS: &[usize] = &[
-    0x12244, 0x12294, 0x122d0, 0x12314, 0x1236c,
-    0x1246c, 0x124bc, 0x124f8, 0x1253c, 0x12594,
+    0x12244, 0x12294, 0x122d0, 0x12314, 0x1236c, 0x1246c, 0x124bc, 0x124f8, 0x1253c, 0x12594,
 ];
 // (root table slot, dword in the table), as returned by Lower::table_place.
 const WATER_RADIANCE: (u8, u32) = (1, 13 * 8);
@@ -1010,7 +1031,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     // [`TABLE`], by the code's key
     let r = rules(&c);
     if r != Rules::default() {
-        let Rules { swizzle_exec, unread } = r;
+        let Rules {
+            swizzle_exec,
+            unread,
+        } = r;
         f.u64(2);
         f.bool(swizzle_exec);
         f.list(unread, |f, u| {
@@ -1037,8 +1061,17 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let l = lowering_of(h);
     if l != Lowering::default() {
         let Lowering {
-            alike, halves, batch, counted, chosen_samplers, own_barriers, ordered_views, exchanged_adds,
-            bounded_scalar_reads, rounded_points, uint_buffer,
+            alike,
+            halves,
+            batch,
+            counted,
+            chosen_samplers,
+            own_barriers,
+            ordered_views,
+            exchanged_adds,
+            bounded_scalar_reads,
+            rounded_points,
+            uint_buffer,
         } = l;
         f.u64(4);
         for on in [alike, halves, batch, counted, chosen_samplers] {
@@ -1091,7 +1124,11 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         f.u64(13);
         any = true;
     }
-    if any { *f.0.finalize().as_bytes() } else { NO_RULES }
+    if any {
+        *f.0.finalize().as_bytes()
+    } else {
+        NO_RULES
+    }
 }
 
 fn feed_code(f: &mut Feed, len: usize, fnv: u64) -> bool {
@@ -1108,7 +1145,14 @@ fn feed_code(f: &mut Feed, len: usize, fnv: u64) -> bool {
 fn feed_replacements(f: &mut Feed, rules: impl Iterator<Item = &'static Code>) -> bool {
     let mut any = false;
     for rule in rules {
-        let Code { len, fnv, from, to, words, every_host } = rule;
+        let Code {
+            len,
+            fnv,
+            from,
+            to,
+            words,
+            every_host,
+        } = rule;
         f.u64(1);
         f.usize(*len);
         f.u64(*fnv);
@@ -1231,9 +1275,18 @@ mod water_fallback_tests {
         for wrong in [
             UsedResource { slot: 2, ..id },
             UsedResource { user_data: 5, ..id },
-            UsedResource { table_offset_dwords: 56, ..id },
-            UsedResource { root: RootType::Descriptor, ..id },
-            UsedResource { kind: ResourceType::Uav, ..id },
+            UsedResource {
+                table_offset_dwords: 56,
+                ..id
+            },
+            UsedResource {
+                root: RootType::Descriptor,
+                ..id
+            },
+            UsedResource {
+                kind: ResourceType::Uav,
+                ..id
+            },
             UsedResource { dwords: 4, ..id },
         ] {
             assert_eq!(water_ray_view(color, 4, &[wrong]), None);
@@ -1288,25 +1341,52 @@ mod loops_open_tests {
     #[test]
     fn phone_lux_only_on_clean_miss_path() {
         for host in [false, true] {
-            assert_eq!(code_rules_for_key(7040, PHONE_LUX_FNV, host, false).count(), 0);
-            assert_eq!(code_rules_for_key(7040, PHONE_LUX_FNV, host, true).count(), 3);
-            assert_eq!(code_rules_for_key(7036, PHONE_LUX_FNV, host, true).count(), 0);
+            assert_eq!(
+                code_rules_for_key(7040, PHONE_LUX_FNV, host, false).count(),
+                0
+            );
+            assert_eq!(
+                code_rules_for_key(7040, PHONE_LUX_FNV, host, true).count(),
+                3
+            );
+            assert_eq!(
+                code_rules_for_key(7036, PHONE_LUX_FNV, host, true).count(),
+                0
+            );
         }
         let rules: Vec<_> = code_rules_for_key(7040, PHONE_LUX_FNV, true, true).collect();
-        assert_eq!(rules.iter().map(|r| (r.from, r.to)).collect::<Vec<_>>(),
-                   [(0x1638, 0x166c), (0x172c, 0x1734), (0x176c, 0x1798)]);
+        assert_eq!(
+            rules.iter().map(|r| (r.from, r.to)).collect::<Vec<_>>(),
+            [(0x1638, 0x166c), (0x172c, 0x1734), (0x176c, 0x1798)]
+        );
         for r in &rules {
             assert_eq!((r.to - r.from) / 4, r.words.len());
-            let bytes: Vec<_> = r.words.iter().copied().chain([0xbf81_0000]).flat_map(u32::to_le_bytes).collect();
+            let bytes: Vec<_> = r
+                .words
+                .iter()
+                .copied()
+                .chain([0xbf81_0000])
+                .flat_map(u32::to_le_bytes)
+                .collect();
             let decoded = crate::gfx10::decode(&bytes).unwrap();
             assert_eq!(decoded.last().unwrap().offset, r.to - r.from);
         }
         let scalar = &rules[0].words[4..10];
         assert_eq!(scalar, &rules[2].words[1..7]);
-        assert_eq!(scalar, &[0x8186_ff06, 0x4140_0000, 0x8406_8006,
-                            0x8306_ff06, 0x0100_0000, 0x8006_0607]);
+        assert_eq!(
+            scalar,
+            &[
+                0x8186_ff06,
+                0x4140_0000,
+                0x8406_8006,
+                0x8306_ff06,
+                0x0100_0000,
+                0x8006_0607
+            ]
+        );
         let factor = |lux: f32| {
-            let delta = (lux.to_bits() as i32).wrapping_sub(scalar[1] as i32)
+            let delta = (lux.to_bits() as i32)
+                .wrapping_sub(scalar[1] as i32)
                 .clamp(0, scalar[4] as i32) as u32;
             f32::from_bits(lux.recip().to_bits() + delta)
         };
@@ -1358,7 +1438,10 @@ mod loops_open_tests {
     #[test]
     fn bounded_scalar_reads_name_the_decoration_blur_only() {
         for h in [0xfd67_a8f1_ed9d_bd52, 0x99c7_7b68_6a2d_332c] {
-            let on = Lowering { bounded_scalar_reads: true, ..Lowering::default() };
+            let on = Lowering {
+                bounded_scalar_reads: true,
+                ..Lowering::default()
+            };
             assert_eq!(lowering_of(h), on, "{h:016x}");
         }
         assert!(!lowering_of(0xfd67_a8f1_ed9d_bd53).bounded_scalar_reads);
@@ -1373,11 +1456,19 @@ mod tiled_shadow_tests {
     #[test]
     fn tiled_shadows_keep_distinct_routes_and_guarded_fallbacks() {
         let paired = [
-            0xab5455fc6abb804f, 0x31d703207b51549a, 0x1d44a723bdebbf27,
-            0x65de113e23fa4fdd, 0x466ec41d3f9d24c0, 0x56f3bf2d9388e5a7,
-            0x240cb516c1af0bc3, 0xb4b0427232707598, 0xabd7a22106898c66,
-            0xd7db57731ada919b, 0x804b342cb4b9d1e9, // existing MiscCB route
-            0x922e1d0ee1e19a85, 0xbe6ce5d849d51127, // two #432 routes, paired by default
+            0xab5455fc6abb804f,
+            0x31d703207b51549a,
+            0x1d44a723bdebbf27,
+            0x65de113e23fa4fdd,
+            0x466ec41d3f9d24c0,
+            0x56f3bf2d9388e5a7,
+            0x240cb516c1af0bc3,
+            0xb4b0427232707598,
+            0xabd7a22106898c66,
+            0xd7db57731ada919b,
+            0x804b342cb4b9d1e9, // existing MiscCB route
+            0x922e1d0ee1e19a85,
+            0xbe6ce5d849d51127, // two #432 routes, paired by default
         ];
         for h in paired {
             assert_eq!(super::rule_of(h), Some(super::Rule::LanePairs), "{h:016x}");
@@ -1389,8 +1480,13 @@ mod tiled_shadow_tests {
             "constant-cost RT local shadow classifier paired by default"
         );
         // The four other #432 routes, plus the translated fallback for plain Cascades.
-        for h in [0xf133e35efed2a48a, 0x20b78ee12ecdb57d, 0xce79e9eba7ae0348,
-                  0xfa0bd10a35bfef3c, 0x191ecaed66eea3b1] {
+        for h in [
+            0xf133e35efed2a48a,
+            0x20b78ee12ecdb57d,
+            0xce79e9eba7ae0348,
+            0xfa0bd10a35bfef3c,
+            0x191ecaed66eea3b1,
+        ] {
             assert_eq!(super::rule_of(h), None, "{h:016x}");
             assert!(stripped_gone_of(h), "missing guarded form: {h:016x}");
         }
@@ -1399,7 +1495,8 @@ mod tiled_shadow_tests {
     #[test]
     fn parses_profile_specs() {
         use super::{OptProfile, parse_profile_spec};
-        let spec = "# comment\n922e1d0ee1e19a85=BalancedSinkRemat\n0xbba90b2f00000001 = agg, *=Standard\n";
+        let spec =
+            "# comment\n922e1d0ee1e19a85=BalancedSinkRemat\n0xbba90b2f00000001 = agg, *=Standard\n";
         let parsed = parse_profile_spec(spec);
         assert_eq!(
             parsed.map.get(&0x922e1d0ee1e19a85),

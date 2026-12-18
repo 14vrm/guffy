@@ -8,7 +8,11 @@ fn warp_capture_defaults_off_and_requires_a_usable_backend() {
     assert!(!wants_inputs());
     assert_eq!(backend_blocker(false, false), Some(WarpState::MissingDll));
     assert_eq!(backend_blocker(true, true), Some(WarpState::NgxFailed));
-    assert_eq!(backend_blocker(true, false), None, "allow the first lazy initialization");
+    assert_eq!(
+        backend_blocker(true, false),
+        None,
+        "allow the first lazy initialization"
+    );
 }
 
 #[test]
@@ -31,8 +35,20 @@ fn recorded_margin_never_initializes_main_even_when_evaluation_fails() {
     }
 
     // Margin disabled itself. The next frame takes the same path as pad=0.
-    assert!(evaluate_with_fallback(None, &mut main, &failed, || Some(1), |n| *n == 1));
-    assert!(evaluate_with_fallback(None, &mut main, &failed, || panic!("reinit"), |n| *n == 1));
+    assert!(evaluate_with_fallback(
+        None,
+        &mut main,
+        &failed,
+        || Some(1),
+        |n| *n == 1
+    ));
+    assert!(evaluate_with_fallback(
+        None,
+        &mut main,
+        &failed,
+        || panic!("reinit"),
+        |n| *n == 1
+    ));
 }
 
 #[test]
@@ -64,8 +80,17 @@ fn missing_dll_and_sticky_ngx_failures_block_both_paths() {
             |_| false,
         ));
         assert_eq!(main.is_some(), allocated);
-        assert_eq!(backend_blocker(true, failed.load(Ordering::Relaxed)), Some(WarpState::NgxFailed));
-        assert!(!evaluate_with_fallback(None, &mut main, &failed, || panic!("retry"), |_| panic!("retry")));
+        assert_eq!(
+            backend_blocker(true, failed.load(Ordering::Relaxed)),
+            Some(WarpState::NgxFailed)
+        );
+        assert!(!evaluate_with_fallback(
+            None,
+            &mut main,
+            &failed,
+            || panic!("retry"),
+            |_| panic!("retry")
+        ));
     }
 }
 
@@ -102,7 +127,10 @@ const POSE_FRAME_S: f64 = 0.02;
 /// The integrated stick units of holding `(rx, ry)` for `seconds`.
 fn held(rx: f32, ry: f32, seconds: f64) -> [i64; 2] {
     let (sx, sy) = stick_curve(rx, ry);
-    [(sx * seconds * STICK_SCALE).round() as i64, (sy * seconds * STICK_SCALE).round() as i64]
+    [
+        (sx * seconds * STICK_SCALE).round() as i64,
+        (sy * seconds * STICK_SCALE).round() as i64,
+    ]
 }
 
 // Start with a level, stationary view, a calibrated mouse and a stick held at
@@ -156,10 +184,18 @@ fn pitch_scales_the_predicted_stick_pitch_before_smoothing() {
     let half = predict(Some("0.5"));
     let flat = predict(Some("0"));
     assert!(full.trusted && !full.calibrating);
-    assert!(full.raw[0] > 0.001 && full.raw[1] < -0.0005, "{:?}", full.raw);
+    assert!(
+        full.raw[0] > 0.001 && full.raw[1] < -0.0005,
+        "{:?}",
+        full.raw
+    );
     assert_eq!(half.raw[1], full.raw[1] * 0.5);
     assert_eq!(flat.raw, [full.raw[0], 0.0]);
-    assert_eq!(predict(None).raw, flat.raw, "level stick prediction by default");
+    assert_eq!(
+        predict(None).raw,
+        flat.raw,
+        "level stick prediction by default"
+    );
     assert!(flat.turn[0] > 0.0 && flat.turn[1] == 0.0);
     assert!(full.turn[1] < half.turn[1] && half.turn[1] < 0.0);
 }
@@ -252,9 +288,20 @@ impl Pan {
         let mut t = PoseTracker::new(CameraTuning::parse(None, None));
         let view = test_view([0.0, 0.0, 1.5], 0.0, 0.0);
         let now = 100_000_000;
-        let c = ConsumedInput { first: true, frame_ns: now, stick_ts: now, ..Default::default() };
+        let c = ConsumedInput {
+            first: true,
+            frame_ns: now,
+            stick_ts: now,
+            ..Default::default()
+        };
         t.predict(&view, c, now + WARP_NS, 0, false);
-        Self { t, view, now, acc: [0; 2], frame_ns }
+        Self {
+            t,
+            view,
+            now,
+            acc: [0; 2],
+            frame_ns,
+        }
     }
 
     /// One frame: the stick held at `rx` through it (polled 8 times), the title
@@ -306,7 +353,9 @@ fn pad_frame(t: &mut PoseTracker, frame_ms: u64, rate: f64) -> Prediction {
         ..t.consumed
     };
     let view = match t.prev_view.zip(t.prev_consumed) {
-        Some((view, p)) => build_target_view(&view, rate * (c.frame_ns - p.frame_ns) as f64 * 1e-9, 0.0),
+        Some((view, p)) => {
+            build_target_view(&view, rate * (c.frame_ns - p.frame_ns) as f64 * 1e-9, 0.0)
+        }
         None => test_view([0.0; 3], 0.0, 0.0),
     };
     t.predict(&view, c, c.frame_ns + 2 * MS, 0, false)
@@ -329,7 +378,11 @@ fn two_and_three_polls_give_the_same_mean_and_camera_rate() {
         assert!((t.stick_mean[0] - expected).abs() < 0.0001);
         assert!((t.frame_s - 0.020).abs() < 1e-10);
         assert!((t.cam_rate[0] - 1.0).abs() < 1e-5);
-        assert!((pred.raw[0] - t.span).abs() < 0.00001, "frame {n}: {:?}", pred.raw);
+        assert!(
+            (pred.raw[0] - t.span).abs() < 0.00001,
+            "frame {n}: {:?}",
+            pred.raw
+        );
     }
     // Eight valid polls can span a slow frame longer than the per-poll limit.
     for _ in 0..8 {
@@ -446,11 +499,18 @@ fn steady_stick_pans_stay_trusted_and_lead_by_the_camera_rate() {
             let pred = pan.frame(rx, rate);
             assert!(pred.trusted && !pred.calibrating, "frame {n} at {rate}");
             if n >= 2 {
-                assert!(pred.turn[0] > 0.0, "warp dropped out on frame {n} at {rate}");
+                assert!(
+                    pred.turn[0] > 0.0,
+                    "warp dropped out on frame {n} at {rate}"
+                );
             }
             if n >= 20 {
                 let want = rate * WARP_NS as f64 * 1e-9;
-                assert!((pred.raw[0] - want).abs() < 0.1 * want, "frame {n}: {} vs {want}", pred.raw[0]);
+                assert!(
+                    (pred.raw[0] - want).abs() < 0.1 * want,
+                    "frame {n}: {} vs {want}",
+                    pred.raw[0]
+                );
                 assert_eq!(pred.raw[1], 0.0);
             }
         }
@@ -468,7 +528,11 @@ fn an_eased_stick_ramp_leads_smoothly_without_dropouts() {
         let rate = top * t * t * (3.0 - 2.0 * t);
         let pred = pan.frame(0.8, rate);
         assert!(pred.trusted && !pred.calibrating, "frame {n}");
-        assert!(pred.raw[0] >= last - 1e-12, "frame {n}: {} after {last}", pred.raw[0]);
+        assert!(
+            pred.raw[0] >= last - 1e-12,
+            "frame {n}: {} after {last}",
+            pred.raw[0]
+        );
         if rate > deg(5.0) {
             assert!(pred.turn[0] > 0.0, "frame {n}");
         }
@@ -489,7 +553,11 @@ fn releasing_or_reversing_the_stick_stops_the_lead_at_once() {
         // The title camera still turns on this frame; the stick no longer does.
         let after = pan.frame_then(0.8, deg(60.0), live);
         assert_eq!(after.raw, [0.0; 2], "live {live}");
-        assert!(after.turn[0].abs() <= 0.12 * before.turn[0] + 1e-12, "live {live}: {:?}", after.turn);
+        assert!(
+            after.turn[0].abs() <= 0.12 * before.turn[0] + 1e-12,
+            "live {live}: {:?}",
+            after.turn
+        );
         assert!(after.trusted && !after.calibrating);
     }
     // Released for a whole frame: the mean is zero.
@@ -510,8 +578,16 @@ fn full_frame_stick_reversal_never_warps_in_the_old_direction() {
         pan.frame(0.8, deg(60.0));
     }
     let reversed = pan.frame(-0.8, deg(-60.0));
-    assert!(reversed.raw[0] < 0.0, "expected leftward lead at 60 FPS, got {:?}", reversed.raw);
-    assert!(pan.t.cam_rate[0] < 0.0, "cam_rate stayed positive at 60 FPS: {}", pan.t.cam_rate[0]);
+    assert!(
+        reversed.raw[0] < 0.0,
+        "expected leftward lead at 60 FPS, got {:?}",
+        reversed.raw
+    );
+    assert!(
+        pan.t.cam_rate[0] < 0.0,
+        "cam_rate stayed positive at 60 FPS: {}",
+        pan.t.cam_rate[0]
+    );
 
     // Consecutive inertial reversal frames at 60 FPS: stick reverses to -0.8 while
     // camera inertia still carries +20 deg/s then +10 deg/s before reversing to -30 deg/s.
@@ -520,11 +596,23 @@ fn full_frame_stick_reversal_never_warps_in_the_old_direction() {
         pan.frame(0.8, deg(60.0));
     }
     let inertial_1 = pan.frame(-0.8, deg(20.0));
-    assert_eq!(inertial_1.raw, [0.0; 2], "inertial frame 1 leaked old direction: {:?}", inertial_1.raw);
+    assert_eq!(
+        inertial_1.raw, [0.0; 2],
+        "inertial frame 1 leaked old direction: {:?}",
+        inertial_1.raw
+    );
     let inertial_2 = pan.frame(-0.8, deg(10.0));
-    assert_eq!(inertial_2.raw, [0.0; 2], "inertial frame 2 leaked old direction: {:?}", inertial_2.raw);
+    assert_eq!(
+        inertial_2.raw, [0.0; 2],
+        "inertial frame 2 leaked old direction: {:?}",
+        inertial_2.raw
+    );
     let turned = pan.frame(-0.8, deg(-30.0));
-    assert!(turned.raw[0] < 0.0, "expected leftward lead once camera reversed, got {:?}", turned.raw);
+    assert!(
+        turned.raw[0] < 0.0,
+        "expected leftward lead once camera reversed, got {:?}",
+        turned.raw
+    );
 }
 
 #[test]
@@ -536,16 +624,31 @@ fn mouse_delay_cutoff_and_reset_clear_mouse_rate_history() {
         t.mouse_yaw.measure(10.0, 0.01);
     }
     let v0 = test_view([0.0; 3], 0.0, 0.0);
-    let prev = ConsumedInput { first: true, frame_ns: 70_000_000, mouse_ts: 70_000_000, mouse_x: 0, ..Default::default() };
+    let prev = ConsumedInput {
+        first: true,
+        frame_ns: 70_000_000,
+        mouse_ts: 70_000_000,
+        mouse_x: 0,
+        ..Default::default()
+    };
     t.predict(&v0, prev, prev.frame_ns, 0, false);
-    let c = ConsumedInput { frame_ns: 100_000_000, mouse_ts: 100_000_000, mouse_x: 0, ..prev };
+    let c = ConsumedInput {
+        frame_ns: 100_000_000,
+        mouse_ts: 100_000_000,
+        mouse_x: 0,
+        ..prev
+    };
     t.consumed = c;
     // All reports arrive between 92 ms and 104 ms, strictly inside a 20 ms delay at now=106 ms (cutoff=86 ms).
     for step in 1..=4u64 {
         t.push_mouse(92_000_000 + step * 3_000_000, (step * 10) as i64, 0);
     }
     let delayed = t.predict(&v0, c, 106_000_000, 20_000_000, false);
-    assert_eq!(delayed.raw, [0.0; 2], "undelayed mouse_rate bypassed delay: {:?}", delayed.raw);
+    assert_eq!(
+        delayed.raw, [0.0; 2],
+        "undelayed mouse_rate bypassed delay: {:?}",
+        delayed.raw
+    );
 
     // Resetting prediction clears mouse_history so pre-cut reports never leak into mouse_rate.
     let (mut t, _, _) = mouse_pan();
@@ -581,7 +684,10 @@ fn a_missed_present_restarts_the_camera_rate_from_the_next_frames() {
     }
     assert!(pan.t.cam_rate[0] > deg(50.0));
     pan.t.missed_present();
-    assert_eq!((pan.t.cam_rate, pan.t.cam_rate_ns, pan.t.stick_mean), ([0.0; 2], 0, [0.0; 2]));
+    assert_eq!(
+        (pan.t.cam_rate, pan.t.cam_rate_ns, pan.t.stick_mean),
+        ([0.0; 2], 0, [0.0; 2])
+    );
     assert_eq!((pan.t.frame_s, pan.t.span), (0.0, 0.0));
     // The first frame after the miss has no previous camera to measure from.
     let first = pan.frame(0.8, deg(10.0));
@@ -589,7 +695,11 @@ fn a_missed_present_restarts_the_camera_rate_from_the_next_frames() {
     assert_eq!(pan.t.cam_rate, [0.0; 2]);
     // The next adopts the measured rate outright instead of easing from 60.
     pan.frame(0.8, deg(10.0));
-    assert!((pan.t.cam_rate[0] - deg(10.0)).abs() < 1e-9, "{}", pan.t.cam_rate[0]);
+    assert!(
+        (pan.t.cam_rate[0] - deg(10.0)).abs() < 1e-9,
+        "{}",
+        pan.t.cam_rate[0]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -606,9 +716,20 @@ fn mouse_pan() -> (PoseTracker, View, ConsumedInput) {
     for ts in 1..=25u64 {
         t.push_mouse(ts * 4_000_000, ts as i64, 0);
     }
-    let prev = ConsumedInput { first: true, frame_ns: 70_000_000, mouse_ts: 70_000_000, mouse_x: 17, ..Default::default() };
+    let prev = ConsumedInput {
+        first: true,
+        frame_ns: 70_000_000,
+        mouse_ts: 70_000_000,
+        mouse_x: 17,
+        ..Default::default()
+    };
     t.predict(&v0, prev, prev.frame_ns, 0, false);
-    let c = ConsumedInput { frame_ns: 100_000_000, mouse_ts: 100_000_000, mouse_x: 25, ..prev };
+    let c = ConsumedInput {
+        frame_ns: 100_000_000,
+        mouse_ts: 100_000_000,
+        mouse_x: 25,
+        ..prev
+    };
     // The camera turned by the counts consumed over the frame.
     let view = build_target_view(&v0, 0.001 * 8.0, 0.0);
     t.consumed = c;
@@ -623,14 +744,23 @@ fn a_slow_mouse_pan_leads_by_its_rate_and_a_flick_by_its_counts() {
     let slow = t.predict(&view, c, 106_000_000, 0, false);
     let rate = t.mouse_yaw.weighted_scale() * 16.0 / 0.064;
     assert!(slow.trusted && !slow.calibrating);
-    assert!((slow.raw[0] - rate * 0.006).abs() < 1e-9, "{} vs {}", slow.raw[0], rate * 0.006);
+    assert!(
+        (slow.raw[0] - rate * 0.006).abs() < 1e-9,
+        "{} vs {}",
+        slow.raw[0],
+        rate * 0.006
+    );
 
     // A flick: forty counts since the snapshot are the turn itself.
     let (mut t, view, c) = mouse_pan();
     t.push_mouse(104_000_000, 65, 0);
     let flick = t.predict(&view, c, 106_000_000, 0, false);
     let exact = t.mouse_yaw.weighted_scale() * 40.0;
-    assert!((flick.raw[0] - exact).abs() < 1e-9, "{} vs {exact}", flick.raw[0]);
+    assert!(
+        (flick.raw[0] - exact).abs() < 1e-9,
+        "{} vs {exact}",
+        flick.raw[0]
+    );
 
     // Stopped: no report for 20 ms, one count left. Nothing is predicted.
     let (mut t, view, c) = mouse_pan();
@@ -643,13 +773,23 @@ fn a_slow_mouse_pan_leads_by_its_rate_and_a_flick_by_its_counts() {
 fn an_uncalibrated_mouse_reports_calibrating_only_once_it_moved() {
     let mut t = PoseTracker::new(CameraTuning::parse(None, None));
     let v = test_view([0.0; 3], 0.0, 0.0);
-    let c0 = ConsumedInput { first: true, frame_ns: 10_000_000, ..Default::default() };
+    let c0 = ConsumedInput {
+        first: true,
+        frame_ns: 10_000_000,
+        ..Default::default()
+    };
     t.predict(&v, c0, c0.frame_ns, 0, false);
-    let c1 = ConsumedInput { frame_ns: 30_000_000, ..c0 };
+    let c1 = ConsumedInput {
+        frame_ns: 30_000_000,
+        ..c0
+    };
     let idle = t.predict(&v, c1, 31_000_000, 0, false);
     assert!(!idle.trusted && !idle.calibrating);
     t.push_mouse(32_000_000, 3, 0);
-    let c2 = ConsumedInput { frame_ns: 50_000_000, ..c0 };
+    let c2 = ConsumedInput {
+        frame_ns: 50_000_000,
+        ..c0
+    };
     let moved = t.predict(&v, c2, 51_000_000, 0, false);
     assert!(!moved.trusted && moved.calibrating);
 }

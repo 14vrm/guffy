@@ -34,9 +34,16 @@ macro_rules! once {
 fn alias_direct_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        let on = !std::env::var("VICTORY_ALIAS_DIRECT")
-            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"));
-        tracing::info!(on, "alias copies: direct texture-to-texture CopyResource (VICTORY_ALIAS_DIRECT)");
+        let on = !std::env::var("VICTORY_ALIAS_DIRECT").is_ok_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "off" | "false"
+            )
+        });
+        tracing::info!(
+            on,
+            "alias copies: direct texture-to-texture CopyResource (VICTORY_ALIAS_DIRECT)"
+        );
         on
     })
 }
@@ -154,8 +161,12 @@ struct Through {
     )>,
 }
 
-fn through_fits(cached_written: &D3D12_RESOURCE_DESC, cached_read: &D3D12_RESOURCE_DESC,
-    written: &D3D12_RESOURCE_DESC, read: &D3D12_RESOURCE_DESC) -> bool {
+fn through_fits(
+    cached_written: &D3D12_RESOURCE_DESC,
+    cached_read: &D3D12_RESOURCE_DESC,
+    written: &D3D12_RESOURCE_DESC,
+    read: &D3D12_RESOURCE_DESC,
+) -> bool {
     cached_written == written && cached_read == read
 }
 
@@ -199,11 +210,13 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
     let Some(host) = host() else { return false };
     let (of_from, of_to) = unsafe { (from.GetDesc(), to.GetDesc()) };
     let (plan, rebuilt) = {
-        let mut map = THROUGH[alias_shard(placed as usize)].lock().unwrap_or_else(|e| e.into_inner());
+        let mut map = THROUGH[alias_shard(placed as usize)]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let map = map.get_or_insert_with(HashMap::new);
         match map.get(&(placed as usize)).filter(|p| match p.as_ref() {
-            AliasPlan::Direct(a,b) => through_fits(a,b,&of_from,&of_to),
-            AliasPlan::Through(t) => through_fits(&t.written,&t.read,&of_from,&of_to),
+            AliasPlan::Direct(a, b) => through_fits(a, b, &of_from, &of_to),
+            AliasPlan::Through(t) => through_fits(&t.written, &t.read, &of_from, &of_to),
         }) {
             Some(plan) => (plan.clone(), false),
             None => {
@@ -234,8 +247,9 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                     if parts == 0 || parts > ALIAS_PARTS || parts != count(&of_to) {
                         return false;
                     }
-                    let mut rows = [(); 2]
-                        .map(|()| vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); parts as usize]);
+                    let mut rows = [(); 2].map(|()| {
+                        vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); parts as usize]
+                    });
                     let mut bytes = [0u64; 2];
                     // SAFETY: plain queries; the out pointers are ours and
                     // hold `parts` layouts each.
@@ -270,7 +284,8 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                     if bytes[0] == 0 || bytes[0] != bytes[1] || !alike {
                         return false;
                     }
-                    let Some(buffer) = host.uav_buffer(crate::hostmem::Pool::Textures, bytes[0]) else {
+                    let Some(buffer) = host.uav_buffer(crate::hostmem::Pool::Textures, bytes[0])
+                    else {
                         return false;
                     };
                     crate::host::name(&buffer, || {
@@ -309,7 +324,8 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
     // a layout shaders read it in, which holds a copy's read
     // (`crate::barriers`); the view's own texture is one the title does
     // not track, in the common layout, which holds the copy's write.
-    let written = crate::resource::host_side(source).is_some_and(|(copy, _)| list.uses(source, &copy, COPY_SOURCE));
+    let written = crate::resource::host_side(source)
+        .is_some_and(|(copy, _)| list.uses(source, &copy, COPY_SOURCE));
     if !first && !written && !rebuilt {
         return true;
     }
@@ -384,7 +400,11 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                 crate::host::heap_kind(&through.buffer),
                 side(to),
                 through.parts.len(),
-                if first { "the list's first read of the view" } else { "the source was used another way since the last copy" }
+                if first {
+                    "the list's first read of the view"
+                } else {
+                    "the source was used another way since the last copy"
+                }
             ),
         );
     }
@@ -419,13 +439,27 @@ pub(crate) fn host_written(resource: This) {
     // the title reads that memory through ([`placed_in_host_written`]).
     if new && let Some((at, desc)) = crate::resource::texture_memory(resource) {
         // SAFETY: 56 bytes in the description's layout.
-        let words = unsafe { std::ptr::from_ref(&desc).cast::<[u32; 14]>().read_unaligned() };
+        let words = unsafe {
+            std::ptr::from_ref(&desc)
+                .cast::<[u32; 14]>()
+                .read_unaligned()
+        };
         let bytes = crate::resource::placed_bytes(&words).unwrap_or(0);
         if !at.is_null() && bytes > 0 {
             HOST_WRITTEN_AT
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .insert(at as u64, (bytes, words[4], words[6], words[7], words[8], resource as usize));
+                .insert(
+                    at as u64,
+                    (
+                        bytes,
+                        words[4],
+                        words[6],
+                        words[7],
+                        words[8],
+                        resource as usize,
+                    ),
+                );
         }
     }
 }
@@ -491,11 +525,19 @@ fn forget_written_at(
 /// The title released a resource.
 pub(crate) fn forget(resource: usize, written_at: Option<u64>) {
     if let Some(address) = written_at {
-        forget_written_at(&mut HOST_WRITTEN_AT.lock().unwrap_or_else(|e| e.into_inner()), address, resource);
+        forget_written_at(
+            &mut HOST_WRITTEN_AT.lock().unwrap_or_else(|e| e.into_inner()),
+            address,
+            resource,
+        );
     }
     let removed = {
-        let mut through = THROUGH[alias_shard(resource)].lock().unwrap_or_else(|e| e.into_inner());
-        through.as_mut().and_then(|through| through.remove(&resource))
+        let mut through = THROUGH[alias_shard(resource)]
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        through
+            .as_mut()
+            .and_then(|through| through.remove(&resource))
     };
     drop(removed);
 }
@@ -504,7 +546,8 @@ pub(crate) fn forget(resource: usize, written_at: Option<u64>) {
 /// the title fills whose host copy no statement fed and no list wrote
 /// ([`used`]).
 #[cfg(feature = "diagnostics")]
-static UNFED: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+static UNFED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
 /// Diagnostics: a use of title texture `resource`, one the title fills
 /// ([`title_written`]): a table's read, a copy's source, the upscaler's
@@ -524,7 +567,9 @@ pub(crate) fn used(resource: This) {
         n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     static SEEN: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let Some((memory, desc)) = crate::resource::texture_memory(resource) else { return };
+    let Some((memory, desc)) = crate::resource::texture_memory(resource) else {
+        return;
+    };
     let (width, height, slices, levels, format) = desc.brief();
     let shape = format!("{width}x{height}x{slices}, {levels} levels, format {format}");
     {
@@ -578,15 +623,28 @@ pub(crate) struct Part {
 /// `tiled` (its memory from the start, at least as far as the levels named
 /// reach) into upload memory at `data`. False if one could not be detiled
 /// (said once).
-pub(crate) fn detile_into(layout: &victory_formats::texture::Layout, tiled: &[u8], data: *mut u8, parts: &[Part]) -> bool {
+pub(crate) fn detile_into(
+    layout: &victory_formats::texture::Layout,
+    tiled: &[u8],
+    data: *mut u8,
+    parts: &[Part],
+) -> bool {
     let _zone = victory_tracy::zone!("texture: detile");
     for p in parts {
         let f = p.footprint.Footprint;
         let pitch = f.RowPitch as usize;
         let len = pitch * p.rows as usize * f.Depth as usize;
         // SAFETY: the caller's upload memory holds every part's footprint.
-        let linear = unsafe { std::slice::from_raw_parts_mut(data.add(p.footprint.Offset as usize), len) };
-        if let Err(e) = layout.detile(tiled, p.mip, p.slice, linear, pitch, pitch * p.rows as usize) {
+        let linear =
+            unsafe { std::slice::from_raw_parts_mut(data.add(p.footprint.Offset as usize), len) };
+        if let Err(e) = layout.detile(
+            tiled,
+            p.mip,
+            p.slice,
+            linear,
+            pitch,
+            pitch * p.rows as usize,
+        ) {
             once!(?e, mip = p.mip, slice = p.slice, desc = ?layout.desc, "texture of a title event not detiled");
             return false;
         }
@@ -621,7 +679,9 @@ pub(crate) fn committed(at: *const u8, len: usize) -> bool {
 /// A page that is committed and may not be read counts as not there, which
 /// is what the callers ask for: they read or write the memory next.
 fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
-    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     const KERNEL_PAGE: usize = 4096;
     let (first, last) = (at / KERNEL_PAGE, at.saturating_add(len - 1) / KERNEL_PAGE);
@@ -666,7 +726,9 @@ fn readable(at: usize, len: usize, all: bool) -> (usize, usize) {
 /// answer is none without a look at the pages between (two queries).
 /// (Every build: `VICTORY_FILLED_LEVELS`, `crate::texevents`.)
 pub(crate) fn mapped_bytes(at: *const u8, len: usize) -> u64 {
-    use windows_sys::Win32::System::ProcessStatus::{K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION};
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32QueryWorkingSetEx, PSAPI_WORKING_SET_EX_INFORMATION,
+    };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
     if len == 0 {
         return 0;
@@ -731,8 +793,15 @@ mod alias_layout_tests {
     fn alias_layouts_rebuild_on_shape_change() {
         let a = D3D12_RESOURCE_DESC {
             Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: 256, Height: 256, DepthOrArraySize: 2, MipLevels: 2,
-            Format: DXGI_FORMAT_R32_UINT, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Width: 256,
+            Height: 256,
+            DepthOrArraySize: 2,
+            MipLevels: 2,
+            Format: DXGI_FORMAT_R32_UINT,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             ..Default::default()
         };
         let mut b = a;

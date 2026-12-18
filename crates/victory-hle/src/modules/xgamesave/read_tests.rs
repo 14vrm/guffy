@@ -204,7 +204,10 @@ fn failed_batch_leaves_the_output_untouched_and_reports_async_failure_on_complet
     assert_eq!(bytes, [0xcc; 64]);
 
     let mut block = async_tests::block();
-    assert_eq!(read_async(null(), &slot, names.as_ptr(), count, &mut block), S_OK);
+    assert_eq!(
+        read_async(null(), &slot, names.as_ptr(), count, &mut block),
+        S_OK
+    );
     assert_eq!(xasync::XAsyncGetStatus(&mut block, false), BLOB_NOT_FOUND);
     assert_eq!(
         read_result(null(), &mut block, bytes.len(), out, &mut count),

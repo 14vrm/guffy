@@ -5,7 +5,10 @@ fn sparse_ranks_match_original_search_including_duplicates() {
     for heaps in [vec![], vec![7], vec![9, 3, 7, 3], (0..64).rev().collect()] {
         let ranks = sparse_ranks(&heaps);
         for heap in 0..70 {
-            assert_eq!(ranks.get(&heap).copied(), heaps.iter().position(|&h| h == heap));
+            assert_eq!(
+                ranks.get(&heap).copied(),
+                heaps.iter().position(|&h| h == heap)
+            );
         }
     }
 }

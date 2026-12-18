@@ -56,8 +56,9 @@ pub(super) fn for_index(index: V, per_lane: bool) -> bool {
         return per_lane;
     }
     static POLICY: OnceLock<Policy> = OnceLock::new();
-    let policy = POLICY
-        .get_or_init(|| Policy::parse(&std::env::var("VICTORY_HEAP_NONUNIFORM").unwrap_or_default()));
+    let policy = POLICY.get_or_init(|| {
+        Policy::parse(&std::env::var("VICTORY_HEAP_NONUNIFORM").unwrap_or_default())
+    });
     policy.applies(
         by_hash::current_hash(),
         lower::host_is_amd(),

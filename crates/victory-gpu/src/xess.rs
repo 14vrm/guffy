@@ -230,7 +230,9 @@ fn negate_jitter() -> bool {
     *NEGATE.get_or_init(|| std::env::var("VICTORY_XESS_JITTER").as_deref() == Ok("negate"))
 }
 
-pub fn loaded() -> bool { API.get().is_some() }
+pub fn loaded() -> bool {
+    API.get().is_some()
+}
 
 fn disable(why: &str) {
     crate::dlss::missing(crate::dlss::XESS, why);
@@ -419,7 +421,10 @@ impl Context {
         if succeeded || !DISABLED.load(Relaxed) {
             let mut failures = self.failures.lock().unwrap_or_else(|e| e.into_inner());
             if failures.record(crate::frame::current(), succeeded) {
-                tracing::error!(reason, "XeSS: repeated dispatch refusals; switching to the existing upscaler fallback at frame reset");
+                tracing::error!(
+                    reason,
+                    "XeSS: repeated dispatch refusals; switching to the existing upscaler fallback at frame reset"
+                );
                 disable(reason);
             }
         }
@@ -429,7 +434,12 @@ impl Context {
 impl Context {
     pub(crate) fn skipped(&self) {
         if let Some(runtime) = &self.runtime {
-            runtime.state.lock().unwrap_or_else(|e| e.into_inner()).history.invalidate();
+            runtime
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .history
+                .invalidate();
         }
         SKIPPED.fetch_add(1, Relaxed);
     }
@@ -671,7 +681,8 @@ pub(crate) fn dispatch(
                     return Err("XeSS prebuilt pipeline flags mismatch");
                 }
             } else {
-                let built = unsafe { (api.build)(runtime.handle, std::ptr::null_mut(), true, flags) };
+                let built =
+                    unsafe { (api.build)(runtime.handle, std::ptr::null_mut(), true, flags) };
                 if built < SUCCESS {
                     s.failed = true;
                     once_failed("building pipelines", built);
@@ -749,7 +760,11 @@ pub(crate) fn dispatch(
         }
         s.velocity_scale = scale;
     }
-    let multiplier = if d.pre_exposure.is_finite() && d.pre_exposure > 0.0 { 1.0 / d.pre_exposure } else { 1.0 };
+    let multiplier = if d.pre_exposure.is_finite() && d.pre_exposure > 0.0 {
+        1.0 / d.pre_exposure
+    } else {
+        1.0
+    };
     let multiplier = if multiplier.is_finite() && multiplier > 0.0 {
         multiplier
     } else {
@@ -765,7 +780,11 @@ pub(crate) fn dispatch(
         }
         s.exposure_multiplier = multiplier;
     }
-    let jitter = if negate_jitter() { [-d.jitter[0], -d.jitter[1]] } else { d.jitter };
+    let jitter = if negate_jitter() {
+        [-d.jitter[0], -d.jitter[1]]
+    } else {
+        d.jitter
+    };
     let exposure_texture = if flags & EXPOSURE_SCALE_TEXTURE != 0 {
         match exposure {
             Some(e) => e.as_raw(),
@@ -814,7 +833,12 @@ pub(crate) fn dispatch(
     let result = unsafe { (api.execute)(runtime.handle, list.list.as_raw(), &params) };
     s.history
         .record(d.render, d.upscale, frame, result >= SUCCESS);
-    if result < SUCCESS && matches!(result, -1 | -2 | -3 | -5 | -6 | -8 | -10 | -11 | -12 | -1000) {
+    if result < SUCCESS
+        && matches!(
+            result,
+            -1 | -2 | -3 | -5 | -6 | -8 | -10 | -11 | -12 | -1000
+        )
+    {
         s.failed = true;
         disable("XeSS runtime execution failed");
     }

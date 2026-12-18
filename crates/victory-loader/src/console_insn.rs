@@ -743,7 +743,10 @@ fn writable_end(at: u64) -> Option<u64> {
     let info = query(at)?;
     let protect = info.Protect & !(PAGE_NOCACHE | PAGE_WRITECOMBINE);
     if info.State != MEM_COMMIT
-        || !matches!(protect, PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY)
+        || !matches!(
+            protect,
+            PAGE_READWRITE | PAGE_EXECUTE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_WRITECOPY
+        )
     {
         return None;
     }
@@ -1007,7 +1010,11 @@ fn build_zero_loop_thunk(
     let jnz_disp_at = code.len() - 1;
 
     if let Some(stats_off) = stats_page_offset {
-        emit_lock_inc_rip(&mut code, thunk_offset, stats_off + THUNK_ALIGNED_HITS_OFFSET);
+        emit_lock_inc_rip(
+            &mut code,
+            thunk_offset,
+            stats_off + THUNK_ALIGNED_HITS_OFFSET,
+        );
     }
 
     let aligned_start = code.len();
@@ -1209,7 +1216,12 @@ mod clzero_patch_tests {
         // Initialize the backing before the first access to the private view.
         let (shared, copy) = unsafe {
             let handle = CreateFileMappingW(
-                INVALID_HANDLE_VALUE, std::ptr::null(), PAGE_READWRITE, 0, 4096, std::ptr::null(),
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE,
+                0,
+                4096,
+                std::ptr::null(),
             );
             assert!(!handle.is_null());
             let shared = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, 4096);
@@ -1284,7 +1296,12 @@ mod clzero_patch_tests {
                     .position(|w| w == [0x0F, 0x01, 0xFC])
                     .expect("cold unaligned clzero loop present");
                 let d = classify(&bytes[clzero_pos..], 0x1000 + clzero_pos as u64);
-                assert_eq!(d.op, Some(Op::ZeroLoop { limit: usize::from(reg) }));
+                assert_eq!(
+                    d.op,
+                    Some(Op::ZeroLoop {
+                        limit: usize::from(reg)
+                    })
+                );
             }
         }
     }
@@ -1292,10 +1309,7 @@ mod clzero_patch_tests {
     #[test]
     fn find_and_patch_zero_loops_rewrites_matching_site_and_skips_clzerod() {
         let loop_bytes: [u8; 12] = [
-            0x0F, 0x01, 0xFC,
-            0x48, 0x83, 0xC0, 0x40,
-            0x48, 0x39, 0xD0,
-            0x72, 0xF4,
+            0x0F, 0x01, 0xFC, 0x48, 0x83, 0xC0, 0x40, 0x48, 0x39, 0xD0, 0x72, 0xF4,
         ];
         let mut buf = vec![0x90u8; 64];
         buf[4] = 0x67;
@@ -1311,7 +1325,10 @@ mod clzero_patch_tests {
         assert_eq!(count, 1);
         assert_eq!(buf[24], 0xE8);
         let expected_rel = (thunks + 2 * ZERO_THUNK_SIZE) as i64 - (at + 24 + 5) as i64;
-        assert_eq!(&buf[25..29], &i32::try_from(expected_rel).unwrap().to_le_bytes());
+        assert_eq!(
+            &buf[25..29],
+            &i32::try_from(expected_rel).unwrap().to_le_bytes()
+        );
         assert_eq!(&buf[29..36], &[0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00]);
         assert_eq!(&buf[5..17], &loop_bytes);
     }
@@ -1323,7 +1340,12 @@ mod clzero_patch_tests {
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, VirtualAlloc, VirtualFree,
         };
         let page = unsafe {
-            VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+            VirtualAlloc(
+                std::ptr::null(),
+                4096,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
         } as *mut u8;
         assert!(!page.is_null());
         let base = emit_zero_thunks(page, false).unwrap();
@@ -1365,7 +1387,12 @@ mod clzero_patch_tests {
             MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, VirtualAlloc, VirtualFree,
         };
         let page = unsafe {
-            VirtualAlloc(std::ptr::null(), 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+            VirtualAlloc(
+                std::ptr::null(),
+                4096,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
         } as *mut u8;
         assert!(!page.is_null());
         let base = emit_zero_thunks(page, false).unwrap();
@@ -1376,9 +1403,8 @@ mod clzero_patch_tests {
 
         for &reg in &[2u8, 9, 12, 15] {
             let thunk_start = base + usize::from(reg) * ZERO_THUNK_SIZE;
-            let thunk_bytes = unsafe {
-                std::slice::from_raw_parts(thunk_start as *const u8, ZERO_THUNK_SIZE)
-            };
+            let thunk_bytes =
+                unsafe { std::slice::from_raw_parts(thunk_start as *const u8, ZERO_THUNK_SIZE) };
             let clzero_off = thunk_bytes
                 .windows(3)
                 .position(|w| w == [0x0F, 0x01, 0xFC])

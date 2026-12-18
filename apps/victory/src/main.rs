@@ -5,6 +5,8 @@ include!("windows.rs");
 
 #[cfg(not(windows))]
 fn main() -> std::process::ExitCode {
-    eprintln!("Cross-build victory for x86_64-pc-windows-msvc and run it with Proton. See README.md.");
+    eprintln!(
+        "Cross-build victory for x86_64-pc-windows-msvc and run it with Proton. See README.md."
+    );
     std::process::ExitCode::FAILURE
 }

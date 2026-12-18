@@ -211,8 +211,12 @@ pub const SWITCHES: &[&str] = &[
 pub(crate) fn paired_shadows() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| {
-        !std::env::var("VICTORY_PAIRED_SHADOWS")
-            .is_ok_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+        !std::env::var("VICTORY_PAIRED_SHADOWS").is_ok_and(|s| {
+            matches!(
+                s.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "off"
+            )
+        })
     })
 }
 

@@ -56,8 +56,8 @@ impl Mode {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "0" | "off" | "false" | "no" | "disabled" | "default" => Some(Self::Off),
-            "1" | "on" | "true" | "yes" | "enabled" | "auto" | "nvidia" | "reflex2" | "reflex 2"
-            | "latewarp" | "ngx" => Some(Self::On),
+            "1" | "on" | "true" | "yes" | "enabled" | "auto" | "nvidia" | "reflex2"
+            | "reflex 2" | "latewarp" | "ngx" => Some(Self::On),
             _ => None,
         }
     }
@@ -95,7 +95,10 @@ impl CameraTuning {
                 .filter(|v| v.is_finite())
                 .map_or(0.0, |v| v.clamp(0.0, 1.0))
         }
-        Self { orbit: fraction(orbit), stick_pitch: fraction(stick_pitch) }
+        Self {
+            orbit: fraction(orbit),
+            stick_pitch: fraction(stick_pitch),
+        }
     }
 }
 
@@ -225,7 +228,9 @@ fn backend_blocker(dll_present: bool, failed: bool) -> Option<WarpState> {
 
 /// The reason with the conditions that hold regardless of the last frame.
 fn current_state() -> WarpState {
-    if let Some(reason) = backend_blocker(latewarp_dll().is_some(), NGX_FAILED.load(Ordering::Relaxed)) {
+    if let Some(reason) =
+        backend_blocker(latewarp_dll().is_some(), NGX_FAILED.load(Ordering::Relaxed))
+    {
         return reason;
     }
     if crate::xefg::presents() {
@@ -268,7 +273,10 @@ pub fn init_from_env() {
 
 fn camera_tuning() -> &'static CameraTuning {
     ENV_INIT.get_or_init(|| {
-        TRACE.store(std::env::var("VICTORY_FRAME_WARP_TRACE").as_deref() == Ok("1"), Ordering::Relaxed);
+        TRACE.store(
+            std::env::var("VICTORY_FRAME_WARP_TRACE").as_deref() == Ok("1"),
+            Ordering::Relaxed,
+        );
         let with_fg = std::env::var("VICTORY_FRAME_WARP_WITH_FG").ok();
         WITH_FG.store(switch(with_fg.as_deref(), true), Ordering::Relaxed);
         if let Ok(v) = std::env::var("VICTORY_FRAME_WARP_MAX_DEG")
@@ -336,7 +344,8 @@ pub fn active() -> bool {
 /// Whether `dlssfg::dispatched` should capture depth + camera inputs for Frame Warp.
 #[inline]
 pub(crate) fn wants_inputs() -> bool {
-    active() && backend_blocker(latewarp_dll().is_some(), NGX_FAILED.load(Ordering::Relaxed)).is_none()
+    active()
+        && backend_blocker(latewarp_dll().is_some(), NGX_FAILED.load(Ordering::Relaxed)).is_none()
 }
 
 /// Whether Frame Warp should also warp the HUDless frame when DLSS FG / MFG is on.
@@ -364,7 +373,11 @@ impl WarpPath {
     }
 
     fn radius(self, radius: f64) -> f64 {
-        if self == Self::RotationField { 0.0 } else { radius }
+        if self == Self::RotationField {
+            0.0
+        } else {
+            radius
+        }
     }
 }
 
@@ -380,7 +393,12 @@ pub(crate) fn generation_path(refused: bool) -> Option<WarpPath> {
 /// depth and motion vectors.
 fn fg_field() -> bool {
     static FIELD: OnceLock<bool> = OnceLock::new();
-    *FIELD.get_or_init(|| switch(std::env::var("VICTORY_FRAME_WARP_FG_FIELD").ok().as_deref(), true))
+    *FIELD.get_or_init(|| {
+        switch(
+            std::env::var("VICTORY_FRAME_WARP_FG_FIELD").ok().as_deref(),
+            true,
+        )
+    })
 }
 
 /// Default mirrored margin per edge, in output pixels.
@@ -428,13 +446,21 @@ impl OverlayStats {
     /// The F10 status line.
     fn status(&self) -> String {
         match self.state {
-            WarpState::MissingDll => "nvngx_latewarp.dll missing (Launcher -> Get Runtimes or copy to dlss/)".to_owned(),
-            WarpState::NgxFailed => "NVIDIA Reflex 2 unavailable: NGX feature 15 failed (see log)".to_owned(),
+            WarpState::MissingDll => {
+                "nvngx_latewarp.dll missing (Launcher -> Get Runtimes or copy to dlss/)".to_owned()
+            }
+            WarpState::NgxFailed => {
+                "NVIDIA Reflex 2 unavailable: NGX feature 15 failed (see log)".to_owned()
+            }
             WarpState::BlockedByFg if !self.with_fg => {
                 "Paused: frame generation is on and VICTORY_FRAME_WARP_WITH_FG=0".to_owned()
             }
-            WarpState::BlockedByFg => "Paused: FSR/XeSS frame generation (use DLSS or turn it off)".to_owned(),
-            WarpState::FieldRefused => "Paused: DLSS-G refused the distortion field (until resize)".to_owned(),
+            WarpState::BlockedByFg => {
+                "Paused: FSR/XeSS frame generation (use DLSS or turn it off)".to_owned()
+            }
+            WarpState::FieldRefused => {
+                "Paused: DLSS-G refused the distortion field (until resize)".to_owned()
+            }
             WarpState::Stretched => "Paused: picture stretched to the window".to_owned(),
             WarpState::CalibratingMouse => "NVIDIA Reflex 2 (calibrating mouse...)".to_owned(),
             WarpState::Ready => "NVIDIA Reflex 2 ready (warps while the camera turns)".to_owned(),
@@ -640,7 +666,11 @@ impl AxisCalibrator {
     #[inline]
     #[cfg(test)]
     pub(crate) fn per_unit(&self) -> f64 {
-        if self.is_trusted() { self.per_unit } else { 0.0 }
+        if self.is_trusted() {
+            self.per_unit
+        } else {
+            0.0
+        }
     }
 
     fn reset(&mut self) {
@@ -648,7 +678,9 @@ impl AxisCalibrator {
     }
 
     fn observe_mouse(&mut self, delta: f64, angle: f64, scale: f64, old: f64) {
-        if (delta != 0.0 || self.known) && scale.is_finite() && scale.abs() >= self.min_abs_per_unit
+        if (delta != 0.0 || self.known)
+            && scale.is_finite()
+            && scale.abs() >= self.min_abs_per_unit
             && (!self.known || (scale - old).abs() > 0.04 * old.abs())
         {
             self.reset();
@@ -660,7 +692,9 @@ impl AxisCalibrator {
     }
 
     fn weighted_scale(&self) -> f64 {
-        if !self.known { return 0.0; }
+        if !self.known {
+            return 0.0;
+        }
         self.per_unit * self.eased
     }
 
@@ -714,7 +748,10 @@ impl AxisCalibrator {
         if middle.abs() >= self.min_abs_per_unit && agree * 10 >= self.count * 6 {
             // A smoothed camera can lag input by several frames. Do not let
             // that transient reverse a known mouse axis or amplify it wildly.
-            if self.known && self.min_delta >= 1.0 && !(0.15..=3.0).contains(&(middle / self.per_unit)) {
+            if self.known
+                && self.min_delta >= 1.0
+                && !(0.15..=3.0).contains(&(middle / self.per_unit))
+            {
                 return;
             }
             self.per_unit = middle;
@@ -808,7 +845,9 @@ impl PoseTracker {
     }
 
     fn live_mouse_at(&self, target: u64, base: ConsumedInput) -> (i64, i64) {
-        self.mouse_history.iter().rev()
+        self.mouse_history
+            .iter()
+            .rev()
             .find(|s| s.ts_ns <= target && s.ts_ns > base.mouse_ts)
             .map_or((base.mouse_x, base.mouse_y), |s| (s.x, s.y))
     }
@@ -860,7 +899,11 @@ impl PoseTracker {
     /// slow pan (a count every few milliseconds) reads as evenly as a fast one.
     /// `None` once the reports have stopped (adapted from tomk134/vodka-fw Build 21).
     fn mouse_rate(&self, cutoff: u64) -> Option<[f64; 2]> {
-        let mut iter = self.mouse_history.iter().rev().skip_while(|s| s.ts_ns > cutoff);
+        let mut iter = self
+            .mouse_history
+            .iter()
+            .rev()
+            .skip_while(|s| s.ts_ns > cutoff);
         let last = iter.next()?;
         let gap = cutoff.saturating_sub(last.ts_ns);
         if gap >= 80_000_000 {
@@ -892,7 +935,8 @@ impl PoseTracker {
         if counts == [0.0; 2] {
             return None;
         }
-        let seconds = span.max(cutoff.saturating_sub(first.ts_ns).saturating_sub(2_000_000)) as f64 * 1e-9;
+        let seconds =
+            span.max(cutoff.saturating_sub(first.ts_ns).saturating_sub(2_000_000)) as f64 * 1e-9;
         Some([
             self.mouse_yaw.weighted_scale() * counts[0] / seconds,
             self.mouse_pitch.weighted_scale() * counts[1] / seconds,
@@ -914,7 +958,11 @@ impl PoseTracker {
         }
         let (sx, sy) = stick_curve(self.stick_rx, self.stick_ry);
         let held = |now: f64, mean: f64| {
-            if mean.abs() < 0.02 || now * mean <= 0.0 { 0.0 } else { (now / mean).min(1.25) }
+            if mean.abs() < 0.02 || now * mean <= 0.0 {
+                0.0
+            } else {
+                (now / mean).min(1.25)
+            }
         };
         let rate = [
             self.cam_rate[0] * held(sx, self.stick_mean[0]),
@@ -931,46 +979,81 @@ impl PoseTracker {
         self.reset_prediction();
     }
 
-    fn predict(&mut self, view: &View, c: ConsumedInput, now: u64, delay: u64, reset: bool) -> Prediction {
+    fn predict(
+        &mut self,
+        view: &View,
+        c: ConsumedInput,
+        now: u64,
+        delay: u64,
+        reset: bool,
+    ) -> Prediction {
         let prev = self.prev_view.zip(self.prev_consumed);
         self.prev_view = Some(*view);
         self.prev_consumed = Some(c);
-        let Some((v, p)) = prev else { return Prediction::default() };
+        let Some((v, p)) = prev else {
+            return Prediction::default();
+        };
         let (yaw, pitch, jump) = observed_camera_delta(&v, view);
         let dt = c.frame_ns.saturating_sub(p.frame_ns);
-        if reset || !c.compatible(p) || dt == 0 || dt > 120_000_000
-            || yaw.hypot(pitch) > 0.61 || jump > 6.0 || (v.fov - view.fov).abs() > 0.12
+        if reset
+            || !c.compatible(p)
+            || dt == 0
+            || dt > 120_000_000
+            || yaw.hypot(pitch) > 0.61
+            || jump > 6.0
+            || (v.fov - view.fov).abs() > 0.12
             || dot3(axis(&v, 1), axis(view, 1)) < 0.9
         {
             self.reset_prediction();
             return Prediction::default();
         }
-        let mouse = [(c.mouse_x - p.mouse_x) as f64, (c.mouse_y - p.mouse_y) as f64];
-        let stick = [(c.stick_x - p.stick_x) as f64 / STICK_SCALE, (c.stick_y - p.stick_y) as f64 / STICK_SCALE];
+        let mouse = [
+            (c.mouse_x - p.mouse_x) as f64,
+            (c.mouse_y - p.mouse_y) as f64,
+        ];
+        let stick = [
+            (c.stick_x - p.stick_x) as f64 / STICK_SCALE,
+            (c.stick_y - p.stick_y) as f64 / STICK_SCALE,
+        ];
         let observed = [yaw, pitch];
         let error = [yaw - self.correction[0], pitch - self.correction[1]];
         if stick == [0.0; 2] {
-            self.mouse_yaw.observe_mouse(mouse[0], yaw, c.scale[0], p.scale[0]);
-            self.mouse_pitch.observe_mouse(mouse[1], pitch, c.scale[1], p.scale[1]);
+            self.mouse_yaw
+                .observe_mouse(mouse[0], yaw, c.scale[0], p.scale[0]);
+            self.mouse_pitch
+                .observe_mouse(mouse[1], pitch, c.scale[1], p.scale[1]);
         }
         // The title camera's own turn rate. A slow pan is smoothed over about a
         // quarter second and a fast turn over about a frame: a rate's
         // unevenness is all there is to see on a slow pan, while a fast
         // turn's start and stop must be followed.
         let seconds = dt as f64 * 1e-9;
-        self.frame_s = if self.frame_s == 0.0 { seconds } else { self.frame_s + (seconds - self.frame_s) * 0.1 };
+        self.frame_s = if self.frame_s == 0.0 {
+            seconds
+        } else {
+            self.frame_s + (seconds - self.frame_s) * 0.1
+        };
         let frame_s = self.frame_s.max(1e-4);
         let seen = [yaw / frame_s, pitch / frame_s];
         let fresh = self.cam_rate_ns != 0 && now.saturating_sub(self.cam_rate_ns) < 150_000_000;
-        let speed = seen[0].hypot(seen[1]).max(self.cam_rate[0].hypot(self.cam_rate[1])).to_degrees();
+        let speed = seen[0]
+            .hypot(seen[1])
+            .max(self.cam_rate[0].hypot(self.cam_rate[1]))
+            .to_degrees();
         let quick = ((speed - 4.0) / 36.0).clamp(0.0, 1.0);
-        let follow = if fresh { 1.0 - (-seconds / (0.27 - 0.233 * quick)).exp() } else { 1.0 };
+        let follow = if fresh {
+            1.0 - (-seconds / (0.27 - 0.233 * quick)).exp()
+        } else {
+            1.0
+        };
         let prev_stick_mean = self.stick_mean;
         // A frame can span two polls one time and three the next. Only the
         // mean uses report time. Camera motion still uses the frame interval.
         let continuous = c.stick_epoch == p.stick_epoch && p.stick_ts != 0;
         let sampled = continuous && c.stick_ts > p.stick_ts;
-        let unchanged = continuous && c.stick_ts == p.stick_ts && stick == [0.0; 2]
+        let unchanged = continuous
+            && c.stick_ts == p.stick_ts
+            && stick == [0.0; 2]
             && now.saturating_sub(c.stick_ts) < STICK_FRESH_NS;
         let new_stick_mean = if sampled {
             let stick_s = (c.stick_ts - p.stick_ts) as f64 * 1e-9;
@@ -990,7 +1073,9 @@ impl PoseTracker {
             if self.suppressed_cam_sign[i] != 0.0 {
                 if new_stick_mean[i].abs() < 0.02 || stick_reversed {
                     self.suppressed_cam_sign[i] = 0.0;
-                } else if seen[i] * self.suppressed_cam_sign[i] > 0.0 || (unchanged && seen[i] == 0.0) {
+                } else if seen[i] * self.suppressed_cam_sign[i] > 0.0
+                    || (unchanged && seen[i] == 0.0)
+                {
                     // Camera inertia is still turning in the old pre-reversal
                     // direction; keep velocity suppressed across consecutive frames.
                     self.cam_rate[i] = 0.0;
@@ -1031,19 +1116,34 @@ impl PoseTracker {
         // Its consumed watermark replaces the old one for the residual only.
         let newer = self.latest.filter(|(n, b)| {
             let (x, y, d) = observed_camera_delta(view, n);
-            delay == 0 && b.compatible(c) && b.frame_ns > c.frame_ns && b.frame_ns <= now
-                && b.frame_ns - c.frame_ns < 55_000_000 && (n.fov - view.fov).abs() < 0.015
-                && (b.mouse_x != c.mouse_x || b.mouse_y != c.mouse_y || b.stick_x != c.stick_x || b.stick_y != c.stick_y)
-                && x.hypot(y) < 0.15 && d < 0.6 && dot3(axis(n, 1), axis(view, 1)) > 0.99
+            delay == 0
+                && b.compatible(c)
+                && b.frame_ns > c.frame_ns
+                && b.frame_ns <= now
+                && b.frame_ns - c.frame_ns < 55_000_000
+                && (n.fov - view.fov).abs() < 0.015
+                && (b.mouse_x != c.mouse_x
+                    || b.mouse_y != c.mouse_y
+                    || b.stick_x != c.stick_x
+                    || b.stick_y != c.stick_y)
+                && x.hypot(y) < 0.15
+                && d < 0.6
+                && dot3(axis(n, 1), axis(view, 1)) > 0.99
         });
         let (base, b) = newer.unwrap_or((*view, c));
         let (lx, ly, _) = observed_camera_delta(view, &base);
-        let (mx, my) = if delay == 0 { self.live_mouse } else { self.live_mouse_at(now.saturating_sub(delay), b) };
+        let (mx, my) = if delay == 0 {
+            self.live_mouse
+        } else {
+            self.live_mouse_at(now.saturating_sub(delay), b)
+        };
         let remaining = [(mx - b.mouse_x) as f64, (my - b.mouse_y) as f64];
         // Unconsumed polls plus the held stick's extrapolation: whether the
         // stick still drives the camera, not how far it turns it.
-        let mut pad = [(self.consumed.stick_x - b.stick_x) as f64 / STICK_SCALE,
-                       (self.consumed.stick_y - b.stick_y) as f64 / STICK_SCALE];
+        let mut pad = [
+            (self.consumed.stick_x - b.stick_x) as f64 / STICK_SCALE,
+            (self.consumed.stick_y - b.stick_y) as f64 / STICK_SCALE,
+        ];
         let elapsed = now.saturating_sub(self.consumed.stick_ts);
         if self.consumed.stick_ts != 0 && elapsed < STICK_FRESH_NS {
             let (sx, sy) = stick_curve(self.stick_rx, self.stick_ry);
@@ -1051,8 +1151,9 @@ impl PoseTracker {
             pad[0] += sx * seconds;
             pad[1] += sy * seconds;
         }
-        let use_mouse = remaining != [0.0; 2] || (pad == [0.0; 2]
-            && (mouse != [0.0; 2] || (stick == [0.0; 2] && b.mouse_ts >= b.stick_ts)));
+        let use_mouse = remaining != [0.0; 2]
+            || (pad == [0.0; 2]
+                && (mouse != [0.0; 2] || (stick == [0.0; 2] && b.mouse_ts >= b.stick_ts)));
         let ts = if use_mouse { b.mouse_ts } else { b.stick_ts };
         // The warp runs a few milliseconds earlier or later after the frame's
         // input from one frame to the next while frames are shown at an even
@@ -1061,14 +1162,22 @@ impl PoseTracker {
         let span = now.saturating_sub(consumed) as f64 * 1e-9;
         let mut even = 1.0;
         if consumed > 0 && span > 0.002 && span < 0.1 {
-            self.span = if self.span == 0.0 { span } else { self.span + (span - self.span) * 0.08 };
+            self.span = if self.span == 0.0 {
+                span
+            } else {
+                self.span + (span - self.span) * 0.08
+            };
             even = (self.span / span).clamp(0.6, 1.6);
         }
         let mut raw = [lx, ly];
         if ts > 0 && now.saturating_sub(ts) < 100_000_000 {
             // The even time from the input this is predicted from (this frame's
             // or a newer frame's) to the warp.
-            let whole = if self.span > 0.0 { self.span } else { span.min(0.1) };
+            let whole = if self.span > 0.0 {
+                self.span
+            } else {
+                span.min(0.1)
+            };
             let reach = if span > 0.0 {
                 whole * (now.saturating_sub(ts) as f64 * 1e-9 / span).clamp(0.0, 1.0)
             } else {
@@ -1078,13 +1187,22 @@ impl PoseTracker {
                 // Many counts are the turn itself. A few are one count more or
                 // less from frame to frame, a large part of a slow pan's step:
                 // there the turn is the mouse's rate over the even time.
-                let rate = self.mouse_rate(now.saturating_sub(delay)).unwrap_or([0.0; 2]);
+                let rate = self
+                    .mouse_rate(now.saturating_sub(delay))
+                    .unwrap_or([0.0; 2]);
                 let exact = ((remaining[0].hypot(remaining[1]) - 2.0) / 6.0).clamp(0.0, 1.0);
-                let scale = [self.mouse_yaw.weighted_scale(), self.mouse_pitch.weighted_scale()];
+                let scale = [
+                    self.mouse_yaw.weighted_scale(),
+                    self.mouse_pitch.weighted_scale(),
+                ];
                 let turn: [f64; 2] = std::array::from_fn(|i| {
                     exact * scale[i] * remaining[i] * even + (1.0 - exact) * rate[i] * reach
                 });
-                let part = if reach > 0.0 { slow_fade(turn[0].hypot(turn[1]) / reach) } else { 1.0 };
+                let part = if reach > 0.0 {
+                    slow_fade(turn[0].hypot(turn[1]) / reach)
+                } else {
+                    1.0
+                };
                 turn.map(|t| t * part)
             } else if pad != [0.0; 2] && sampled && self.consumed.stick_epoch == c.stick_epoch {
                 self.stick_rate(now).map(|r| r * reach)
@@ -1097,18 +1215,36 @@ impl PoseTracker {
         }
         // Reduce the spatial budget at longer native frame intervals. Smooth
         // changes to the correction, never the underlying rendered camera.
-        let response = if c.first { 0.006 } else if c.vehicle { 0.022 } else { 0.013 };
+        let response = if c.first {
+            0.006
+        } else if c.vehicle {
+            0.022
+        } else {
+            0.013
+        };
         let alpha = 1.0 - (-seconds / response).exp();
         let time_gain = (0.0167 / seconds).clamp(0.45, 1.0);
         self.budget += (time_gain - self.budget) * 0.2;
-        let profile = if c.first { 1.0 } else if c.vehicle { 0.36 } else { 0.68 };
+        let profile = if c.first {
+            1.0
+        } else if c.vehicle {
+            0.36
+        } else {
+            0.68
+        };
         let zoom = (view.fov as f64 / 0.95).clamp(0.45, 1.0);
         let limit = (f32::from_bits(MAX_DEG_BITS.load(Ordering::Relaxed)) as f64).to_radians()
-            * profile * self.budget * zoom;
+            * profile
+            * self.budget
+            * zoom;
         let goal = radial_clamp(raw, limit);
         for i in 0..2 {
             let old = self.correction[i];
-            let weight = if old * goal[i] < 0.0 || goal[i] == 0.0 { alpha.max(0.88) } else { alpha };
+            let weight = if old * goal[i] < 0.0 || goal[i] == 0.0 {
+                alpha.max(0.88)
+            } else {
+                alpha
+            };
             self.correction[i] += (goal[i] - old) * weight;
         }
         let mag = self.correction[0].hypot(self.correction[1]);
@@ -1117,20 +1253,36 @@ impl PoseTracker {
         }
         // The stick needs no calibration. The mouse does, until its scale is
         // known and held.
-        let trusted = newer.is_some() || !use_mouse
-            || [&self.mouse_yaw, &self.mouse_pitch].iter().any(|a| a.known && a.eased > 0.05);
+        let trusted = newer.is_some()
+            || !use_mouse
+            || [&self.mouse_yaw, &self.mouse_pitch]
+                .iter()
+                .any(|a| a.known && a.eased > 0.05);
         // At zero, rotate in place. orbit_view still limits the resulting shift to 5 cm.
-        Prediction { turn: self.correction, radius: self.orbit.effective() * self.tuning.orbit, trusted,
+        Prediction {
+            turn: self.correction,
+            radius: self.orbit.effective() * self.tuning.orbit,
+            trusted,
             // Only a mouse that has ever moved can be calibrating.
             calibrating: !trusted && !self.mouse_history.is_empty(),
-            age_ms: if ts == 0 { 0.0 } else { (now.saturating_sub(ts) as f64 * 1e-6).min(100.0) },
-            observed, error, raw, newer: newer.is_some() }
+            age_ms: if ts == 0 {
+                0.0
+            } else {
+                (now.saturating_sub(ts) as f64 * 1e-6).min(100.0)
+            },
+            observed,
+            error,
+            raw,
+            newer: newer.is_some(),
+        }
     }
 }
 
 impl ConsumedInput {
     fn compatible(self, other: Self) -> bool {
-        self.generation == other.generation && self.first == other.first && self.vehicle == other.vehicle
+        self.generation == other.generation
+            && self.first == other.first
+            && self.vehicle == other.vehicle
     }
 }
 
@@ -1146,7 +1298,9 @@ pub(crate) fn publish_view(view: Option<View>, c: ConsumedInput) {
 /// A submitted miss reached presentation. An abandoned recording or an
 /// earlier miss superseded on the same present does not take this path.
 pub(crate) fn missed_present() {
-    POSE.lock().unwrap_or_else(|e| e.into_inner()).missed_present();
+    POSE.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .missed_present();
 }
 
 #[derive(Default)]
@@ -1173,7 +1327,9 @@ fn slow_fade(speed: f64) -> f64 {
 
 fn radial_clamp(turn: [f64; 2], limit: f64) -> [f64; 2] {
     let mag = turn[0].hypot(turn[1]);
-    if !mag.is_finite() || mag < 1e-10 { return [0.0; 2]; }
+    if !mag.is_finite() || mag < 1e-10 {
+        return [0.0; 2];
+    }
     turn.map(|x| x * soft_clamp(mag, limit) / mag)
 }
 
@@ -1195,7 +1351,9 @@ impl Orbit {
         let moved = std::array::from_fn(|i| cur.to_world[3][i] - prev.to_world[3][i]);
         let angle_sq = dot3(back, back);
         if !driven || angle_sq < 0.003_f64.powi(2) {
-            if dot3(moved, moved) > 0.0004 { self.confidence *= 0.65; }
+            if dot3(moved, moved) > 0.0004 {
+                self.confidence *= 0.65;
+            }
             return;
         }
         let r = dot3(moved, back) / angle_sq;
@@ -1226,12 +1384,12 @@ impl LazyPose {
         Self(OnceLock::new())
     }
     fn get(&self) -> &Mutex<PoseTracker> {
-        self.0.get_or_init(|| Mutex::new(PoseTracker::new(*camera_tuning())))
+        self.0
+            .get_or_init(|| Mutex::new(PoseTracker::new(*camera_tuning())))
     }
     fn lock(&self) -> std::sync::LockResult<std::sync::MutexGuard<'_, PoseTracker>> {
         self.get().lock()
     }
-
 }
 
 // ============================================================================
@@ -1294,7 +1452,11 @@ pub(crate) fn soft_clamp(x: f64, limit: f64) -> f64 {
 
 /// Yaw around world Z and pitch from elevation, matching orbit_view.
 pub(crate) fn observed_camera_delta(prev: &View, cur: &View) -> (f64, f64, f64) {
-    let f_prev = [-prev.to_world[2][0], -prev.to_world[2][1], -prev.to_world[2][2]];
+    let f_prev = [
+        -prev.to_world[2][0],
+        -prev.to_world[2][1],
+        -prev.to_world[2][2],
+    ];
     let f_cur = axis(cur, 2).map(|x| -x);
     let dyaw = (f_prev[1] * f_cur[0] - f_prev[0] * f_cur[1])
         .atan2(f_prev[0] * f_cur[0] + f_prev[1] * f_cur[1]);
@@ -1313,10 +1475,22 @@ fn build_target_view(rendered: &View, yaw: f64, pitch: f64) -> View {
 }
 
 fn orbit_view(rendered: &View, yaw_right_rad: f64, pitch_up_rad: f64, radius: f64) -> View {
-    let right0 = [rendered.to_world[0][0], rendered.to_world[0][1], rendered.to_world[0][2]];
-    let back0 = [rendered.to_world[2][0], rendered.to_world[2][1], rendered.to_world[2][2]];
+    let right0 = [
+        rendered.to_world[0][0],
+        rendered.to_world[0][1],
+        rendered.to_world[0][2],
+    ];
+    let back0 = [
+        rendered.to_world[2][0],
+        rendered.to_world[2][1],
+        rendered.to_world[2][2],
+    ];
     let fwd0 = [-back0[0], -back0[1], -back0[2]];
-    let pos0 = [rendered.to_world[3][0], rendered.to_world[3][1], rendered.to_world[3][2]];
+    let pos0 = [
+        rendered.to_world[3][0],
+        rendered.to_world[3][1],
+        rendered.to_world[3][2],
+    ];
 
     let w_up = [0.0, 0.0, 1.0]; // Z-up even at steep pitch.
     let yaw_angle = -yaw_right_rad;
@@ -1348,7 +1522,12 @@ fn orbit_view(rendered: &View, yaw_right_rad: f64, pitch_up_rad: f64, radius: f6
         [right2[0], up2[0], back2[0], 0.0],
         [right2[1], up2[1], back2[1], 0.0],
         [right2[2], up2[2], back2[2], 0.0],
-        [-dot3(pos0, right2), -dot3(pos0, up2), -dot3(pos0, back2), 1.0],
+        [
+            -dot3(pos0, right2),
+            -dot3(pos0, up2),
+            -dot3(pos0, back2),
+            1.0,
+        ],
     ];
     View {
         to_world,
@@ -1387,7 +1566,11 @@ fn latewarp_dll() -> Option<&'static Path> {
     FOUND
         .get_or_init(|| {
             let mut candidates: Vec<PathBuf> = Vec::new();
-            for var in ["VICTORY_LATEWARP_PATH", "VICTORY_DLSS_PATH", "VICTORY_STREAMLINE_DIR"] {
+            for var in [
+                "VICTORY_LATEWARP_PATH",
+                "VICTORY_DLSS_PATH",
+                "VICTORY_STREAMLINE_DIR",
+            ] {
                 if let Ok(val) = std::env::var(var) {
                     let trimmed = val.trim();
                     if !trimmed.is_empty() {
@@ -1556,7 +1739,12 @@ impl NgxLatewarpState {
             let mut handle = std::ptr::null_mut();
             // SAFETY: valid command list, feature ID 15, live params.
             let r = unsafe {
-                (ngx.create)(list.as_raw(), NGX_FEATURE_LATEWARP, self.params, &mut handle)
+                (ngx.create)(
+                    list.as_raw(),
+                    NGX_FEATURE_LATEWARP,
+                    self.params,
+                    &mut handle,
+                )
             };
             if !crate::dlss::succeeded(r) || handle.is_null() {
                 tracing::warn!(
@@ -1651,7 +1839,8 @@ impl NgxLatewarpState {
 
         // SAFETY: inputs in NON_PIXEL_SHADER_RESOURCE, output in UNORDERED_ACCESS,
         // `self.mats` lives throughout the evaluate call.
-        let r = unsafe { (ngx.evaluate)(list.as_raw(), self.handle, self.params, std::ptr::null()) };
+        let r =
+            unsafe { (ngx.evaluate)(list.as_raw(), self.handle, self.params, std::ptr::null()) };
         if !crate::dlss::succeeded(r) {
             tracing::warn!(
                 result = format_args!("{r:#x}"),
@@ -1734,10 +1923,17 @@ impl<T, F: PartialEq> Sample<T, F> {
     }
 
     fn matches(&self, ticket: &Arc<T>, serial: u64) -> bool {
-        self.serial == serial && self.ticket.as_ptr() == Arc::as_ptr(ticket) && self.gate == Gate::Reserved
+        self.serial == serial
+            && self.ticket.as_ptr() == Arc::as_ptr(ticket)
+            && self.gate == Gate::Reserved
     }
 
-    fn read(self, generation: u64, read: impl FnOnce() -> Option<[u64; 2]>, freq: u64) -> Option<u32> {
+    fn read(
+        self,
+        generation: u64,
+        read: impl FnOnce() -> Option<[u64; 2]>,
+        freq: u64,
+    ) -> Option<u32> {
         if !self.publish || self.generation != generation {
             return None;
         }
@@ -1773,7 +1969,12 @@ impl GpuTimer {
         unsafe { host.device.CreateQueryHeap(&qdesc, &mut heap) }.ok()?;
         let heap = heap?;
         let readback = host.read_back_buffer(crate::hostmem::Pool::FrameGen, 16)?;
-        Some(Self { heap, readback, freq, pending: None })
+        Some(Self {
+            heap,
+            readback,
+            freq,
+            pending: None,
+        })
     }
 
     fn reserve(&mut self, serial: u64, path: WarpPath, generation: u64) -> Option<Arc<Ticket>> {
@@ -1795,7 +1996,9 @@ impl GpuTimer {
             generation,
             publish: false,
             gate: if path == WarpPath::Direct {
-                Gate::Direct { before: crate::host::started() }
+                Gate::Direct {
+                    before: crate::host::started(),
+                }
             } else {
                 Gate::Reserved
             },
@@ -1806,7 +2009,9 @@ impl GpuTimer {
     // Called exactly once after the matching completion proof, before the
     // private work hold is dropped. Failure consumes the sample too.
     fn harvest(&mut self) {
-        let Some(sample) = self.pending.take() else { return };
+        let Some(sample) = self.pending.take() else {
+            return;
+        };
         let generation = GENERATION.load(Ordering::Acquire);
         if let Some(us) = sample.read(generation, || self.read_ticks(), self.freq) {
             let _publication = TIMING_PUBLICATION.lock().unwrap_or_else(|e| e.into_inner());
@@ -1873,10 +2078,15 @@ impl WarpWork {
     pub(crate) fn bind_private(&self, fence: &ID3D12Fence, sent: u64, ran: bool) {
         let Some(ticket) = &self.ticket else { return };
         with_timer(|timer| {
-            let Some(sample) = timer.pending.as_mut() else { return };
+            let Some(sample) = timer.pending.as_mut() else {
+                return;
+            };
             if sample.matches(ticket, ticket.serial) {
                 if ran {
-                    sample.gate = Gate::Private { owner: fence.clone(), sent };
+                    sample.gate = Gate::Private {
+                        owner: fence.clone(),
+                        sent,
+                    };
                 } else {
                     timer.pending = None;
                 }
@@ -1896,7 +2106,11 @@ fn with_timer(f: impl FnOnce(&mut GpuTimer)) {
 
 pub(crate) fn finish_private(fence: &ID3D12Fence, finished: u64) {
     with_timer(|timer| {
-        if timer.pending.as_ref().is_some_and(|s| s.gate.private_ready(fence, finished)) {
+        if timer
+            .pending
+            .as_ref()
+            .is_some_and(|s| s.gate.private_ready(fence, finished))
+        {
             timer.harvest();
         }
     });
@@ -1904,11 +2118,19 @@ pub(crate) fn finish_private(fence: &ID3D12Fence, finished: u64) {
 
 pub(crate) fn finish_direct(host: &Host) {
     with_timer(|timer| {
-        let Some(sample) = &mut timer.pending else { return };
-        if sample.gate.direct_ready(sample.ticket.upgrade().is_some(), crate::host::started(), crate::host::finished()) {
+        let Some(sample) = &mut timer.pending else {
+            return;
+        };
+        if sample.gate.direct_ready(
+            sample.ticket.upgrade().is_some(),
+            crate::host::started(),
+            crate::host::finished(),
+        ) {
             // SAFETY: a host flight number does not encode device removal.
             if let Err(error) = unsafe { host.device.GetDeviceRemovedReason() } {
-                crate::host::fail(format_args!("frame warp direct timestamp: device removed ({error})"));
+                crate::host::fail(format_args!(
+                    "frame warp direct timestamp: device removed ({error})"
+                ));
             }
             timer.harvest();
         }
@@ -1935,8 +2157,14 @@ unsafe impl Send for FrameWarpEngine {}
 
 /// Compare with a live previous owner. A cloned hold or cache hit incurs
 /// no new charge. Host memory accounting follows the final COM release.
-pub(crate) fn tag_new<T: PartialEq>(previous: Option<&T>, current: Option<&T>, tag: impl FnOnce(&T)) {
-    if let Some(texture) = current && previous != Some(texture) {
+pub(crate) fn tag_new<T: PartialEq>(
+    previous: Option<&T>,
+    current: Option<&T>,
+    tag: impl FnOnce(&T),
+) {
+    if let Some(texture) = current
+        && previous != Some(texture)
+    {
         tag(texture);
     }
 }
@@ -2021,7 +2249,9 @@ static ENGINE: OnceLock<Mutex<FrameWarpEngine>> = OnceLock::new();
 /// Releases resolution-dependent Frame Warp textures before swapchain resize.
 pub(crate) fn before_resize() {
     // A previously active engine can still own the old size after a toggle.
-    if let Some(engine) = ENGINE.get() && let Ok(mut eng) = engine.lock() {
+    if let Some(engine) = ENGINE.get()
+        && let Ok(mut eng) = engine.lock()
+    {
         eng.before_resize();
     }
 }
@@ -2114,8 +2344,11 @@ pub(crate) fn record_warp(
     let c = inputs.consumed;
     let pred = {
         let mut tracker = POSE.lock().unwrap_or_else(|e| e.into_inner());
-        let reset = inputs.reset || look_locked() || c.generation != GENERATION.load(Ordering::Acquire)
-            || c.first != FIRST_PERSON.load(Ordering::Relaxed) || c.vehicle != VEHICLE.load(Ordering::Relaxed);
+        let reset = inputs.reset
+            || look_locked()
+            || c.generation != GENERATION.load(Ordering::Acquire)
+            || c.first != FIRST_PERSON.load(Ordering::Relaxed)
+            || c.vehicle != VEHICLE.load(Ordering::Relaxed);
         tracker.predict(&inputs.view, c, now, delay_ns, reset)
     };
     // Until this frame is warped: a sticky failure, a mouse being learned, or
@@ -2143,8 +2376,13 @@ pub(crate) fn record_warp(
         return None;
     }
 
-    let mut eng = ENGINE.get_or_init(|| Mutex::new(FrameWarpEngine::new())).lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(reason) = backend_blocker(latewarp_dll().is_some(), NGX_FAILED.load(Ordering::Relaxed)) {
+    let mut eng = ENGINE
+        .get_or_init(|| Mutex::new(FrameWarpEngine::new()))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(reason) =
+        backend_blocker(latewarp_dll().is_some(), NGX_FAILED.load(Ordering::Relaxed))
+    {
         note(reason);
         return None;
     }
@@ -2161,7 +2399,9 @@ pub(crate) fn record_warp(
         eng.timer = GpuTimer::new(host);
     }
     let serial = eng.frame_counter;
-    if serial % 8 == 1 && let Some(timer) = &mut eng.timer {
+    if serial % 8 == 1
+        && let Some(timer) = &mut eng.timer
+    {
         work.ticket = timer.reserve(serial, path, c.generation);
     }
     let time_this = work.ticket.is_some();
@@ -2186,7 +2426,8 @@ pub(crate) fn record_warp(
     let padded = if pad == 0 {
         None
     } else {
-        eng.margin.record(host, list, hudless_tex, &output, inputs, &target_view, pad)
+        eng.margin
+            .record(host, list, hudless_tex, &output, inputs, &target_view, pad)
     };
     let padded = padded.map(|(ok, hold)| {
         work.margin = Some(hold);
@@ -2197,17 +2438,19 @@ pub(crate) fn record_warp(
         &mut eng.ngx,
         &NGX_FAILED,
         NgxLatewarpState::new,
-        |ngx| ngx.evaluate(
-            list,
-            hudless_tex,
-            &inputs.depth,
-            &output,
-            out_size,
-            inputs.depth_size,
-            inputs.depth_inverted,
-            &target_view,
-            &inputs.view,
-        ),
+        |ngx| {
+            ngx.evaluate(
+                list,
+                hudless_tex,
+                &inputs.depth,
+                &output,
+                out_size,
+                inputs.depth_size,
+                inputs.depth_inverted,
+                &target_view,
+                &inputs.view,
+            )
+        },
     );
 
     // SAFETY: restore the output to its resting copy state on either result.
@@ -2265,7 +2508,11 @@ mod tests {
     fn tickets_cancel_only_unsubmitted_work_and_harvest_once() {
         let ticket = Arc::new(());
         let sample = |publish, gate: Gate<u64>| Sample {
-            ticket: Arc::downgrade(&ticket), serial: 1, generation: 3, publish, gate,
+            ticket: Arc::downgrade(&ticket),
+            serial: 1,
+            generation: 3,
+            publish,
+            gate,
         };
         let reserved = sample(false, Gate::Reserved);
         assert!(!reserved.abandoned());
@@ -2282,8 +2529,18 @@ mod tests {
         assert!(!pending.as_ref().unwrap().abandoned());
         let mut reads = 0;
         for done in [6, 7, 8] {
-            if pending.as_ref().is_some_and(|s| s.gate.private_ready(&1, done)) {
-                let us = pending.take().unwrap().read(3, || { reads += 1; Some([1, 11]) }, 1_000_000);
+            if pending
+                .as_ref()
+                .is_some_and(|s| s.gate.private_ready(&1, done))
+            {
+                let us = pending.take().unwrap().read(
+                    3,
+                    || {
+                        reads += 1;
+                        Some([1, 11])
+                    },
+                    1_000_000,
+                );
                 assert_eq!(us, Some(10));
             }
         }
@@ -2351,8 +2608,14 @@ mod tests {
 
     #[test]
     fn experimental_paths_preserve_default_and_reject_failed_fields() {
-        assert_eq!(WarpPath::for_generation(false, false), Some(WarpPath::FrameGeneration));
-        assert_eq!(WarpPath::for_generation(true, false), Some(WarpPath::RotationField));
+        assert_eq!(
+            WarpPath::for_generation(false, false),
+            Some(WarpPath::FrameGeneration)
+        );
+        assert_eq!(
+            WarpPath::for_generation(true, false),
+            Some(WarpPath::RotationField)
+        );
         assert_eq!(WarpPath::for_generation(true, true), None);
         assert_eq!(WarpPath::Direct.radius(2.0), 2.0);
         assert_eq!(WarpPath::FrameGeneration.radius(2.0), 2.0);
@@ -2382,7 +2645,10 @@ mod tests {
             assert!(switch(Some(on), false), "{on}");
         }
         for other in ["", "2", "maybe"] {
-            assert!(switch(Some(other), true) && !switch(Some(other), false), "{other}");
+            assert!(
+                switch(Some(other), true) && !switch(Some(other), false),
+                "{other}"
+            );
         }
     }
 
@@ -2425,13 +2691,19 @@ mod tests {
         for _ in 0..40 {
             cal.measure(20.0, 20.0 * scale);
             let w = cal.weighted_scale() / scale;
-            assert!(w >= last - 1e-12 && w - last <= 0.35 + 1e-9, "{last} -> {w}");
+            assert!(
+                w >= last - 1e-12 && w - last <= 0.35 + 1e-9,
+                "{last} -> {w}"
+            );
             if w > 0.0 && w < 0.95 {
                 steps += 1;
             }
             last = w;
         }
-        assert!(cal.is_trusted() && last > 0.99 && steps >= 4, "{last} after {steps} steps");
+        assert!(
+            cal.is_trusted() && last > 0.99 && steps >= 4,
+            "{last} after {steps} steps"
+        );
         // Misses cut trust by 3 a frame; the weight then decays at most
         // halfway a frame instead of dropping to zero.
         let mut fell = false;
@@ -2451,35 +2723,81 @@ mod tests {
     #[test]
     fn telemetry_never_claims_calibration_when_blocked_or_failed() {
         let stats = |state| OverlayStats {
-            state, with_fg: true, gpu_us: 0, age_ms: 0.0, warp_deg: 0.0,
+            state,
+            with_fg: true,
+            gpu_us: 0,
+            age_ms: 0.0,
+            warp_deg: 0.0,
         };
         for state in [
-            WarpState::MissingDll, WarpState::NgxFailed, WarpState::BlockedByFg, WarpState::FieldRefused,
-            WarpState::Stretched, WarpState::Ready, WarpState::Active,
+            WarpState::MissingDll,
+            WarpState::NgxFailed,
+            WarpState::BlockedByFg,
+            WarpState::FieldRefused,
+            WarpState::Stretched,
+            WarpState::Ready,
+            WarpState::Active,
         ] {
             let text = stats(state).status();
             assert!(!text.contains("calibrating"), "{state:?}: {text}");
             assert!(!text.is_empty(), "{state:?}");
         }
-        assert!(stats(WarpState::CalibratingMouse).status().contains("calibrating mouse"));
-        assert!(stats(WarpState::MissingDll).status().contains("nvngx_latewarp.dll"));
-        assert!(stats(WarpState::NgxFailed).status().contains("NGX feature 15 failed"));
+        assert!(
+            stats(WarpState::CalibratingMouse)
+                .status()
+                .contains("calibrating mouse")
+        );
+        assert!(
+            stats(WarpState::MissingDll)
+                .status()
+                .contains("nvngx_latewarp.dll")
+        );
+        assert!(
+            stats(WarpState::NgxFailed)
+                .status()
+                .contains("NGX feature 15 failed")
+        );
         assert!(stats(WarpState::BlockedByFg).status().contains("FSR/XeSS"));
-        let env_off = OverlayStats { with_fg: false, ..stats(WarpState::BlockedByFg) };
+        let env_off = OverlayStats {
+            with_fg: false,
+            ..stats(WarpState::BlockedByFg)
+        };
         assert!(env_off.status().contains("VICTORY_FRAME_WARP_WITH_FG=0"));
-        let ready_after_warp = OverlayStats { gpu_us: 120, age_ms: 9.5, warp_deg: 0.4, ..stats(WarpState::Ready) };
+        let ready_after_warp = OverlayStats {
+            gpu_us: 120,
+            age_ms: 9.5,
+            warp_deg: 0.4,
+            ..stats(WarpState::Ready)
+        };
         assert!(ready_after_warp.status().contains("ready"));
-        let warped = OverlayStats { state: WarpState::Active, ..ready_after_warp };
+        let warped = OverlayStats {
+            state: WarpState::Active,
+            ..ready_after_warp
+        };
         assert!(warped.status().contains("120 us GPU"));
         // The F10 status row is 74 columns wide.
-        let widest = OverlayStats { gpu_us: 50_000, age_ms: 100.0, warp_deg: 15.0, ..warped };
-        for s in (0..8).map(|v| OverlayStats { state: WarpState::from_u8(v), ..widest }).chain([env_off]) {
+        let widest = OverlayStats {
+            gpu_us: 50_000,
+            age_ms: 100.0,
+            warp_deg: 15.0,
+            ..warped
+        };
+        for s in (0..8)
+            .map(|v| OverlayStats {
+                state: WarpState::from_u8(v),
+                ..widest
+            })
+            .chain([env_off])
+        {
             assert!(s.status().chars().count() <= 74, "{}", s.status());
         }
         for v in 0..=8 {
             let state = WarpState::from_u8(v);
             assert_eq!(state as u8, if v == 8 { 0 } else { v });
-            assert_eq!(state.working(), matches!(state, WarpState::Ready | WarpState::Active));
+            assert_eq!(
+                state.working(),
+                matches!(state, WarpState::Ready | WarpState::Active)
+            );
         }
     }
 
@@ -2488,13 +2806,22 @@ mod tests {
         // MODE is process-wide and stays off in unit tests: notes are dropped.
         assert!(!active());
         note(WarpState::Stretched);
-        assert_ne!(WarpState::from_u8(STATE.load(Ordering::Relaxed)), WarpState::Stretched);
+        assert_ne!(
+            WarpState::from_u8(STATE.load(Ordering::Relaxed)),
+            WarpState::Stretched
+        );
         STATE.store(WarpState::Stretched as u8, Ordering::Relaxed);
         clear_field_refused();
-        assert_eq!(WarpState::from_u8(STATE.load(Ordering::Relaxed)), WarpState::Stretched);
+        assert_eq!(
+            WarpState::from_u8(STATE.load(Ordering::Relaxed)),
+            WarpState::Stretched
+        );
         STATE.store(WarpState::FieldRefused as u8, Ordering::Relaxed);
         clear_field_refused();
-        assert_eq!(WarpState::from_u8(STATE.load(Ordering::Relaxed)), WarpState::Ready);
+        assert_eq!(
+            WarpState::from_u8(STATE.load(Ordering::Relaxed)),
+            WarpState::Ready
+        );
         assert!(overlay_stats().is_none() && status().is_empty());
     }
 
@@ -2595,7 +2922,9 @@ mod tests {
             for i in 0..3 {
                 let pivot = |v: &View| v.to_world[3][i] - 3.0 * v.to_world[2][i];
                 assert!((pivot(&v) - pivot(&next)).abs() < 1e-9);
-                assert!((dot3(axis(&next, 3), axis(&next, i)) + next.from_world[3][i]).abs() < 1e-9);
+                assert!(
+                    (dot3(axis(&next, 3), axis(&next, i)) + next.from_world[3][i]).abs() < 1e-9
+                );
             }
             orbit.observe(&v, &next, true);
             v = next;
@@ -2603,7 +2932,9 @@ mod tests {
         assert!((orbit.effective() - 3.0).abs() < 1e-8);
         let mut bad = orbit_view(&v, 0.01, 0.0, 0.0);
         bad.to_world[3][2] += 0.5;
-        for _ in 0..3 { orbit.observe(&v, &bad, true); }
+        for _ in 0..3 {
+            orbit.observe(&v, &bad, true);
+        }
         assert_eq!(orbit.effective(), 0.0);
         let far = orbit_view(&v, 0.2, 0.1, 5.5);
         assert!(observed_camera_delta(&v, &far).2 <= 0.050001);
@@ -2635,7 +2966,11 @@ mod tests {
     fn missed_present_discards_prediction_even_within_the_camera_time_limit() {
         let mut tracker = PoseTracker::new(CameraTuning::parse(None, None));
         let v = test_view([0.0; 3], 0.0, 0.0);
-        let c = ConsumedInput { first: true, frame_ns: 10_000_000, ..Default::default() };
+        let c = ConsumedInput {
+            first: true,
+            frame_ns: 10_000_000,
+            ..Default::default()
+        };
         tracker.predict(&v, c, c.frame_ns, 0, false);
         tracker.correction = [0.01, -0.02];
         tracker.latest = Some((v, c));
@@ -2645,11 +2980,22 @@ mod tests {
         tracker.frame_s = 0.02;
         tracker.span = 0.008;
         tracker.missed_present();
-        assert!(tracker.prev_view.is_none() && tracker.prev_consumed.is_none() && tracker.latest.is_none());
+        assert!(
+            tracker.prev_view.is_none()
+                && tracker.prev_consumed.is_none()
+                && tracker.latest.is_none()
+        );
         assert_eq!(tracker.correction, [0.0; 2]);
         assert_eq!((tracker.cam_rate, tracker.cam_rate_ns), ([0.0; 2], 0));
-        assert_eq!((tracker.stick_mean, tracker.frame_s, tracker.span), ([0.0; 2], 0.0, 0.0));
-        let c2 = ConsumedInput { frame_ns: 30_000_000, mouse_x: 10, ..c };
+        assert_eq!(
+            (tracker.stick_mean, tracker.frame_s, tracker.span),
+            ([0.0; 2], 0.0, 0.0)
+        );
+        let c2 = ConsumedInput {
+            frame_ns: 30_000_000,
+            mouse_x: 10,
+            ..c
+        };
         let p = tracker.predict(&build_target_view(&v, 0.01, 0.0), c2, c2.frame_ns, 0, false);
         assert_eq!(p.observed, [0.0; 2]);
         assert_eq!(p.turn, [0.0; 2]);
@@ -2660,11 +3006,26 @@ mod tests {
     fn newer_view_consumes_its_input_once_and_cuts_clear_prediction() {
         let mut tracker = PoseTracker::new(CameraTuning::parse(None, None));
         let v = test_view([0.0; 3], 0.0, 0.0);
-        let c = ConsumedInput { first: true, frame_ns: 10_000_000, mouse_ts: 9_000_000,
-            scale: [0.001, -0.001], ..Default::default() };
+        let c = ConsumedInput {
+            first: true,
+            frame_ns: 10_000_000,
+            mouse_ts: 9_000_000,
+            scale: [0.001, -0.001],
+            ..Default::default()
+        };
         tracker.predict(&v, c, c.frame_ns, 0, false);
-        let c2 = ConsumedInput { frame_ns: 30_000_000, mouse_ts: 29_000_000, mouse_x: 10, ..c };
-        let c3 = ConsumedInput { frame_ns: 50_000_000, mouse_ts: 49_000_000, mouse_x: 20, ..c };
+        let c2 = ConsumedInput {
+            frame_ns: 30_000_000,
+            mouse_ts: 29_000_000,
+            mouse_x: 10,
+            ..c
+        };
+        let c3 = ConsumedInput {
+            frame_ns: 50_000_000,
+            mouse_ts: 49_000_000,
+            mouse_x: 20,
+            ..c
+        };
         tracker.latest = Some((build_target_view(&v, 0.02, 0.0), c3));
         tracker.push_mouse(48_000_000, 20, 0);
         let pred = tracker.predict(&build_target_view(&v, 0.01, 0.0), c2, 51_000_000, 0, false);

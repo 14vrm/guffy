@@ -31,7 +31,6 @@ use std::time::SystemTime;
 #[path = "build_support/dxc_path.rs"]
 mod dxc_path;
 
-
 #[path = "build_support/shader_output.rs"]
 mod shader_output;
 
@@ -56,18 +55,32 @@ fn main() {
 /// so it cannot ship an executable left over from an earlier build.
 fn build_id() {
     println!("cargo:rerun-if-env-changed=VODKA_BUILD_ID");
-    let id = std::env::var("VODKA_BUILD_ID").ok().filter(|v| !v.is_empty());
-    println!("cargo:rustc-env=VODKA_BUILD_ID={}", id.as_deref().unwrap_or("dev"));
+    let id = std::env::var("VODKA_BUILD_ID")
+        .ok()
+        .filter(|v| !v.is_empty());
+    println!(
+        "cargo:rustc-env=VODKA_BUILD_ID={}",
+        id.as_deref().unwrap_or("dev")
+    );
 }
 
 /// A replacement's stage names and dxc's target profiles.
-const STAGES: [(&str, &str); 4] = [("compute", "cs_6_6"), ("pixel", "ps_6_6"), ("vertex", "vs_6_6"), ("mesh", "ms_6_6")];
+const STAGES: [(&str, &str); 4] = [
+    ("compute", "cs_6_6"),
+    ("pixel", "ps_6_6"),
+    ("vertex", "vs_6_6"),
+    ("mesh", "ms_6_6"),
+];
 
 /// The target profile of a file named `<16 hex>.<stage>` (without its
 /// extension); `None` for any other name.
 fn profile(name: &str) -> Option<&'static str> {
     let (hash, stage) = name.split_once('.')?;
-    if hash.len() != 16 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+    if hash.len() != 16
+        || !hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         return None;
     }
     STAGES.iter().find(|(s, _)| *s == stage).map(|(_, p)| *p)
@@ -83,7 +96,10 @@ fn newest_include(dir: &Path, newest: &mut Option<SystemTime>) {
         let path = entry.path();
         if path.is_dir() {
             newest_include(&path, newest);
-        } else if matches!(path.extension().and_then(|e| e.to_str()), Some("hlsli" | "h")) {
+        } else if matches!(
+            path.extension().and_then(|e| e.to_str()),
+            Some("hlsli" | "h")
+        ) {
             *newest = (*newest).max(modified(&path));
         }
     }
@@ -121,23 +137,53 @@ fn dxc() -> PathBuf {
     let name = named.unwrap_or_else(|| "dxc".into());
     let path = std::env::var_os("PATH").unwrap_or_default();
     let pathext = cfg!(windows).then(|| std::env::var("PATHEXT").unwrap_or_default());
-    dxc_path::on_path(&name, &path, pathext.as_deref(), Path::is_file).unwrap_or_else(|| name.into())
+    dxc_path::on_path(&name, &path, pathext.as_deref(), Path::is_file)
+        .unwrap_or_else(|| name.into())
 }
 
 /// One file compiled; written beside the output and renamed, so a reader
 /// never sees half a file, and on failure the old output stays.
-fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, no_ray: bool, od: bool) -> Result<(), String> {
+fn compile(
+    dxc: &Path,
+    from: &Path,
+    to: &Path,
+    profile: &str,
+    no_ray: bool,
+    od: bool,
+) -> Result<(), String> {
     let part = to.with_extension("dxil.part");
     let mut command = Command::new(dxc);
-    command.args(["-nologo", "-T", profile, "-E", "main", "-HV", "2021", if od { "-Od" } else { "-O3" }, "-Qstrip_reflect"]);
-    if no_ray { command.arg("-DLARP_NO_RAY_TRACING=1"); }
-    let run = command.arg(from)
+    command.args([
+        "-nologo",
+        "-T",
+        profile,
+        "-E",
+        "main",
+        "-HV",
+        "2021",
+        if od { "-Od" } else { "-O3" },
+        "-Qstrip_reflect",
+    ]);
+    if no_ray {
+        command.arg("-DLARP_NO_RAY_TRACING=1");
+    }
+    let run = command
+        .arg(from)
         .arg("-Fo")
         .arg(&part)
         .output()
-        .map_err(|e| format!("dxc ({}) did not start: {e}; name the compiler in DXC", dxc.display()))?;
+        .map_err(|e| {
+            format!(
+                "dxc ({}) did not start: {e}; name the compiler in DXC",
+                dxc.display()
+            )
+        })?;
     if !run.status.success() {
-        return Err(format!("{}:\n{}", from.display(), String::from_utf8_lossy(&run.stderr)));
+        return Err(format!(
+            "{}:\n{}",
+            from.display(),
+            String::from_utf8_lossy(&run.stderr)
+        ));
     }
     std::fs::rename(&part, to).map_err(|e| format!("{}: {e}", to.display()))
 }
@@ -148,9 +194,16 @@ fn compile(dxc: &Path, from: &Path, to: &Path, profile: &str, no_ray: bool, od: 
 fn stage_replacements(out: &Path, built: &[PathBuf]) {
     let cargo_out = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo sets OUT_DIR"));
     // <profile>/build/victory-<hash>/out
-    let Some(bin) = cargo_out.ancestors().nth(2)
-        .filter(|p| p.ends_with("build")).and_then(Path::parent) else {
-        println!("cargo:warning=Cannot locate the profile folder from {}", cargo_out.display());
+    let Some(bin) = cargo_out
+        .ancestors()
+        .nth(2)
+        .filter(|p| p.ends_with("build"))
+        .and_then(Path::parent)
+    else {
+        println!(
+            "cargo:warning=Cannot locate the profile folder from {}",
+            cargo_out.display()
+        );
         return;
     };
     if bin.ancestors().nth(2) == out.parent() {
@@ -160,7 +213,10 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
     println!("cargo:rerun-if-changed={}", dir.display());
     let stage = |dir: &Path, files: &[PathBuf]| {
         if !shader_output::stage(dir, files).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
-            println!("cargo:warning=Leaving custom shader folder intact: {}", dir.display());
+            println!(
+                "cargo:warning=Leaving custom shader folder intact: {}",
+                dir.display()
+            );
             return false;
         }
         true
@@ -168,8 +224,14 @@ fn stage_replacements(out: &Path, built: &[PathBuf]) {
     if stage(&dir, built) {
         let variants = |label: &str| {
             let source = out.join(label);
-            let Ok(entries) = std::fs::read_dir(&source) else { return false };
-            let files: Vec<_> = entries.flatten().map(|entry| entry.path()).filter(|p| p.is_file()).collect();
+            let Ok(entries) = std::fs::read_dir(&source) else {
+                return false;
+            };
+            let files: Vec<_> = entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|p| p.is_file())
+                .collect();
             stage(&dir.join(label), &files)
         };
         variants("heap-2097152");
@@ -200,7 +262,9 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
     let queue = std::sync::Mutex::new(jobs.into_iter());
     let worker = || {
         std::iter::from_fn(|| queue.lock().unwrap().next())
-            .filter_map(|(from, to, profile, opt)| compile(&compiler, from, &to, profile, false, opt == "-Od").err())
+            .filter_map(|(from, to, profile, opt)| {
+                compile(&compiler, from, &to, profile, false, opt == "-Od").err()
+            })
             .collect::<Vec<_>>()
     };
     std::thread::scope(|scope| {
@@ -214,7 +278,10 @@ fn compile_pending(jobs: Vec<(&Path, PathBuf, &str, &str)>, failed: &mut Vec<Str
 }
 
 fn replacements() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap();
     let shaders = repo.join("target/vodka-inputs/shaders");
     let sources = shaders.join("replace");
     let out = repo.join("target").join("shader-replace");
@@ -230,7 +297,11 @@ fn replacements() {
     // Debug, release and cross-target builds share this output, even with
     // separate Cargo target directories. Serialize the freshness check and
     // publication so another build cannot rename the same DXC staging file.
-    let guard = std::fs::File::options().create(true).truncate(false).read(true).write(true)
+    let guard = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
         .open(repo.join("target").join("shader-replace.lock"))
         .expect("open shader replacement build lock");
     guard.lock().expect("lock shader replacement outputs");
@@ -240,16 +311,23 @@ fn replacements() {
     let mut failed: Vec<String> = Vec::new();
     let mut built = Vec::new();
     for path in &files {
-        let (Some(name), Some(kind)) =
-            (path.file_stem().and_then(|s| s.to_str()), path.extension().and_then(|e| e.to_str()))
-        else {
+        let (Some(name), Some(kind)) = (
+            path.file_stem().and_then(|s| s.to_str()),
+            path.extension().and_then(|e| e.to_str()),
+        ) else {
             continue;
         };
-        if !matches!(kind, "hlsl" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs") {
+        if !matches!(
+            kind,
+            "hlsl" | "views" | "interface" | "cbvs" | "srvs" | "tsrvs" | "tuavs"
+        ) {
             continue;
         }
         let Some(profile) = profile(name) else {
-            failed.push(format!("{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.{kind}", path.display()));
+            failed.push(format!(
+                "{}: not named <16 hex digits>.<compute|pixel|vertex|mesh>.{kind}",
+                path.display()
+            ));
             continue;
         };
         let from = modified(path);
@@ -258,8 +336,9 @@ fn replacements() {
         built.push(to.clone());
         if kind != "hlsl" {
             match std::fs::read(path) {
-                Ok(bytes) if modified(&to).is_some_and(|made| Some(made) >= from)
-                    && std::fs::read(&to).ok().as_deref() == Some(bytes.as_slice()) => {}
+                Ok(bytes)
+                    if modified(&to).is_some_and(|made| Some(made) >= from)
+                        && std::fs::read(&to).ok().as_deref() == Some(bytes.as_slice()) => {}
                 Ok(bytes) => {
                     if let Err(e) = std::fs::write(&to, bytes) {
                         failed.push(format!("{}: {e}", to.display()));
@@ -269,14 +348,20 @@ fn replacements() {
             }
             continue;
         }
-        let fresh = |to: &Path| modified(to).is_some_and(|made| Some(made) >= from && Some(made) >= include);
+        let fresh = |to: &Path| {
+            modified(to).is_some_and(|made| Some(made) >= from && Some(made) >= include)
+        };
         if !fresh(&to) {
             jobs.push((path.as_path(), to, profile, "-O3"));
         }
     }
     compile_pending(jobs, &mut failed);
     let mut compiler = None;
-    for (variant, no_ray) in [("heap-2097152", false), ("no-ray", true), ("no-ray/heap-2097152", true)] {
+    for (variant, no_ray) in [
+        ("heap-2097152", false),
+        ("no-ray", true),
+        ("no-ray/heap-2097152", true),
+    ] {
         let input = shaders.join("nomesh-variants").join(variant);
         let output = out.join(variant);
         std::fs::create_dir_all(&output).expect("create replacement variant directory");
@@ -284,28 +369,52 @@ fn replacements() {
         let mut jobs = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("hlsl") { continue; }
+            if path.extension().and_then(|s| s.to_str()) != Some("hlsl") {
+                continue;
+            }
             let name = path.file_stem().and_then(|s| s.to_str()).unwrap();
             let profile = profile(name).expect("variant shader name");
             let to = output.join(format!("{name}.dxil"));
-            if modified(&to).is_none_or(|made| Some(made) < modified(&path) || Some(made) < include) {
+            if modified(&to).is_none_or(|made| Some(made) < modified(&path) || Some(made) < include)
+            {
                 jobs.push((path, to, profile));
             }
         }
         let compiler = compiler.get_or_insert_with(dxc);
         for (path, to, profile) in jobs {
-            if let Err(e) = compile(compiler, &path, &to, profile, no_ray, false) { failed.push(e); }
+            if let Err(e) = compile(compiler, &path, &to, profile, no_ray, false) {
+                failed.push(e);
+            }
         }
     }
-    for (source, target) in [(sources.clone(), out.join("nvidia-od")), (shaders.join("nomesh-variants/heap-2097152"), out.join("nvidia-od/heap-2097152"))] {
+    for (source, target) in [
+        (sources.clone(), out.join("nvidia-od")),
+        (
+            shaders.join("nomesh-variants/heap-2097152"),
+            out.join("nvidia-od/heap-2097152"),
+        ),
+    ] {
         let name = "191ecaed66eea3b1.compute";
         std::fs::create_dir_all(&target).expect("create NVIDIA shader variant");
         let path = source.join(format!("{name}.hlsl"));
         let to = target.join(format!("{name}.dxil"));
         if modified(&to).is_none_or(|made| Some(made) < modified(&path) || Some(made) < include) {
-            if let Err(e) = compile(compiler.get_or_insert_with(dxc), &path, &to, "cs_6_6", false, true) { failed.push(e); }
+            if let Err(e) = compile(
+                compiler.get_or_insert_with(dxc),
+                &path,
+                &to,
+                "cs_6_6",
+                false,
+                true,
+            ) {
+                failed.push(e);
+            }
         }
     }
-    assert!(failed.is_empty(), "replacement shaders:\n{}", failed.join("\n"));
+    assert!(
+        failed.is_empty(),
+        "replacement shaders:\n{}",
+        failed.join("\n")
+    );
     stage_replacements(&out, &built);
 }

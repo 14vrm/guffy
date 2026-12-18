@@ -23,7 +23,12 @@ impl Demand {
     }
 
     fn drain(&mut self) -> (u64, u64, usize, bool) {
-        let snapshot = (self.requests, self.repeats, self.handles.len(), self.truncated);
+        let snapshot = (
+            self.requests,
+            self.repeats,
+            self.handles.len(),
+            self.truncated,
+        );
         self.requests = 0;
         self.repeats = 0;
         self.handles.clear();
@@ -48,7 +53,10 @@ fn stats() -> &'static Mutex<Demand> {
 
 pub(crate) fn observe(handle: u64, repeated: bool) {
     if enabled() {
-        stats().lock().unwrap_or_else(|e| e.into_inner()).observe(handle, repeated, MAX_DISTINCT);
+        stats()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .observe(handle, repeated, MAX_DISTINCT);
     }
 }
 

@@ -20,8 +20,8 @@ pub mod modules;
 pub mod mouselook;
 pub mod native_actions;
 pub mod population;
-mod registry;
 pub mod rainrange;
+mod registry;
 pub mod runtime;
 pub mod settings;
 // Ported from larpcity/larp v1.3.0 (#3179): rescues the title's spatial audio setup when the
@@ -30,42 +30,42 @@ pub mod spatial_fallback;
 pub mod vehicle;
 
 pub use host::HostPolicy;
+pub use modules::xmem::alias_pool_pages;
 pub use registry::{HleExport, HleModule, registry};
 pub use victory_gpu::bvh;
 pub use victory_gpu::cardmem;
 pub use victory_gpu::cardzones;
-pub use victory_gpu::dlss;
-pub use victory_gpu::dlssfg;
-pub use victory_gpu::rr;
-pub use victory_gpu::ffx;
-pub use victory_gpu::fsr;
-pub use victory_gpu::xess;
-pub use victory_gpu::xefg;
-pub use victory_gpu::sharpen;
 pub use victory_gpu::console;
 pub use victory_gpu::copyback;
 pub use victory_gpu::descriptor::translate_as_host;
-pub use victory_gpu::reflex;
-pub use victory_gpu::nvprofile;
-pub use modules::xmem::alias_pool_pages;
-pub use victory_gpu::title_wc_heap;
-pub use victory_gpu::wcdemand;
 pub use victory_gpu::descriptor::view_slot_freed;
 pub use victory_gpu::descriptor::view_slot_freeing;
+pub use victory_gpu::dlss;
+pub use victory_gpu::dlssfg;
+pub use victory_gpu::fence::wait_on_address;
+pub use victory_gpu::ffx;
+pub use victory_gpu::fsr;
 pub use victory_gpu::heapfeed;
+pub use victory_gpu::list::thin_drain;
 pub use victory_gpu::mips;
-pub use victory_gpu::slotfree;
-#[cfg(feature = "diagnostics")]
-pub use victory_gpu::tableslots;
-pub use victory_gpu::rootsize;
+pub use victory_gpu::nvprofile;
 pub use victory_gpu::pager;
 pub use victory_gpu::pieces;
+pub use victory_gpu::reflex;
+pub use victory_gpu::rootsize;
+pub use victory_gpu::rr;
+pub use victory_gpu::sharpen;
+pub use victory_gpu::slotfree;
 pub use victory_gpu::streamed;
 pub use victory_gpu::tablefill;
+#[cfg(feature = "diagnostics")]
+pub use victory_gpu::tableslots;
 pub use victory_gpu::texevents;
-pub use victory_gpu::fence::wait_on_address;
-pub use victory_gpu::list::thin_drain;
+pub use victory_gpu::title_wc_heap;
+pub use victory_gpu::wcdemand;
 pub use victory_gpu::wcheap;
+pub use victory_gpu::xefg;
+pub use victory_gpu::xess;
 
 use victory_loader::{ImportResolver, Provenance, Resolution};
 use victory_pe::ImportSymbol;
@@ -78,7 +78,9 @@ pub(crate) fn abort_lost_return(site: &str) -> ! {
     let current = std::thread::current();
     let thread = current.name().unwrap_or("unnamed");
     tracing::error!(site, thread, "camera hook lost its return address");
-    victory_loader::log_crash(&format!("camera hook {site} lost its return address on thread {thread:?}"));
+    victory_loader::log_crash(&format!(
+        "camera hook {site} lost its return address on thread {thread:?}"
+    ));
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     std::process::abort()

@@ -126,7 +126,11 @@ const SMALL_CARD: u64 = 10 << 30;
 /// unknown).
 /// (LarpCity PR #5691.)
 fn heap_size_for(dedicated: u64) -> u64 {
-    if dedicated != 0 && dedicated < SMALL_CARD { SMALL_CARD_HEAP } else { HEAP }
+    if dedicated != 0 && dedicated < SMALL_CARD {
+        SMALL_CARD_HEAP
+    } else {
+        HEAP
+    }
 }
 
 /// The heaps' size for the run, by the adapter's memory at the first heap.
@@ -137,7 +141,9 @@ fn heap_size() -> u64 {
         return size;
     }
     // Before the host is made the default, not kept: each heap keeps its own size.
-    let Some(host) = crate::host::host() else { return HEAP };
+    let Some(host) = crate::host::host() else {
+        return HEAP;
+    };
     *SIZE.get_or_init(|| heap_size_for(host.adapter_memory()))
 }
 
@@ -172,7 +178,9 @@ fn heap_size_of(kind: Kind) -> u64 {
             if let Some(bytes) = size {
                 tracing::info!("card buffer heap override: {} MiB", bytes >> 20);
             } else {
-                tracing::warn!("VICTORY_CARD_HEAP_MB expects 32, 64 or 128, using automatic sizing");
+                tracing::warn!(
+                    "VICTORY_CARD_HEAP_MB expects 32, 64 or 128, using automatic sizing"
+                );
             }
             size
         })
@@ -185,12 +193,19 @@ fn heap_size_of(kind: Kind) -> u64 {
 impl Kind {
     /// Where its heaps lie, for `crate::hostmem`.
     fn place(self) -> crate::hostmem::Place {
-        if self.on_card() { crate::hostmem::Place::Card } else { crate::hostmem::Place::Pc }
+        if self.on_card() {
+            crate::hostmem::Place::Card
+        } else {
+            crate::hostmem::Place::Pc
+        }
     }
 
     /// Whether its heaps are in the card's own memory.
     fn on_card(self) -> bool {
-        matches!(self, Kind::Card | Kind::CardTilesFixed | Kind::CardGeometryTiles)
+        matches!(
+            self,
+            Kind::Card | Kind::CardTilesFixed | Kind::CardGeometryTiles
+        )
     }
 }
 
@@ -211,7 +226,10 @@ impl<H> Heap<H> {
         if self.free_bytes < len {
             return None;
         }
-        self.free.iter().find(|&(_, &n)| n >= len).map(|(&at, &n)| (at, n))
+        self.free
+            .iter()
+            .find(|&(_, &n)| n >= len)
+            .map(|(&at, &n)| (at, n))
     }
 
     fn cut(&mut self, at: u64, n: u64, len: u64) {
@@ -280,15 +298,21 @@ impl Growth {
 // SAFETY: D3D12 heaps are free-threaded.
 unsafe impl Send for Pool {}
 
-static POOLS: [Mutex<Pool>; KINDS] =
-    [const { Mutex::new(Pool { heaps: Vec::new(), growth: Growth::Ready }) }; KINDS];
+static POOLS: [Mutex<Pool>; KINDS] = [const {
+    Mutex::new(Pool {
+        heaps: Vec::new(),
+        growth: Growth::Ready,
+    })
+}; KINDS];
 
 /// Buffers placed, buffers given back, pieces lost (a buffer that took no
 /// private data), heaps released.
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn pool(kind: Kind) -> std::sync::MutexGuard<'static, Pool> {
-    POOLS[kind as usize].lock().unwrap_or_else(|e| e.into_inner())
+    POOLS[kind as usize]
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 // Adapted from iPixzl/larp's upload burst handling. Keep VODKA's
@@ -311,11 +335,18 @@ pub(crate) fn low_ram() -> bool {
 // Adapted from JamesCicada's #1675. The arena and upload reserve share
 // one sample and stay lean until both commit and physical RAM recover.
 fn ram_pressure(previous: bool, headroom: Option<(u64, u64)>) -> bool {
-    let Some((commit, physical)) = headroom else { return previous };
+    let Some((commit, physical)) = headroom else {
+        return previous;
+    };
     commit.min(physical) < if previous { 3 << 30 } else { 2 << 30 }
 }
 
-fn upload_spares(ram: bool, headroom: Option<(u64, u64)>, video: Option<[u64; 4]>, previous: usize) -> usize {
+fn upload_spares(
+    ram: bool,
+    headroom: Option<(u64, u64)>,
+    video: Option<[u64; 4]>,
+    previous: usize,
+) -> usize {
     if video.is_some_and(|[_, _, budget, used]| budget > 0 && used > budget / 4 * 3) {
         return 0; // Preserve the shared video memory budget guard.
     }
@@ -324,7 +355,9 @@ fn upload_spares(ram: bool, headroom: Option<(u64, u64)>, video: Option<[u64; 4]
     }
     // Match the pipeline workers' critical floor. A failed sample must
     // not relax an existing critical limit.
-    headroom.map_or(previous.min(1), |(commit, physical)| usize::from(commit.min(physical) >= 1 << 30))
+    headroom.map_or(previous.min(1), |(commit, physical)| {
+        usize::from(commit.min(physical) >= 1 << 30)
+    })
 }
 
 fn upload_growth_allowed() -> bool {
@@ -362,14 +395,20 @@ fn request_growth(device: &ID3D12Device) {
         let device = device.clone();
         let work = move || {
             while rx.recv().is_ok() {
-                let Some(_growth) = UPLOAD_GROWTH.begin(UPLOAD_WAIT) else { continue };
+                let Some(_growth) = UPLOAD_GROWTH.begin(UPLOAD_WAIT) else {
+                    continue;
+                };
                 let needed = needs_room(&pool(Kind::Upload));
                 if needed {
                     let _ = grow(&device, Kind::Upload, 0);
                 }
             }
         };
-        std::thread::Builder::new().name("victory-upload-heaps".into()).spawn(work).ok().map(|_| tx)
+        std::thread::Builder::new()
+            .name("victory-upload-heaps".into())
+            .spawn(work)
+            .ok()
+            .map(|_| tx)
     });
     if let Some(tx) = worker {
         let _ = tx.try_send(());
@@ -388,7 +427,8 @@ fn trim_upload(empty: usize, since: Option<u64>, now: u64, limit: usize, newest:
 /// newest warm spare survives, and under critical pressure none do.
 /// Freeing a heap can enter the driver, so release after unlocking the table.
 pub(crate) fn second() {
-    let headroom = crate::host::available_commit_headroom().zip(crate::host::available_physical_ram());
+    let headroom =
+        crate::host::available_commit_headroom().zip(crate::host::available_physical_ram());
     let ram = ram_pressure(low_ram(), headroom);
     LOW_RAM.store(ram, Ordering::Relaxed);
     if ram {
@@ -406,13 +446,17 @@ pub(crate) fn second() {
     let mut retired = Vec::new();
     {
         let mut pool = pool(Kind::Upload);
-        let empties = pool.heaps.iter().enumerate().filter_map(|(i, h)| {
-            h.as_ref().filter(|h| h.empty()).map(|h| (i, h.empty_since))
-        });
+        let empties = pool
+            .heaps
+            .iter()
+            .enumerate()
+            .filter_map(|(i, h)| h.as_ref().filter(|h| h.empty()).map(|h| (i, h.empty_since)));
         let empty = empties.clone().count();
         let newest = empties.max_by_key(|&(_, since)| since).map(|(i, _)| i);
         for (i, slot) in pool.heaps.iter_mut().enumerate() {
-            if slot.as_ref().is_some_and(|h| h.empty() && trim_upload(empty, h.empty_since, now, limit, newest == Some(i))) {
+            if slot.as_ref().is_some_and(|h| {
+                h.empty() && trim_upload(empty, h.empty_since, now, limit, newest == Some(i))
+            }) {
                 if let Some(heap) = slot.take() {
                     retired.push((Kind::Upload, heap));
                 }
@@ -445,9 +489,12 @@ fn reserve_release(
     if upload_limit < UPLOAD_LIMIT || card.is_some_and(|f| f.budget != 0 && f.used >= f.target()) {
         return None;
     }
-    pending.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
-        used.checked_add(bytes).filter(|&total| total <= MAX_DEFERRED_BYTES)
-    }).ok()?;
+    pending
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            used.checked_add(bytes)
+                .filter(|&total| total <= MAX_DEFERRED_BYTES)
+        })
+        .ok()?;
     Some(DeferredBytes { pending, bytes })
 }
 
@@ -480,24 +527,33 @@ fn retire_heaps(heaps: Vec<(Kind, Heap)>) {
     static REAPER: OnceLock<Option<mpsc::SyncSender<ReleaseBatch>>> = OnceLock::new();
     static PENDING: AtomicU64 = AtomicU64::new(0);
     let bytes = heaps.iter().map(|(_, heap)| heap.size).sum();
-    let reservation = reserve_release(&PENDING, bytes, UPLOAD_SPARES.load(Ordering::Relaxed), crate::cardmem::figures());
+    let reservation = reserve_release(
+        &PENDING,
+        bytes,
+        UPLOAD_SPARES.load(Ordering::Relaxed),
+        crate::cardmem::figures(),
+    );
     let batch = ReleaseBatch { heaps, reservation };
     if batch.reservation.is_none() {
         return;
     }
     let worker = REAPER.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel(REAPER_QUEUE);
-        std::thread::Builder::new().name("victory-heap-release".into()).spawn(move || {
-            // SAFETY: lowers only this background reaper thread's priority so
-            // WDDM teardown never preempts title or list-translator threads.
-            unsafe {
-                use windows::Win32::System::Threading::{
-                    GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-                };
-                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-            }
-            rx.into_iter().for_each(drop);
-        }).ok().map(|_| tx)
+        std::thread::Builder::new()
+            .name("victory-heap-release".into())
+            .spawn(move || {
+                // SAFETY: lowers only this background reaper thread's priority so
+                // WDDM teardown never preempts title or list-translator threads.
+                unsafe {
+                    use windows::Win32::System::Threading::{
+                        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
+                    };
+                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                }
+                rx.into_iter().for_each(drop);
+            })
+            .ok()
+            .map(|_| tx)
     });
     if let Some(tx) = worker {
         let _ = tx.try_send(batch);
@@ -543,7 +599,8 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             let ahead = should_prefill_upload(one, kind, &pool);
             return Some(Some((result, ahead)));
         }
-        (pool.growth != Growth::Ready && !pool.growth.allowed(crate::host::now_ms())).then_some(None)
+        (pool.growth != Growth::Ready && !pool.growth.allowed(crate::host::now_ms()))
+            .then_some(None)
     };
     let make = || {
         let made = grow(device, kind, len)?;
@@ -569,7 +626,9 @@ fn take_or_grow<T>(
         UPLOAD_GROWTH.get_or_grow(UPLOAD_WAIT, available, make)
     } else {
         available().unwrap_or_else(|| {
-            let _growth = GROWTH[kind as usize].lock().unwrap_or_else(|e| e.into_inner());
+            let _growth = GROWTH[kind as usize]
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             available().unwrap_or_else(make)
         })
     }
@@ -591,11 +650,18 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: size,
         Properties: match kind {
-            Kind::Card | Kind::CardTilesFixed | Kind::CardGeometryTiles => {
-                D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_DEFAULT, ..Default::default() }
-            }
-            Kind::Upload => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_UPLOAD, ..Default::default() },
-            Kind::ReadBack => D3D12_HEAP_PROPERTIES { Type: D3D12_HEAP_TYPE_READBACK, ..Default::default() },
+            Kind::Card | Kind::CardTilesFixed | Kind::CardGeometryTiles => D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_DEFAULT,
+                ..Default::default()
+            },
+            Kind::Upload => D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_UPLOAD,
+                ..Default::default()
+            },
+            Kind::ReadBack => D3D12_HEAP_PROPERTIES {
+                Type: D3D12_HEAP_TYPE_READBACK,
+                ..Default::default()
+            },
             Kind::Shared => D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_CUSTOM,
                 CPUPageProperty: D3D12_CPU_PAGE_PROPERTY_WRITE_BACK,
@@ -620,19 +686,38 @@ fn grow(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         let state = pool.growth;
         drop(pool);
         if previous == Growth::Ready || (previous != state && state == Growth::Unsupported) {
-            tracing::warn!(kind = kind as usize, ?error, ?state, "heap growth failed, falling back to committed buffers");
+            tracing::warn!(
+                kind = kind as usize,
+                ?error,
+                ?state,
+                "heap growth failed, falling back to committed buffers"
+            );
         }
         return None;
     };
     crate::made::at("heap of placed buffers", size);
     crate::hostmem::heap_of_pieces(kind.place(), size);
-    crate::residency::set_heap(device, &heap, if kind.on_card() { crate::residency::Priority::Critical } else { crate::residency::Priority::Low });
+    crate::residency::set_heap(
+        device,
+        &heap,
+        if kind.on_card() {
+            crate::residency::Priority::Critical
+        } else {
+            crate::residency::Priority::Low
+        },
+    );
     crate::host::name(&heap, || heap_name(kind, size));
     let mut free = BTreeMap::new();
     if free_bytes > 0 {
         free.insert(len, free_bytes);
     }
-    let made = Heap { heap: heap.clone(), size, free, free_bytes, empty_since: (len == 0).then(crate::host::now_ms) };
+    let made = Heap {
+        heap: heap.clone(),
+        size,
+        free,
+        free_bytes,
+        empty_since: (len == 0).then(crate::host::now_ms),
+    };
     let mut pool = pool(kind);
     // A sweep may have run while a speculative CreateHeap was in the driver.
     if len == 0 && kind == Kind::Upload && !upload_growth_allowed() {
@@ -664,7 +749,11 @@ fn give(kind: Kind, heap: usize, at: u64, len: u64) {
 
 // At moderate pressure keep the newly emptied heap in preference to a
 // colder spare. A burst ending just before the sweep still gets reused.
-fn retire_on_return(limit: usize, returned: usize, mut others: impl Iterator<Item = usize>) -> Option<usize> {
+fn retire_on_return(
+    limit: usize,
+    returned: usize,
+    mut others: impl Iterator<Item = usize>,
+) -> Option<usize> {
     match limit {
         0 => Some(returned),
         1 => others.next(),
@@ -679,7 +768,9 @@ fn put_back(kind: Kind, heap: usize, at: u64, len: u64) {
     let retain = kind == Kind::Upload && crate::perf_flags::upload_heap_retain();
     let released = {
         let mut pool = pool(kind);
-        let Some(Some(h)) = pool.heaps.get_mut(heap) else { return };
+        let Some(Some(h)) = pool.heaps.get_mut(heap) else {
+            return;
+        };
         h.give_back(at, len);
         if !h.empty() {
             return;
@@ -687,9 +778,10 @@ fn put_back(kind: Kind, heap: usize, at: u64, len: u64) {
         if kind.on_card() || kind == Kind::Upload {
             h.empty_since = Some(crate::host::now_ms());
         }
-        let mut others = pool.heaps.iter().enumerate().filter_map(|(i, h)| {
-            (i != heap && h.as_ref().is_some_and(Heap::empty)).then_some(i)
-        });
+        let mut others =
+            pool.heaps.iter().enumerate().filter_map(|(i, h)| {
+                (i != heap && h.as_ref().is_some_and(Heap::empty)).then_some(i)
+            });
         let limit = UPLOAD_SPARES.load(Ordering::Relaxed);
         let retire = if kind == Kind::Upload && (retain || limit < UPLOAD_LIMIT) {
             retire_on_return(limit, heap, others)
@@ -724,22 +816,40 @@ fn card_spare_idle_ms(f: crate::cardmem::Figures, tight: bool) -> Option<u64> {
 
 // Adapted from hodenbaer's VODKA #1541. A pool that cannot grow may
 // still be able to serve the next allocation from its spare.
-fn trim_card_spare(growth: Growth, empty: bool, empty_since: Option<u64>, now: u64, idle_ms: u64) -> bool {
-    empty && growth.allowed(now) && empty_since.is_some_and(|since| now.saturating_sub(since) >= idle_ms)
+fn trim_card_spare(
+    growth: Growth,
+    empty: bool,
+    empty_since: Option<u64>,
+    now: u64,
+    idle_ms: u64,
+) -> bool {
+    empty
+        && growth.allowed(now)
+        && empty_since.is_some_and(|since| now.saturating_sub(since) >= idle_ms)
 }
 
 /// Releases cold, fully empty DEFAULT heaps under local memory pressure.
 /// The pool lock covers the age check and removal, so a racing allocation
 /// either gets the heap and clears its age or searches for another one.
 pub(crate) fn trim_idle_card_spare() {
-    let Some(f) = crate::cardmem::figures() else { return };
-    let Some(idle_ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else { return };
+    let Some(f) = crate::cardmem::figures() else {
+        return;
+    };
+    let Some(idle_ms) = card_spare_idle_ms(f, crate::cardmem::tight_budget()) else {
+        return;
+    };
     let now = crate::host::now_ms();
     let released = CARD_KINDS.map(|kind| {
         let mut pool = pool(kind);
         let growth = pool.growth;
-        let spare = pool.heaps.iter_mut()
-            .find(|h| h.as_ref().is_some_and(|h| trim_card_spare(growth, h.empty(), h.empty_since, now, idle_ms)))
+        let spare = pool
+            .heaps
+            .iter_mut()
+            .find(|h| {
+                h.as_ref().is_some_and(|h| {
+                    trim_card_spare(growth, h.empty(), h.empty_since, now, idle_ms)
+                })
+            })
             .and_then(Option::take);
         (kind, spare)
     });
@@ -755,7 +865,12 @@ mod tests {
     use super::*;
 
     const ALL_KINDS: [Kind; KINDS] = [
-        Kind::Card, Kind::Upload, Kind::ReadBack, Kind::Shared, Kind::CardTilesFixed, Kind::CardGeometryTiles,
+        Kind::Card,
+        Kind::Upload,
+        Kind::ReadBack,
+        Kind::Shared,
+        Kind::CardTilesFixed,
+        Kind::CardGeometryTiles,
     ];
 
     #[test]
@@ -768,7 +883,11 @@ mod tests {
 
         for kind in ALL_KINDS {
             let mut heap = Heap {
-                heap: kind, size: 64, free: BTreeMap::from([(0, 64)]), free_bytes: 64, empty_since: Some(0),
+                heap: kind,
+                size: 64,
+                free: BTreeMap::from([(0, 64)]),
+                free_bytes: 64,
+                empty_since: Some(0),
             };
             for len in [16, 32] {
                 let (at, n) = heap.first_fit(len).unwrap();
@@ -805,8 +924,13 @@ mod tests {
     fn deferred_release_bypasses_card_and_system_memory_pressure() {
         use crate::cardmem::Figures;
         let pending = AtomicU64::new(0);
-        let f = Figures { budget: 8 << 30, system: 12 << 30, used: 0 };
-        let reserve = |limit, used| reserve_release(&pending, HEAP, limit, Some(Figures { used, ..f }));
+        let f = Figures {
+            budget: 8 << 30,
+            system: 12 << 30,
+            used: 0,
+        };
+        let reserve =
+            |limit, used| reserve_release(&pending, HEAP, limit, Some(Figures { used, ..f }));
         assert!(reserve(UPLOAD_LIMIT, f.target() - 1).is_some());
         for used in [f.target(), f.budget, f.budget + 1] {
             assert!(reserve(UPLOAD_LIMIT, used).is_none());
@@ -826,7 +950,11 @@ mod tests {
             (Kind::ReadBack, "ReadBack", HEAP),
             (Kind::Shared, "Shared", HEAP),
             (Kind::CardTilesFixed, "CardTilesFixed", FIXED_TILE_HEAP),
-            (Kind::CardGeometryTiles, "CardGeometryTiles", geometry_heap_size(true)),
+            (
+                Kind::CardGeometryTiles,
+                "CardGeometryTiles",
+                geometry_heap_size(true),
+            ),
             (Kind::Card, "Card", HEAP), // A replacement in the same slot.
         ] {
             let name = heap_name(kind, size);
@@ -840,15 +968,23 @@ mod tests {
 
     #[test]
     fn upload_growth_does_not_gate_other_heap_kinds_or_uncoordinated_requests() {
-        let result = take_or_grow(Kind::Upload, true, || None, || {
-            // Simulate a driver callback while the upload heap is being created.
-            assert_eq!(take_or_grow(Kind::Upload, true, || None, || Some(0)), None);
-            assert_eq!(take_or_grow(Kind::Upload, false, || None, || Some(1)), Some(1));
-            for kind in ALL_KINDS.into_iter().filter(|&kind| kind != Kind::Upload) {
-                assert_eq!(take_or_grow(kind, true, || None, || Some(2)), Some(2));
-            }
-            Some(3)
-        });
+        let result = take_or_grow(
+            Kind::Upload,
+            true,
+            || None,
+            || {
+                // Simulate a driver callback while the upload heap is being created.
+                assert_eq!(take_or_grow(Kind::Upload, true, || None, || Some(0)), None);
+                assert_eq!(
+                    take_or_grow(Kind::Upload, false, || None, || Some(1)),
+                    Some(1)
+                );
+                for kind in ALL_KINDS.into_iter().filter(|&kind| kind != Kind::Upload) {
+                    assert_eq!(take_or_grow(kind, true, || None, || Some(2)), Some(2));
+                }
+                Some(3)
+            },
+        );
         assert_eq!(result, Some(3));
     }
 
@@ -865,9 +1001,27 @@ mod tests {
 
     #[test]
     fn upload_bursts_hold_spares_only_while_useful() {
-        assert!(!trim_upload(3, Some(20), UPLOAD_IDLE_MS + 19, UPLOAD_LIMIT, false));
-        assert!(trim_upload(3, Some(20), UPLOAD_IDLE_MS + 20, UPLOAD_LIMIT, false));
-        assert!(!trim_upload(2, Some(20), UPLOAD_IDLE_MS + 20, UPLOAD_LIMIT, false));
+        assert!(!trim_upload(
+            3,
+            Some(20),
+            UPLOAD_IDLE_MS + 19,
+            UPLOAD_LIMIT,
+            false
+        ));
+        assert!(trim_upload(
+            3,
+            Some(20),
+            UPLOAD_IDLE_MS + 20,
+            UPLOAD_LIMIT,
+            false
+        ));
+        assert!(!trim_upload(
+            2,
+            Some(20),
+            UPLOAD_IDLE_MS + 20,
+            UPLOAD_LIMIT,
+            false
+        ));
         assert!(trim_upload(1, Some(20), 20, 0, true));
         assert!(trim_upload(2, Some(20), 20, 1, false));
         assert!(!trim_upload(2, Some(20), 20, 1, true));
@@ -887,13 +1041,21 @@ mod tests {
             let mut spare = None;
             for burst in 0..20 {
                 let now = burst * 1000;
-                let heap = take_or_grow(Kind::Upload, false, || spare.map(Some), || {
-                    made += 1;
-                    Some(made)
-                }).unwrap();
+                let heap = take_or_grow(
+                    Kind::Upload,
+                    false,
+                    || spare.map(Some),
+                    || {
+                        made += 1;
+                        Some(made)
+                    },
+                )
+                .unwrap();
                 // Each burst returns its last piece, then crosses a sweep
                 // before the next allocation. No two bursts overlap.
-                spare = retire_on_return(limit, heap, std::iter::empty()).is_none().then_some(heap);
+                spare = retire_on_return(limit, heap, std::iter::empty())
+                    .is_none()
+                    .then_some(heap);
                 if spare.is_some() && trim_upload(1, Some(now), now + 999, limit, true) {
                     spare = None;
                 }
@@ -921,22 +1083,72 @@ mod tests {
         assert_eq!(upload_spares(true, None, None, 0), 0);
         assert_eq!(upload_spares(true, None, None, 1), 1);
         assert_eq!(upload_spares(false, None, Some([0, 0, 100, 76]), 1), 0);
-        assert_eq!(upload_spares(false, None, Some([0, 0, 100, 75]), 1), UPLOAD_LIMIT);
-        assert_eq!(upload_spares(false, None, Some([0, 0, 0, 76]), 1), UPLOAD_LIMIT);
+        assert_eq!(
+            upload_spares(false, None, Some([0, 0, 100, 75]), 1),
+            UPLOAD_LIMIT
+        );
+        assert_eq!(
+            upload_spares(false, None, Some([0, 0, 0, 76]), 1),
+            UPLOAD_LIMIT
+        );
     }
 
     #[test]
     fn only_over_budget_cards_use_the_short_spare_timeout() {
         use crate::cardmem::Figures;
         for (budget, tight) in [(7_u64 << 30, true), (16 << 30, false)] {
-            let f = Figures { budget, system: budget, used: 0 };
+            let f = Figures {
+                budget,
+                system: budget,
+                used: 0,
+            };
             let normal = tight.then_some(SPARE_IDLE_MS);
-            assert_eq!(card_spare_idle_ms(Figures { used: f.target() - 1, ..f }, tight), None);
-            assert_eq!(card_spare_idle_ms(Figures { used: f.target(), ..f }, tight), normal);
-            assert_eq!(card_spare_idle_ms(Figures { used: budget, ..f }, tight), normal);
-            assert_eq!(card_spare_idle_ms(Figures { used: budget + 1, ..f }, tight), Some(OVER_BUDGET_IDLE_MS));
+            assert_eq!(
+                card_spare_idle_ms(
+                    Figures {
+                        used: f.target() - 1,
+                        ..f
+                    },
+                    tight
+                ),
+                None
+            );
+            assert_eq!(
+                card_spare_idle_ms(
+                    Figures {
+                        used: f.target(),
+                        ..f
+                    },
+                    tight
+                ),
+                normal
+            );
+            assert_eq!(
+                card_spare_idle_ms(Figures { used: budget, ..f }, tight),
+                normal
+            );
+            assert_eq!(
+                card_spare_idle_ms(
+                    Figures {
+                        used: budget + 1,
+                        ..f
+                    },
+                    tight
+                ),
+                Some(OVER_BUDGET_IDLE_MS)
+            );
         }
-        assert_eq!(card_spare_idle_ms(Figures { budget: 0, system: 0, used: 1 }, true), None);
+        assert_eq!(
+            card_spare_idle_ms(
+                Figures {
+                    budget: 0,
+                    system: 0,
+                    used: 1
+                },
+                true
+            ),
+            None
+        );
     }
 
     #[test]
@@ -963,7 +1175,10 @@ mod tests {
     fn fixed_chunks_have_small_card_heaps_of_their_own() {
         assert!(Kind::CardTilesFixed.on_card() && Kind::Card.on_card());
         assert!(!Kind::Upload.on_card() && !Kind::ReadBack.on_card() && !Kind::Shared.on_card());
-        assert!(matches!(Kind::CardTilesFixed.place(), crate::hostmem::Place::Card));
+        assert!(matches!(
+            Kind::CardTilesFixed.place(),
+            crate::hostmem::Place::Card
+        ));
         assert_eq!(heap_size_of(Kind::CardTilesFixed), FIXED_TILE_HEAP);
         assert_eq!(selected_heap_size(Kind::Card, heap_size, None), heap_size());
         // (LarpCity PR #5691: HEAP on a large card, SMALL_CARD_HEAP under 10 GiB.)
@@ -972,10 +1187,22 @@ mod tests {
         // several of the largest to a heap.
         assert!(FIXED_TILE_HEAP < HEAP && FIXED_TILE_HEAP.is_multiple_of(STEP));
         assert!(FIXED_TILE_HEAP >= 4 * (1 << 20));
-        assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 1 << 20), Kind::CardTilesFixed);
-        assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 64 << 10), Kind::CardTilesFixed);
-        assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 8 << 20), Kind::Card);
-        assert_eq!(fixed_kind(Kind::Upload, crate::hostmem::Pool::RayTracing, 1 << 20), Kind::Upload);
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 1 << 20),
+            Kind::CardTilesFixed
+        );
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 64 << 10),
+            Kind::CardTilesFixed
+        );
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, 8 << 20),
+            Kind::Card
+        );
+        assert_eq!(
+            fixed_kind(Kind::Upload, crate::hostmem::Pool::RayTracing, 1 << 20),
+            Kind::Upload
+        );
     }
 
     #[test]
@@ -987,8 +1214,14 @@ mod tests {
         assert!(matches!(kind.place(), crate::hostmem::Place::Card));
         assert_eq!(geometry_heap_size(true), 16 << 20);
         assert_eq!(geometry_heap_size(false), 32 << 20);
-        assert_eq!(selected_heap_size(kind, || SMALL_CARD_HEAP, Some(HEAP)), 16 << 20);
-        assert_eq!(selected_heap_size(kind, || HEAP, Some(SMALL_CARD_HEAP)), 32 << 20);
+        assert_eq!(
+            selected_heap_size(kind, || SMALL_CARD_HEAP, Some(HEAP)),
+            16 << 20
+        );
+        assert_eq!(
+            selected_heap_size(kind, || HEAP, Some(SMALL_CARD_HEAP)),
+            32 << 20
+        );
         assert_eq!(fixed_kind(Kind::Upload, Geometry, 4 << 20), Kind::Upload);
         for size in [GEOMETRY_CHUNK - STEP, GEOMETRY_CHUNK + STEP] {
             assert_eq!(fixed_kind(Kind::Card, Geometry, size), Kind::Card);
@@ -1014,7 +1247,10 @@ mod tests {
         for size in [1 << 20, FIXED_TILE_HEAP - 256, FIXED_TILE_HEAP + 256] {
             assert_eq!(slab_kind(size, false, true), Some(Kind::Card));
         }
-        assert_eq!(fixed_kind(Kind::Card, crate::hostmem::Pool::Copies, FIXED_TILE_HEAP), Kind::Card);
+        assert_eq!(
+            fixed_kind(Kind::Card, crate::hostmem::Pool::Copies, FIXED_TILE_HEAP),
+            Kind::Card
+        );
     }
 
     #[test]
@@ -1024,10 +1260,14 @@ mod tests {
             for (raw, mb) in [(" 32 ", 32), ("64", 64), ("128", 128)] {
                 let card = card_heap_override(raw);
                 assert_eq!(card, Some(mb << 20));
-                let size = selected_heap_size(Kind::Card, || panic!("no adapter query needed"), card);
+                let size =
+                    selected_heap_size(Kind::Card, || panic!("no adapter query needed"), card);
                 assert_eq!(size, mb << 20);
                 assert!(size >= MOST && size.is_multiple_of(STEP));
-                assert_eq!(selected_heap_size(Kind::CardTilesFixed, || unreachable!(), card), FIXED_TILE_HEAP);
+                assert_eq!(
+                    selected_heap_size(Kind::CardTilesFixed, || unreachable!(), card),
+                    FIXED_TILE_HEAP
+                );
                 for kind in [Kind::Upload, Kind::ReadBack, Kind::Shared] {
                     assert_eq!(selected_heap_size(kind, || automatic, card), system);
                 }
@@ -1042,12 +1282,17 @@ mod tests {
         use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
         let mut device: Option<ID3D12Device> = None;
         // SAFETY: create the default device with a live output slot.
-        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }.expect("D3D12 device");
+        unsafe { D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device) }
+            .expect("D3D12 device");
         let device = device.expect("device");
         let place = |bytes| {
             buffer(
-                &device, Kind::Card, crate::hostmem::Pool::Geometry, bytes,
-                D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_FLAG_NONE,
+                &device,
+                Kind::Card,
+                crate::hostmem::Pool::Geometry,
+                bytes,
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_FLAG_NONE,
             )
         };
         let snapshot = || {
@@ -1078,7 +1323,17 @@ mod tests {
 
     #[test]
     fn unsafe_or_invalid_buffer_heap_sizes_keep_automatic_sizing() {
-        for raw in ["", "0", "16", "31", "33", "129", "-32", "32MB", "18446744073709551616"] {
+        for raw in [
+            "",
+            "0",
+            "16",
+            "31",
+            "33",
+            "129",
+            "-32",
+            "32MB",
+            "18446744073709551616",
+        ] {
             let card = card_heap_override(raw);
             assert_eq!(card, None);
             for dedicated in [0, 6 << 30, 12 << 30] {
@@ -1090,11 +1345,17 @@ mod tests {
 
     #[test]
     fn small_upload_allocations_still_trigger_proactive_refill_when_room_is_low() {
-        let empty = Pool { heaps: Vec::new(), growth: Growth::Ready };
+        let empty = Pool {
+            heaps: Vec::new(),
+            growth: Growth::Ready,
+        };
         assert!(should_prefill_upload(true, Kind::Upload, &empty));
         assert!(!should_prefill_upload(false, Kind::Upload, &empty));
         assert!(!should_prefill_upload(true, Kind::Card, &empty));
-        let cooling = Pool { heaps: Vec::new(), growth: Growth::RetryAfter(100) };
+        let cooling = Pool {
+            heaps: Vec::new(),
+            growth: Growth::RetryAfter(100),
+        };
         assert!(!should_prefill_upload(true, Kind::Upload, &cooling));
     }
 
@@ -1131,13 +1392,21 @@ struct Methods {
     release: unsafe extern "system" fn(*mut c_void) -> u32,
 }
 
-static METHODS: Methods = Methods { query: Piece::query, add_ref: Piece::add_ref, release: Piece::release };
+static METHODS: Methods = Methods {
+    query: Piece::query,
+    add_ref: Piece::add_ref,
+    release: Piece::release,
+};
 
 /// The key of a [`Piece`] in a buffer's private data.
 const KEY: GUID = GUID::from_u128(0x8f3a_2c51_6d0b_4e7a_9c14_5b2e_71d8_a6f3);
 
 impl Piece {
-    unsafe extern "system" fn query(this: *mut c_void, iid: *const GUID, out: *mut *mut c_void) -> HRESULT {
+    unsafe extern "system" fn query(
+        this: *mut c_void,
+        iid: *const GUID,
+        out: *mut *mut c_void,
+    ) -> HRESULT {
         if out.is_null() {
             return windows::Win32::Foundation::E_POINTER;
         }
@@ -1155,12 +1424,18 @@ impl Piece {
 
     unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
         // SAFETY: a live `Piece`.
-        unsafe { &*this.cast::<Piece>() }.refs.fetch_add(1, Ordering::Relaxed) + 1
+        unsafe { &*this.cast::<Piece>() }
+            .refs
+            .fetch_add(1, Ordering::Relaxed)
+            + 1
     }
 
     unsafe extern "system" fn release(this: *mut c_void) -> u32 {
         // SAFETY: a live `Piece`.
-        let left = unsafe { &*this.cast::<Piece>() }.refs.fetch_sub(1, Ordering::AcqRel) - 1;
+        let left = unsafe { &*this.cast::<Piece>() }
+            .refs
+            .fetch_sub(1, Ordering::AcqRel)
+            - 1;
         if left == 0 {
             // SAFETY: the last reference: made by `Box::into_raw` in `buffer`.
             let piece = unsafe { Box::from_raw(this.cast::<Piece>()) };
@@ -1176,9 +1451,8 @@ impl Piece {
 /// An own slab has a single long-lived occupant, even if exactly 4 MiB.
 pub(crate) fn rt_slab_kind(size: u64, own: bool) -> Option<Kind> {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let enabled = *ENABLED.get_or_init(|| {
-        !std::env::var("VICTORY_RT_SLAB_HEAPS").is_ok_and(|v| v.trim() == "0")
-    });
+    let enabled = *ENABLED
+        .get_or_init(|| !std::env::var("VICTORY_RT_SLAB_HEAPS").is_ok_and(|v| v.trim() == "0"));
     slab_kind(size, own, enabled)
 }
 
@@ -1188,7 +1462,11 @@ fn slab_kind(size: u64, own: bool, enabled: bool) -> Option<Kind> {
     } else if own {
         None
     } else if size == FIXED_TILE_HEAP {
-        Some(fixed_kind(Kind::Card, crate::hostmem::Pool::RayTracing, size))
+        Some(fixed_kind(
+            Kind::Card,
+            crate::hostmem::Pool::RayTracing,
+            size,
+        ))
     } else {
         Some(Kind::Card)
     }
@@ -1218,7 +1496,10 @@ pub(crate) fn buffer(
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
         Flags: flags,
         ..Default::default()
@@ -1309,14 +1590,26 @@ impl Drop for Tiles {
 /// A piece of `len` bytes (whole 64 KiB tiles, at most the largest piece a buffer is cut from)
 /// of a heap of `kind` for `pool`, with no buffer in it; `None` where it is larger or no heap
 /// has room and none can be made.
-pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Pool, len: u64) -> Option<Tiles> {
+pub(crate) fn tiles(
+    device: &ID3D12Device,
+    kind: Kind,
+    pool: crate::hostmem::Pool,
+    len: u64,
+) -> Option<Tiles> {
     if len == 0 || !len.is_multiple_of(STEP) || len > MOST {
         return None;
     }
     let kind = fixed_kind(kind, pool, len);
     let (heap, number, at) = take(device, kind, len)?;
     crate::hostmem::piece(pool, kind.place(), len);
-    Some(Tiles { heap, number, at, len, kind, pool })
+    Some(Tiles {
+        heap,
+        number,
+        at,
+        len,
+        kind,
+        pool,
+    })
 }
 
 /// The kind a chunk of `len` bytes for `pool` asked of `kind` is taken from: the card's
@@ -1325,7 +1618,9 @@ pub(crate) fn tiles(device: &ID3D12Device, kind: Kind, pool: crate::hostmem::Poo
 /// Streamed geometry has a separate pool for its larger chunks.
 fn fixed_kind(kind: Kind, pool: crate::hostmem::Pool, len: u64) -> Kind {
     match kind {
-        Kind::Card if matches!(pool, crate::hostmem::Pool::RayTracing) && len <= FIXED_TILE_HEAP => {
+        Kind::Card
+            if matches!(pool, crate::hostmem::Pool::RayTracing) && len <= FIXED_TILE_HEAP =>
+        {
             Kind::CardTilesFixed
         }
         Kind::Card if matches!(pool, crate::hostmem::Pool::Geometry) && len == GEOMETRY_CHUNK => {
@@ -1338,9 +1633,17 @@ fn fixed_kind(kind: Kind, pool: crate::hostmem::Pool, len: u64) -> Kind {
 /// For the line of `crate::made`: buffers placed and given back since the
 /// start, pieces lost, heaps held, heaps released since the start.
 pub(crate) fn counts() -> [u64; 5] {
-    let heaps = POOLS.iter().map(|p| {
-        p.lock().unwrap_or_else(|e| e.into_inner()).heaps.iter().flatten().count() as u64
-    }).sum();
+    let heaps = POOLS
+        .iter()
+        .map(|p| {
+            p.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .heaps
+                .iter()
+                .flatten()
+                .count() as u64
+        })
+        .sum();
     [
         COUNT[0].load(Ordering::Relaxed),
         COUNT[1].load(Ordering::Relaxed),
@@ -1352,19 +1655,33 @@ pub(crate) fn counts() -> [u64; 5] {
 
 pub(crate) fn trim_idle(card_pressure: bool, commit_pressure: bool, now: u64) {
     let card_idle = card_pressure.then(|| {
-        crate::cardmem::figures().and_then(|f| card_spare_idle_ms(f, crate::cardmem::tight_budget())).unwrap_or(SPARE_IDLE_MS)
+        crate::cardmem::figures()
+            .and_then(|f| card_spare_idle_ms(f, crate::cardmem::tight_budget()))
+            .unwrap_or(SPARE_IDLE_MS)
     });
     let mut retired = Vec::new();
     {
-        for kind in [Kind::Card, Kind::CardTilesFixed, Kind::Upload, Kind::ReadBack, Kind::Shared] {
+        for kind in [
+            Kind::Card,
+            Kind::CardTilesFixed,
+            Kind::Upload,
+            Kind::ReadBack,
+            Kind::Shared,
+        ] {
             let mut pool = pool(kind);
             let growth = pool.growth;
             let index = if kind.on_card() {
-                card_idle.and_then(|idle| pool.heaps.iter().position(|slot| {
-                    slot.as_ref().is_some_and(|h| trim_card_spare(growth, h.empty(), h.empty_since, now, idle))
-                }))
+                card_idle.and_then(|idle| {
+                    pool.heaps.iter().position(|slot| {
+                        slot.as_ref().is_some_and(|h| {
+                            trim_card_spare(growth, h.empty(), h.empty_since, now, idle)
+                        })
+                    })
+                })
             } else if commit_pressure && growth.allowed(now) {
-                pool.heaps.iter().position(|slot| slot.as_ref().is_some_and(Heap::empty))
+                pool.heaps
+                    .iter()
+                    .position(|slot| slot.as_ref().is_some_and(Heap::empty))
             } else {
                 None
             };

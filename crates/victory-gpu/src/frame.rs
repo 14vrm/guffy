@@ -45,7 +45,11 @@ fn sleep_spin_split(wait: Duration) -> (Duration, Duration) {
 }
 
 /// Measure actual blocking against the original target, including coarse overshoot.
-fn wait_until(deadline: Instant, mut now: impl FnMut() -> Instant, sleep: impl FnOnce(Duration)) -> (Duration, Duration) {
+fn wait_until(
+    deadline: Instant,
+    mut now: impl FnMut() -> Instant,
+    sleep: impl FnOnce(Duration),
+) -> (Duration, Duration) {
     let began = now();
     let (coarse, _) = sleep_spin_split(deadline.saturating_duration_since(began));
     if !coarse.is_zero() {
@@ -59,7 +63,10 @@ fn wait_until(deadline: Instant, mut now: impl FnMut() -> Instant, sleep: impl F
             end = now();
         }
     }
-    (end.saturating_duration_since(began), end.saturating_duration_since(deadline))
+    (
+        end.saturating_duration_since(began),
+        end.saturating_duration_since(deadline),
+    )
 }
 
 struct Clock {
@@ -116,17 +123,31 @@ impl FrameClock {
         // changed settings block. Absorb stale requests for four frames (#219).
         self.live = Some((interval, frame.saturating_add(4)));
         self.restart(interval);
-        tracing::info!(fps, ?interval, "frame interval: applied live frame_rate setting");
+        tracing::info!(
+            fps,
+            ?interval,
+            "frame interval: applied live frame_rate setting"
+        );
     }
 
     fn restart(&mut self, interval: Duration) {
         // A new interval starts from now, after the last tick handed out.
-        let first = LAST.iter().map(|t| t.load(Ordering::Relaxed)).max().unwrap_or(0);
-        self.timer = Some(Clock { start: Instant::now(), interval, first });
+        let first = LAST
+            .iter()
+            .map(|t| t.load(Ordering::Relaxed))
+            .max()
+            .unwrap_or(0);
+        self.timer = Some(Clock {
+            start: Instant::now(),
+            interval,
+            first,
+        });
     }
 
     fn effective_interval_us(&self, asked_us: u32, frame: u64) -> Duration {
-        if let Some((interval, until)) = self.live && frame <= until {
+        if let Some((interval, until)) = self.live
+            && frame <= until
+        {
             return interval;
         }
         // Adapted from @Anon0ne's #1073. Series S can request 60 Hz for a
@@ -159,7 +180,11 @@ pub(crate) extern "system" fn set_interval(
         clock.restart(interval);
         interval
     };
-    tracing::info!(?interval, asked_us = length, "frame interval: asked by the title");
+    tracing::info!(
+        ?interval,
+        asked_us = length,
+        "frame interval: asked by the title"
+    );
     S_OK
 }
 
@@ -169,7 +194,9 @@ fn unpaced() -> bool {
     *ACTIVE.get_or_init(|| {
         let active = std::env::var("VICTORY_REPLAY_UNPACED").as_deref() == Ok("1");
         if active {
-            tracing::warn!("CPU diagnostic: bypassing blocking frame-event waits, title simulation unchanged");
+            tracing::warn!(
+                "CPU diagnostic: bypassing blocking frame-event waits, title simulation unchanged"
+            );
         }
         active
     })
@@ -208,11 +235,21 @@ struct Plan {
     planned: Duration,
 }
 
-fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Duration, replay: bool) -> Option<Plan> {
+fn plan(
+    elapsed: Duration,
+    interval: Duration,
+    first: u64,
+    last: u64,
+    limit: Duration,
+    replay: bool,
+) -> Option<Plan> {
     let period = interval.as_nanos().max(1);
     let poll = limit < interval;
     let after = last.checked_add(1)?;
-    let next = first.checked_add(u64::try_from(elapsed.as_nanos() / period).ok()?)?.checked_add(1)?.max(after);
+    let next = first
+        .checked_add(u64::try_from(elapsed.as_nanos() / period).ok()?)?
+        .checked_add(1)?
+        .max(after);
     let at = u128::from(next - first).checked_mul(period)?;
     let remaining = at.saturating_sub(elapsed.as_nanos());
     let (tick, hr, planned) = if limit.as_nanos() >= remaining && next > after {
@@ -222,9 +259,19 @@ fn plan(elapsed: Duration, interval: Duration, first: u64, last: u64, limit: Dur
     } else if remaining > limit.as_nanos() {
         (next, TIMEOUT, limit)
     } else {
-        (next, S_OK, Duration::from_nanos(u64::try_from(remaining).ok()?))
+        (
+            next,
+            S_OK,
+            Duration::from_nanos(u64::try_from(remaining).ok()?),
+        )
     };
-    Some(Plan { tick, poll, hr, target: elapsed.checked_add(planned)?, planned })
+    Some(Plan {
+        tick,
+        poll,
+        hr,
+        target: elapsed.checked_add(planned)?,
+        planned,
+    })
 }
 
 fn issues_token(kind: u32, hr: HRESULT, flags: u32) -> bool {
@@ -248,16 +295,37 @@ pub(crate) extern "system" fn wait(
     let (start, elapsed, interval, first, previous) = {
         let mut clock = clock();
         let now = Instant::now();
-        let c = clock.timer.get_or_insert(Clock { start: now, interval: SIXTIETH, first: 0 });
-        (c.start, now.saturating_duration_since(c.start), c.interval, c.first, last(kind).load(Ordering::Relaxed))
+        let c = clock.timer.get_or_insert(Clock {
+            start: now,
+            interval: SIXTIETH,
+            first: 0,
+        });
+        (
+            c.start,
+            now.saturating_duration_since(c.start),
+            c.interval,
+            c.first,
+            last(kind).load(Ordering::Relaxed),
+        )
     };
     let limit = Duration::from_millis(u64::from(timeout_ms));
     #[cfg(feature = "replay")]
     let replay = unpaced();
     #[cfg(not(feature = "replay"))]
     let replay = false;
-    let Plan { tick, poll, mut hr, target, planned } = plan(elapsed, interval, first, previous, limit, replay)
-        .unwrap_or(Plan { tick: previous, poll: limit < interval, hr: TIMEOUT, target: elapsed, planned: Duration::ZERO });
+    let Plan {
+        tick,
+        poll,
+        mut hr,
+        target,
+        planned,
+    } = plan(elapsed, interval, first, previous, limit, replay).unwrap_or(Plan {
+        tick: previous,
+        poll: limit < interval,
+        hr: TIMEOUT,
+        target: elapsed,
+        planned: Duration::ZERO,
+    });
     let _timed = crate::framewaits::call(if poll {
         crate::framewaits::Call::EventPoll
     } else {
@@ -339,24 +407,38 @@ mod tests {
         let epoch = Instant::now();
         let us = Duration::from_micros;
         for (limit, delay, blocked, hr) in [
-            (16000, 0, 8000, S_OK), (16000, 2000, 6000, S_OK), (16000, 6900, 1100, S_OK),
-            (16000, 10000, 0, S_OK), (3000, 1000, 2000, TIMEOUT), (3000, 9000, 0, TIMEOUT),
+            (16000, 0, 8000, S_OK),
+            (16000, 2000, 6000, S_OK),
+            (16000, 6900, 1100, S_OK),
+            (16000, 10000, 0, S_OK),
+            (3000, 1000, 2000, TIMEOUT),
+            (3000, 9000, 0, TIMEOUT),
             (8000, 0, 8000, S_OK),
         ] {
             let p = plan(us(8000), us(16000), 0, 0, us(limit), false).unwrap();
             assert_eq!(p.hr, hr);
             let now = std::cell::Cell::new(epoch + us(8000 + delay));
-            let (actual, late) = wait_until(epoch + p.target, || {
-                let t = now.get();
-                now.set(t + us(1));
-                t
-            }, |d| now.set(now.get() + d));
+            let (actual, late) = wait_until(
+                epoch + p.target,
+                || {
+                    let t = now.get();
+                    now.set(t + us(1));
+                    t
+                },
+                |d| now.set(now.get() + d),
+            );
             assert_eq!(actual, us(blocked));
             assert_eq!(late, us(delay).saturating_sub(p.planned));
         }
         let time = std::cell::Cell::new(epoch);
-        assert_eq!(wait_until(epoch + us(8000), || time.get(), |d| time.set(epoch + d + us(2000))),
-            (us(8500), us(500)));
+        assert_eq!(
+            wait_until(
+                epoch + us(8000),
+                || time.get(),
+                |d| time.set(epoch + d + us(2000))
+            ),
+            (us(8500), us(500))
+        );
     }
 
     #[test]
@@ -385,15 +467,29 @@ mod tests {
         for hz in [30, 40, 60, 120, 240] {
             let interval = Duration::from_micros((1_000_000 + hz / 2) / hz);
             for i in 0..500 {
-                let p = plan(interval * i + Duration::from_micros(300), interval, 12, 12 + u64::from(i), interval, false).unwrap();
-                assert_eq!((p.hr, p.target, p.tick), (S_OK, interval * (i + 1), 13 + u64::from(i)));
+                let p = plan(
+                    interval * i + Duration::from_micros(300),
+                    interval,
+                    12,
+                    12 + u64::from(i),
+                    interval,
+                    false,
+                )
+                .unwrap();
+                assert_eq!(
+                    (p.hr, p.target, p.tick),
+                    (S_OK, interval * (i + 1), 13 + u64::from(i))
+                );
             }
         }
     }
 
     #[test]
     fn sleep_spin_split_keeps_zero_overhead_and_caps_spin_tail_at_1500us() {
-        assert_eq!(sleep_spin_split(Duration::ZERO), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(
+            sleep_spin_split(Duration::ZERO),
+            (Duration::ZERO, Duration::ZERO)
+        );
         assert_eq!(
             sleep_spin_split(Duration::from_micros(500)),
             (Duration::ZERO, Duration::from_micros(500))
@@ -408,9 +504,11 @@ mod tests {
         );
         assert_eq!(
             sleep_spin_split(SIXTIETH),
-            (Duration::from_micros(16_667 - 1500), Duration::from_micros(1500))
+            (
+                Duration::from_micros(16_667 - 1500),
+                Duration::from_micros(1500)
+            )
         );
-
     }
 
     #[test]
@@ -419,22 +517,43 @@ mod tests {
         clock.apply(Some(60), None, 100);
         assert_eq!(clock.effective_interval_us(33_333, 100), SIXTIETH);
         clock.apply(Some(30), None, 100);
-        assert_eq!(clock.effective_interval_us(16_667, 104), Duration::from_micros(33_333));
-        assert_eq!(clock.effective_interval_us(25_000, 105), Duration::from_millis(25));
+        assert_eq!(
+            clock.effective_interval_us(16_667, 104),
+            Duration::from_micros(33_333)
+        );
+        assert_eq!(
+            clock.effective_interval_us(25_000, 105),
+            Duration::from_millis(25)
+        );
     }
 
     #[test]
     fn configured_40_corrects_only_the_reported_interval_at_boot_and_later() {
-        let clock = FrameClock { configured_fps: Some(40), ..Default::default() };
+        let clock = FrameClock {
+            configured_fps: Some(40),
+            ..Default::default()
+        };
         assert!(clock.timer.is_none());
-        assert_eq!(clock.effective_interval_us(16_667, 0), Duration::from_millis(25));
+        assert_eq!(
+            clock.effective_interval_us(16_667, 0),
+            Duration::from_millis(25)
+        );
         assert_eq!(clock.effective_interval_us(0, 1), SIXTIETH);
         for us in [8_333, 16_666, 20_000, 25_000, 33_333, 50_000] {
-            assert_eq!(clock.effective_interval_us(us, 100), Duration::from_micros(u64::from(us)));
+            assert_eq!(
+                clock.effective_interval_us(us, 100),
+                Duration::from_micros(u64::from(us))
+            );
         }
-        assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
+        assert_eq!(
+            clock.effective_interval_us(16_667, 200),
+            Duration::from_millis(25)
+        );
         for configured_fps in [None, Some(0), Some(20), Some(30), Some(45), Some(60)] {
-            let clock = FrameClock { configured_fps, ..Default::default() };
+            let clock = FrameClock {
+                configured_fps,
+                ..Default::default()
+            };
             assert_eq!(clock.effective_interval_us(16_667, 0), SIXTIETH);
         }
     }
@@ -443,10 +562,22 @@ mod tests {
     fn live_40_survives_display_commits_until_changed_or_cleared() {
         let mut clock = FrameClock::default();
         clock.apply(Some(40), None, 100);
-        assert_eq!(clock.timer.as_ref().unwrap().interval, Duration::from_millis(25));
-        assert_eq!(clock.effective_interval_us(33_333, 104), Duration::from_millis(25));
-        assert_eq!(clock.effective_interval_us(33_333, 105), Duration::from_micros(33_333));
-        assert_eq!(clock.effective_interval_us(16_667, 200), Duration::from_millis(25));
+        assert_eq!(
+            clock.timer.as_ref().unwrap().interval,
+            Duration::from_millis(25)
+        );
+        assert_eq!(
+            clock.effective_interval_us(33_333, 104),
+            Duration::from_millis(25)
+        );
+        assert_eq!(
+            clock.effective_interval_us(33_333, 105),
+            Duration::from_micros(33_333)
+        );
+        assert_eq!(
+            clock.effective_interval_us(16_667, 200),
+            Duration::from_millis(25)
+        );
         clock.apply(Some(60), None, 201);
         assert_eq!(clock.effective_interval_us(25_000, 201), SIXTIETH);
         assert_eq!(clock.effective_interval_us(16_667, 300), SIXTIETH);
@@ -455,7 +586,10 @@ mod tests {
         assert_eq!(clock.effective_interval_us(16_667, 302), SIXTIETH);
         clock.apply(Some(40), None, 303);
         clock.apply(None, Some(40), 304);
-        assert_eq!(clock.effective_interval_us(16_667, 304), Duration::from_millis(25));
+        assert_eq!(
+            clock.effective_interval_us(16_667, 304),
+            Duration::from_millis(25)
+        );
         assert_eq!(clock.effective_interval_us(16_667, 309), SIXTIETH);
     }
 }

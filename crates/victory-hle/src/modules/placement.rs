@@ -142,7 +142,11 @@ fn described(relation: u32) -> Option<Vec<Vec<u8>>> {
     if len == 0 || describe(relation, words.as_mut_ptr().cast(), &mut len) == 0 {
         return None;
     }
-    let bytes: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).take(len as usize).collect();
+    let bytes: Vec<u8> = words
+        .iter()
+        .flat_map(|w| w.to_le_bytes())
+        .take(len as usize)
+        .collect();
     let mut entries = Vec::new();
     let mut at = 0;
     while at + 8 <= bytes.len() {
@@ -160,7 +164,10 @@ fn described(relation: u32) -> Option<Vec<Vec<u8>>> {
 
 /// The `n` bytes of `bytes` at `at` as a number.
 fn word(bytes: &[u8], at: usize, n: usize) -> u64 {
-    bytes[at..at + n].iter().rev().fold(0u64, |v, &b| v << 8 | u64::from(b))
+    bytes[at..at + n]
+        .iter()
+        .rev()
+        .fold(0u64, |v, &b| v << 8 | u64::from(b))
 }
 
 /// The host's cores: of each, its efficiency class and its processors.
@@ -217,7 +224,12 @@ fn largest_cache_mask(caches: &[(u64, u64)], fast: u64) -> u64 {
 
 fn fastest_mask(cores: &[(u8, u64)]) -> Option<u64> {
     let fastest = cores.iter().map(|core| core.0).max()?;
-    Some(cores.iter().filter(|core| core.0 == fastest).fold(0, |all, core| all | core.1))
+    Some(
+        cores
+            .iter()
+            .filter(|core| core.0 == fastest)
+            .fold(0, |all, core| all | core.1),
+    )
 }
 
 /// The host's better cores, as a mask of their processors: of its cores of
@@ -239,7 +251,11 @@ fn better(cores: &[(u8, u64)]) -> Option<(u64, u64)> {
         .filter(|cache| cache.1 & fast != 0)
         .collect();
     let under = largest_cache_mask(&caches, fast);
-    let preferred = if under & fast != 0 { under & fast } else { fast };
+    let preferred = if under & fast != 0 {
+        under & fast
+    } else {
+        fast
+    };
     // A second equal-class cache domain is not an efficiency core.
     Some((preferred, fast))
 }
@@ -292,14 +308,21 @@ pub fn start() {
 static BACKGROUND_MASK: AtomicU64 = AtomicU64::new(0);
 fn spare_cores(allowed: u64, fast: u64) -> u64 {
     let slow = allowed & !fast;
-    if slow.count_ones() >= 4 && (allowed & fast).count_ones() >= 4 { slow } else { 0 }
+    if slow.count_ones() >= 4 && (allowed & fast).count_ones() >= 4 {
+        slow
+    } else {
+        0
+    }
 }
 
 fn background_ecores_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         !matches!(
-            std::env::var("VICTORY_BG_ECORES").ok().as_deref().map(str::trim),
+            std::env::var("VICTORY_BG_ECORES")
+                .ok()
+                .as_deref()
+                .map(str::trim),
             Some("0" | "off" | "false" | "OFF" | "FALSE")
         )
     })
@@ -326,14 +349,21 @@ pub(crate) fn background_ecores_count() -> usize {
 /// thread onto non-frame E-cores so background decompression/compiles never preempt
 /// P-core title/render threads on hybrid CPUs (e.g. i5-14600KF 6P+8E).
 pub(crate) fn bind_background_ecores(ecores_only: bool) {
-    let Some(bg_mask) = background_ecores_mask() else { return };
+    let Some(bg_mask) = background_ecores_mask() else {
+        return;
+    };
     // Restore the worker's original affinity on bulk loads. Its inherited
     // mask may be narrower than the process-wide mask.
     thread_local! { static OLD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
     let previous = OLD.get();
-    if ecores_only == (previous != 0) { return; }
+    if ecores_only == (previous != 0) {
+        return;
+    }
     let set = host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize);
-    let old = set(current_thread(), if ecores_only { bg_mask } else { previous });
+    let old = set(
+        current_thread(),
+        if ecores_only { bg_mask } else { previous },
+    );
     if old == 0 {
         tracing::debug!("thread placement: background affinity request declined");
         return;
@@ -371,10 +401,20 @@ pub(crate) fn physical_fast_cores() -> usize {
 
 fn physical_or_estimate(physical: usize, logical: usize) -> usize {
     // Without topology, assume two SMT siblings rather than oversizing the DSP pool.
-    if physical == 0 { (logical / 2).max(1) } else { physical }
+    if physical == 0 {
+        (logical / 2).max(1)
+    } else {
+        physical
+    }
 }
 
-fn select_cores(cores: &[(u8, u64)], allowed: u64, preferred: u64, fast: u64, mode: Mode) -> Placement {
+fn select_cores(
+    cores: &[(u8, u64)],
+    allowed: u64,
+    preferred: u64,
+    fast: u64,
+    mode: Mode,
+) -> Placement {
     // A process may have only the second sibling, or only a different L3 domain.
     let mut frame = preferred & allowed;
     if frame == 0 {
@@ -409,11 +449,15 @@ fn chosen() -> Placement {
     let get = host!("kernel32.dll", "GetProcessAffinityMask": extern "system" fn(*mut c_void, *mut usize, *mut usize) -> i32);
     let (mut allowed, mut system) = (0usize, 0usize);
     if get(process, &mut allowed, &mut system) == 0 {
-        tracing::warn!("thread placement: the host would not say the process's processors; nothing is bound");
+        tracing::warn!(
+            "thread placement: the host would not say the process's processors; nothing is bound"
+        );
         return Placement::default();
     }
     let Some((better, fast)) = better(&cores) else {
-        tracing::info!("thread placement: the host does not describe its cores in one group; nothing is bound");
+        tracing::info!(
+            "thread placement: the host does not describe its cores in one group; nothing is bound"
+        );
         return Placement::default();
     };
     let selected = select_cores(&cores, allowed as u64, better, fast, mode());
@@ -508,7 +552,9 @@ impl AudioCores {
 fn bind_audio(thread: *mut c_void, policy: AudioCores) {
     if let Some(mask) = policy.mask(placement()) {
         // SAFETY: a host thread handle and a subset of the process mask.
-        if unsafe { windows_sys::Win32::System::Threading::SetThreadAffinityMask(thread, mask) } == 0 {
+        if unsafe { windows_sys::Win32::System::Threading::SetThreadAffinityMask(thread, mask) }
+            == 0
+        {
             tracing::debug!("audio: host declined thread affinity");
         }
     }
@@ -517,7 +563,8 @@ fn bind_audio(thread: *mut c_void, policy: AudioCores) {
 fn disable_thread_power_throttling(thread: *mut c_void) -> bool {
     use windows_sys::Win32::System::Threading::{
         SetThreadInformation, THREAD_POWER_THROTTLING_CURRENT_VERSION,
-        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE, ThreadPowerThrottling,
+        THREAD_POWER_THROTTLING_EXECUTION_SPEED, THREAD_POWER_THROTTLING_STATE,
+        ThreadPowerThrottling,
     };
     let keep = THREAD_POWER_THROTTLING_STATE {
         Version: THREAD_POWER_THROTTLING_CURRENT_VERSION,
@@ -526,7 +573,12 @@ fn disable_thread_power_throttling(thread: *mut c_void) -> bool {
     };
     // SAFETY: the host borrows the thread handle and the typed state only for this call.
     unsafe {
-        SetThreadInformation(thread, ThreadPowerThrottling, (&raw const keep).cast(), size_of_val(&keep) as u32) != 0
+        SetThreadInformation(
+            thread,
+            ThreadPowerThrottling,
+            (&raw const keep).cast(),
+            size_of_val(&keep) as u32,
+        ) != 0
     }
 }
 
@@ -550,14 +602,19 @@ fn register_pro_audio() -> Option<ProAudio> {
     type Revert = unsafe extern "system" fn(*mut c_void) -> i32;
     // Resolve both exports before acquiring anything. The host caches the DLL.
     static AVRT: OnceLock<Option<(Set, Revert)>> = OnceLock::new();
-    let &(set, revert) = AVRT.get_or_init(|| {
-        let set = crate::host::function("avrt.dll", "AvSetMmThreadCharacteristicsW")?;
-        let revert = crate::host::function("avrt.dll", "AvRevertMmThreadCharacteristics")?;
-        // SAFETY: these are the documented signatures of the System32 exports.
-        Some(unsafe {
-            (std::mem::transmute::<usize, Set>(set), std::mem::transmute::<usize, Revert>(revert))
+    let &(set, revert) = AVRT
+        .get_or_init(|| {
+            let set = crate::host::function("avrt.dll", "AvSetMmThreadCharacteristicsW")?;
+            let revert = crate::host::function("avrt.dll", "AvRevertMmThreadCharacteristics")?;
+            // SAFETY: these are the documented signatures of the System32 exports.
+            Some(unsafe {
+                (
+                    std::mem::transmute::<usize, Set>(set),
+                    std::mem::transmute::<usize, Revert>(revert),
+                )
+            })
         })
-    }).as_ref()?;
+        .as_ref()?;
     let mut index = 0;
     // SAFETY: NUL-terminated task name and a writable task index.
     let handle = unsafe { set(windows_sys::w!("Pro Audio"), &mut index) };
@@ -583,16 +640,28 @@ pub(crate) fn audio_mmcss() -> bool {
 /// Keep the returned guard for the whole worker loop. XMA can opt out of
 /// priority changes while keeping the console float mode and affinity.
 #[must_use]
-pub(crate) fn audio_thread(priority: Option<i32>, role: &'static str, mmcss: bool) -> Option<ProAudio> {
+pub(crate) fn audio_thread(
+    priority: Option<i32>,
+    role: &'static str,
+    mmcss: bool,
+) -> Option<ProAudio> {
     console_float_mode();
     let thread = current_thread();
     bind_audio(thread, AudioCores::get());
     let priority = priority?;
     let high_qos = disable_thread_power_throttling(thread);
     // SAFETY: the pseudo-handle refers to this worker.
-    let raised = unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) != 0 };
+    let raised =
+        unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) != 0 };
     let guard = if mmcss { register_pro_audio() } else { None };
-    tracing::info!(role, priority, raised, high_qos, mmcss = guard.is_some(), "audio: worker scheduling");
+    tracing::info!(
+        role,
+        priority,
+        raised,
+        high_qos,
+        mmcss = guard.is_some(),
+        "audio: worker scheduling"
+    );
     guard
 }
 
@@ -607,7 +676,12 @@ fn ensure_title_audio(priority: i32, register: impl FnOnce() -> Option<ProAudio>
     if priority == THREAD_PRIORITY_TIME_CRITICAL && !TITLE_ATTEMPTED.replace(true) {
         let guard = register();
         static LOGGED: OnceLock<()> = OnceLock::new();
-        LOGGED.get_or_init(|| tracing::info!(mmcss = guard.is_some(), "audio: title Pro Audio registration"));
+        LOGGED.get_or_init(|| {
+            tracing::info!(
+                mmcss = guard.is_some(),
+                "audio: title Pro Audio registration"
+            )
+        });
         TITLE_AUDIO.set(guard);
     }
 }
@@ -673,7 +747,8 @@ extern "system" fn title_start(start: *mut c_void) -> u32 {
     // IDs, a cross-thread handshake and checks in the packet or sleep paths.
     if audio_mmcss() {
         // SAFETY: the pseudo-handle refers to this newly started thread.
-        let priority = unsafe { windows_sys::Win32::System::Threading::GetThreadPriority(current_thread()) };
+        let priority =
+            unsafe { windows_sys::Win32::System::Threading::GetThreadPriority(current_thread()) };
         ensure_title_audio(priority, register_pro_audio);
     }
     let result = start(parameter);
@@ -724,14 +799,27 @@ pub extern "system" fn CreateThread(
     let create = host!("kernel32.dll", "CreateThread": extern "system" fn(*const c_void, usize, *const c_void, *mut c_void, u32, *mut u32) -> *mut c_void);
     let (start, parameter, wrapped) = if !start.is_null() {
         // SAFETY: the title passes a thread start routine with this signature.
-        let routine = unsafe { std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start) };
-        let wrapped = Box::into_raw(Box::new(Start { start: routine, parameter }));
-        (title_start as *const c_void, wrapped.cast::<c_void>(), Some(wrapped))
+        let routine = unsafe {
+            std::mem::transmute::<*const c_void, extern "system" fn(*mut c_void) -> u32>(start)
+        };
+        let wrapped = Box::into_raw(Box::new(Start {
+            start: routine,
+            parameter,
+        }));
+        (
+            title_start as *const c_void,
+            wrapped.cast::<c_void>(),
+            Some(wrapped),
+        )
     } else {
         (start, parameter, None)
     };
     let bind_before_start = bound_to().is_some();
-    let host_flags = if bind_before_start { flags | CREATE_SUSPENDED } else { flags };
+    let host_flags = if bind_before_start {
+        flags | CREATE_SUSPENDED
+    } else {
+        flags
+    };
     let thread = create(attributes, stack, start, parameter, host_flags, id);
     if thread.is_null() {
         if let Some(wrapped) = wrapped {
@@ -762,7 +850,11 @@ pub extern "system" fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -
             });
             bound
         }
-        None => host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize)(thread, mask),
+        None => {
+            host!("kernel32.dll", "SetThreadAffinityMask": extern "system" fn(*mut c_void, usize) -> usize)(
+                thread, mask,
+            )
+        }
     }
 }
 
@@ -770,8 +862,16 @@ fn host_cores() -> Result<[u64; CONSOLE_PROCESSORS], NoCores> {
     // (efficiency class, the core's processors)
     let found = classed_cores()?;
     // On a host with two kinds of core, the faster kind (the higher class).
-    let fastest = found.iter().map(|core| core.0).max().ok_or(NoCores::NotTold)?;
-    let mut masks: Vec<u64> = found.iter().filter(|core| core.0 == fastest && core.1 != 0).map(|core| core.1).collect();
+    let fastest = found
+        .iter()
+        .map(|core| core.0)
+        .max()
+        .ok_or(NoCores::NotTold)?;
+    let mut masks: Vec<u64> = found
+        .iter()
+        .filter(|core| core.0 == fastest && core.1 != 0)
+        .map(|core| core.1)
+        .collect();
     masks.sort_unstable_by_key(|mask| mask.trailing_zeros());
     if masks.len() < CONSOLE_PROCESSORS {
         return Err(NoCores::Few(masks.len()));
@@ -792,7 +892,11 @@ fn listed(mask: u64) -> String {
         while n < 64 && mask >> n & 1 == 1 {
             n += 1;
         }
-        out.push(if n - 1 == first { format!("{first}") } else { format!("{first}-{}", n - 1) });
+        out.push(if n - 1 == first {
+            format!("{first}")
+        } else {
+            format!("{first}-{}", n - 1)
+        });
     }
     out.join(", ")
 }
@@ -817,7 +921,9 @@ fn placed(mask: u64) -> Placed {
     }
     match cores() {
         Ok(cores) => Placed::Host(
-            (0..CONSOLE_PROCESSORS).filter(|k| mask >> k & 1 == 1).fold(0, |host, k| host | cores[k]),
+            (0..CONSOLE_PROCESSORS)
+                .filter(|k| mask >> k & 1 == 1)
+                .fold(0, |host, k| host | cores[k]),
         ),
         Err(_) => Placed::Dropped,
     }
@@ -839,7 +945,10 @@ fn said(mask: u64, host: Option<u64>, done: bool) {
             accepted = done,
             "thread placement: the title places a thread on console processors; it runs on the host's"
         ),
-        None => tracing::debug!(console = listed(mask), "thread placement: the title places a thread on console processors; not passed on"),
+        None => tracing::debug!(
+            console = listed(mask),
+            "thread placement: the title places a thread on console processors; not passed on"
+        ),
     }
 }
 
@@ -856,13 +965,20 @@ pub extern "system" fn SetThreadGroupAffinity(
     }
     // SAFETY: the title passes a `GROUP_AFFINITY`.
     let asked = unsafe { affinity.read_unaligned() };
-    let placed = if mode() == Mode::Title { placed(asked.mask as u64) } else { Placed::Dropped };
+    let placed = if mode() == Mode::Title {
+        placed(asked.mask as u64)
+    } else {
+        Placed::Dropped
+    };
     match placed {
         Placed::AsItIs => set(thread, affinity, previous),
         Placed::Host(mask) => {
             // (The group as the title has it: it reads the thread's own
             // first, and the cores are all of group 0.)
-            let host = GroupAffinity { mask: mask as usize, ..asked };
+            let host = GroupAffinity {
+                mask: mask as usize,
+                ..asked
+            };
             let done = set(thread, &host, previous);
             said(asked.mask as u64, Some(mask), done != 0);
             done
@@ -936,7 +1052,9 @@ pub fn recording_priority_enabled() -> bool {
 /// Preserve the title's priority cap and any priority change during a phase.
 /// In particular, a serial phase can run on a thread with other duties.
 pub fn with_recording_priority<T>(record: impl FnOnce() -> T) -> T {
-    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, SetThreadPriority};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentThread, GetThreadPriority, SetThreadPriority,
+    };
     if !recording_priority_enabled() {
         return record();
     }
@@ -957,7 +1075,9 @@ fn record_at_priority<T>(
     record: impl FnOnce() -> T,
 ) -> T {
     use windows_sys::Win32::System::Threading::THREAD_PRIORITY_HIGHEST;
-    let target = cap.map_or(THREAD_PRIORITY_HIGHEST, |max| max.min(THREAD_PRIORITY_HIGHEST));
+    let target = cap.map_or(THREAD_PRIORITY_HIGHEST, |max| {
+        max.min(THREAD_PRIORITY_HIGHEST)
+    });
     let before = get();
     // GetThreadPriority returns i32::MAX on failure, which also skips the raise.
     if before >= target || !set(target) {
@@ -972,7 +1092,9 @@ fn record_at_priority<T>(
     let _restore = Restore(|| {
         if get() == target && !set(before) {
             static WARNED: OnceLock<()> = OnceLock::new();
-            WARNED.get_or_init(|| tracing::warn!("thread placement: could not restore priority after recording"));
+            WARNED.get_or_init(|| {
+                tracing::warn!("thread placement: could not restore priority after recording")
+            });
         }
     });
     record()
@@ -1001,7 +1123,9 @@ fn set_thread_priority(
             _ => priority,
         }
     };
-    let result = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32)(thread, clamped);
+    let result = host!("kernel32.dll", "SetThreadPriority": extern "system" fn(*mut c_void, i32) -> i32)(
+        thread, clamped,
+    );
     if result == 0 {
         return result;
     }
@@ -1012,7 +1136,11 @@ fn set_thread_priority(
         }
         static LOGGED: OnceLock<()> = OnceLock::new();
         LOGGED.get_or_init(|| {
-            tracing::info!(eco_qos_disabled, mmcss_opt_in = mmcss, "audio: time-critical title thread")
+            tracing::info!(
+                eco_qos_disabled,
+                mmcss_opt_in = mmcss,
+                "audio: time-critical title thread"
+            )
         });
     }
     // Remote raises after title_start and remote lowerings cannot register or
@@ -1047,7 +1175,9 @@ pub extern "system" fn SetProcessPriorityBoost(process: *mut c_void, disable: i3
         tracing::debug!("priority boost: kept Windows wake boosts enabled");
         return 1;
     }
-    host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(process, disable)
+    host!("kernel32.dll", "SetProcessPriorityBoost": extern "system" fn(*mut c_void, i32) -> i32)(
+        process, disable,
+    )
 }
 
 pub(crate) fn module() -> HleModule {
@@ -1071,7 +1201,9 @@ pub(crate) fn module() -> HleModule {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{AudioCores, CONSOLE_PROCESSORS, Mode, fastest_mask, largest_cache_mask, select_cores};
+    use super::{
+        AudioCores, CONSOLE_PROCESSORS, Mode, fastest_mask, largest_cache_mask, select_cores,
+    };
 
     pub(crate) fn frame_counts(physical: usize, smt: bool, efficiency: usize) -> (usize, usize) {
         let width = if smt { 2 } else { 1 };
@@ -1082,7 +1214,10 @@ pub(crate) mod tests {
         let allowed = (1 << (width * physical + efficiency)) - 1;
         let fast = fastest_mask(&cores).unwrap();
         let selected = select_cores(&cores, allowed, fast, fast, Mode::Fast);
-        (selected.bound.unwrap_or(allowed as usize).count_ones() as usize, selected.physical)
+        (
+            selected.bound.unwrap_or(allowed as usize).count_ones() as usize,
+            selected.physical,
+        )
     }
 
     #[test]
@@ -1156,13 +1291,18 @@ pub(crate) mod tests {
                 for _ in 0..3 {
                     ensure_title_audio(15, || {
                         attempts += 1;
-                        success.then(|| ProAudio { handle: std::ptr::dangling_mut(), revert })
+                        success.then(|| ProAudio {
+                            handle: std::ptr::dangling_mut(),
+                            revert,
+                        })
                     });
                 }
                 assert_eq!(attempts, 1);
                 assert_eq!(REVERTS.load(Relaxed), 0);
                 drop(TITLE_AUDIO.take());
-            }).join().unwrap();
+            })
+            .join()
+            .unwrap();
             assert_eq!(REVERTS.load(Relaxed), usize::from(success));
         }
     }
@@ -1170,7 +1310,10 @@ pub(crate) mod tests {
     #[cfg(windows)]
     #[test]
     fn title_audio_mmcss_reverts_on_self_demotion_and_can_register_again() {
-        use super::{ProAudio, THREAD_PRIORITY_TIME_CRITICAL, TITLE_ATTEMPTED, current_thread, set_thread_priority};
+        use super::{
+            ProAudio, THREAD_PRIORITY_TIME_CRITICAL, TITLE_ATTEMPTED, current_thread,
+            set_thread_priority,
+        };
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
         static REVERTS: AtomicUsize = AtomicUsize::new(0);
@@ -1187,7 +1330,10 @@ pub(crate) mod tests {
                 set_thread_priority(thread, priority, enabled, || {
                     assert!(enabled);
                     assert_eq!(priority, THREAD_PRIORITY_TIME_CRITICAL);
-                    Some(ProAudio { handle: std::ptr::dangling_mut(), revert })
+                    Some(ProAudio {
+                        handle: std::ptr::dangling_mut(),
+                        revert,
+                    })
                 })
             };
             for (enabled, before) in [(false, 0), (true, 0), (true, 1)] {
@@ -1198,7 +1344,9 @@ pub(crate) mod tests {
                 assert!(!TITLE_ATTEMPTED.get());
                 assert_eq!(REVERTS.load(Relaxed), before + usize::from(enabled));
             }
-        }).join().unwrap();
+        })
+        .join()
+        .unwrap();
         assert_eq!(REVERTS.load(Relaxed), 2);
     }
 
@@ -1207,7 +1355,9 @@ pub(crate) mod tests {
     fn suspended_title_audio_registers_on_the_target_before_its_first_instruction() {
         use std::ptr::{null, null_mut};
         use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
-        use windows_sys::Win32::System::Threading::{GetExitCodeThread, ResumeThread, WaitForSingleObject};
+        use windows_sys::Win32::System::Threading::{
+            GetExitCodeThread, ResumeThread, WaitForSingleObject,
+        };
 
         extern "system" fn entry(_: *mut std::ffi::c_void) -> u32 {
             u32::from(super::TITLE_ATTEMPTED.get())
@@ -1218,7 +1368,8 @@ pub(crate) mod tests {
         let Ok(expected) = std::env::var("VODKA_TEST_AUDIO_MMCSS") else {
             for value in [None, Some("0"), Some("1")] {
                 let mut child = std::process::Command::new(std::env::current_exe().unwrap());
-                child.args(["--exact", std::thread::current().name().unwrap()])
+                child
+                    .args(["--exact", std::thread::current().name().unwrap()])
                     .env("VODKA_TEST_AUDIO_MMCSS", value.unwrap_or("0"))
                     .env_remove("VICTORY_AUDIO_MMCSS");
                 if let Some(value) = value {
@@ -1236,7 +1387,12 @@ pub(crate) mod tests {
         };
         for priority in [0, super::THREAD_PRIORITY_TIME_CRITICAL] {
             let thread = super::CreateThread(
-                null(), 0, entry as *const _, null_mut(), super::CREATE_SUSPENDED, null_mut(),
+                null(),
+                0,
+                entry as *const _,
+                null_mut(),
+                super::CREATE_SUSPENDED,
+                null_mut(),
             );
             assert!(!thread.is_null());
             let set = super::SetThreadPriority(thread, priority);
@@ -1254,7 +1410,10 @@ pub(crate) mod tests {
             assert_eq!(resumed, 1);
             assert_eq!(wait, WAIT_OBJECT_0);
             assert_ne!(read, 0);
-            assert_eq!(attempted, u32::from(expected == "1" && priority == super::THREAD_PRIORITY_TIME_CRITICAL));
+            assert_eq!(
+                attempted,
+                u32::from(expected == "1" && priority == super::THREAD_PRIORITY_TIME_CRITICAL)
+            );
             assert!(!super::TITLE_ATTEMPTED.get());
         }
     }
@@ -1272,7 +1431,13 @@ pub(crate) mod tests {
     #[test]
     fn recording_priority_respects_title_cap_and_restores_after_nested_phases() {
         use std::cell::Cell;
-        for (cap, expected) in [(None, 2), (Some(15), 2), (Some(1), 1), (Some(0), 0), (Some(-2), -2)] {
+        for (cap, expected) in [
+            (None, 2),
+            (Some(15), 2),
+            (Some(1), 1),
+            (Some(0), 0),
+            (Some(-2), -2),
+        ] {
             let priority = Cell::new(-2);
             let writes = Cell::new(0);
             let get = || priority.get();
@@ -1296,7 +1461,8 @@ pub(crate) mod tests {
     #[test]
     fn recording_priority_leaves_higher_priorities_and_failed_calls_alone() {
         for existing in [2, 15, i32::MAX] {
-            let result = super::record_at_priority(None, || existing, |_| panic!("unexpected write"), || 42);
+            let result =
+                super::record_at_priority(None, || existing, |_| panic!("unexpected write"), || 42);
             assert_eq!(result, 42);
         }
         let result = super::record_at_priority(

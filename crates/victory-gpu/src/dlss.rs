@@ -61,7 +61,9 @@ pub mod nr;
 /// `VICTORY_UPSCALER=off` leaves the title's own, unhooked.
 pub fn wanted() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("VICTORY_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off")))
+    *ON.get_or_init(|| {
+        std::env::var("VICTORY_UPSCALER").map_or(true, |v| !v.trim().eq_ignore_ascii_case("off"))
+    })
 }
 
 /// The upscalers: the title's own (TAA2), DLSS, FSR, XeSS.
@@ -107,7 +109,10 @@ fn ready(upscaler: u32) -> bool {
     match upscaler {
         DLSS => NGX.get().is_some(),
         FSR => crate::fsr::ready(),
-        DITTO => crate::host::host().is_some() && crate::fsr::prepare_for(crate::ffx::Library::Ditto).is_ok(),
+        DITTO => {
+            crate::host::host().is_some()
+                && crate::fsr::prepare_for(crate::ffx::Library::Ditto).is_ok()
+        }
         XESS => crate::xess::ready(),
         _ => true,
     }
@@ -133,7 +138,10 @@ fn upscaler_of(taken: u64) -> u32 {
 /// not ready leaves the title's own ([`status`] says why).
 fn asked_upscaler() -> u32 {
     match ASKED_UPSCALER.load(Relaxed) {
-        DEFAULT => [DLSS, FSR, XESS].into_iter().find(|&u| ready(u)).unwrap_or(OWN),
+        DEFAULT => [DLSS, FSR, XESS]
+            .into_iter()
+            .find(|&u| ready(u))
+            .unwrap_or(OWN),
         u if ready(u) => u,
         _ => OWN,
     }
@@ -147,7 +155,8 @@ static BUDGETED_OUTPUT: OnceLock<(u32, u32)> = OnceLock::new();
 /// Called once by the host's first settings apply after all budget patches succeed.
 pub fn render_pools_ready(width: u32, height: u32) {
     if BUDGETED_OUTPUT.set((width, height)).is_ok()
-        && TAKEN.load(Relaxed) == NOT_TAKEN && SIZES.load(Relaxed) == 0
+        && TAKEN.load(Relaxed) == NOT_TAKEN
+        && SIZES.load(Relaxed) == 0
         && RESET_REQUEST.load(Relaxed) != 0
         && let Some(scale) = dlss_mip_scale(selection(), None)
     {
@@ -160,14 +169,31 @@ pub fn render_pools_ready(width: u32, height: u32) {
 fn native_allowed(console: Console, upscaler: u32, output: Option<(u32, u32)>) -> bool {
     console == Console::SeriesX
         || (matches!(upscaler, DLSS | FSR)
-            && matches!(output, Some((1280, 720 | 800) | (1664, 936) | (1680, 1050) | (1920, 1080 | 1200) | (2560, 1440))))
+            && matches!(
+                output,
+                Some(
+                    (1280, 720 | 800)
+                        | (1664, 936)
+                        | (1680, 1050)
+                        | (1920, 1080 | 1200)
+                        | (2560, 1440)
+                )
+            ))
 }
 
 /// The same decision for F10 and the next frame reset, including Auto's
 /// actual backend and the output the title settled on.
 pub fn native_available() -> bool {
-    let backend = if NOT_USED.get().is_some() { OWN } else { asked_upscaler() };
-    native_allowed(crate::console::current(), backend, BUDGETED_OUTPUT.get().copied())
+    let backend = if NOT_USED.get().is_some() {
+        OWN
+    } else {
+        asked_upscaler()
+    };
+    native_allowed(
+        crate::console::current(),
+        backend,
+        BUDGETED_OUTPUT.get().copied(),
+    )
 }
 
 // Keep the previous Series S guard for custom near-native scales. Only
@@ -184,7 +210,10 @@ pub const fn default_scale(console: Console) -> f32 {
 }
 
 fn resolved_scale(scale: f32, console: Console, upscaler: u32, output: Option<(u32, u32)>) -> f32 {
-    if console == Console::SeriesS && scale >= NATIVE && (scale != 1.0 || !native_allowed(console, upscaler, output)) {
+    if console == Console::SeriesS
+        && scale >= NATIVE
+        && (scale != 1.0 || !native_allowed(console, upscaler, output))
+    {
         return QUALITY;
     }
     scale
@@ -196,20 +225,30 @@ fn request_for(console: Console, upscaler: u32, requested: u32, output: Option<(
     if upscaler == OWN {
         return 0;
     }
-    let scale = if requested == DEFAULT { default_scale(console) } else { f32::from_bits(requested) };
+    let scale = if requested == DEFAULT {
+        default_scale(console)
+    } else {
+        f32::from_bits(requested)
+    };
     let scale = resolved_scale(scale, console, upscaler, output);
     u64::from(scale.to_bits()) | u64::from(upscaler) << UPSCALER_SHIFT
 }
 
 fn asked_for() -> u64 {
-    request_for(crate::console::current(), asked_upscaler(), ASKED_SCALE.load(Relaxed), BUDGETED_OUTPUT.get().copied())
+    request_for(
+        crate::console::current(),
+        asked_upscaler(),
+        ASKED_SCALE.load(Relaxed),
+        BUDGETED_OUTPUT.get().copied(),
+    )
 }
 
 fn native_fallback(taken: u64) -> bool {
     let requested = ASKED_SCALE.load(Relaxed);
     crate::console::current() == Console::SeriesS
         && upscaler_of(taken) != OWN
-        && requested != DEFAULT && f32::from_bits(requested) >= NATIVE
+        && requested != DEFAULT
+        && f32::from_bits(requested) >= NATIVE
         && f32::from_bits(taken as u32) == QUALITY
 }
 
@@ -217,14 +256,19 @@ fn native_fallback(taken: u64) -> bool {
 /// number) for the default. From any thread, taken at the title's frame
 /// reset (module comment).
 pub fn ask_upscaler(which: Option<u32>) {
-    let which = which.filter(|w| matches!(*w, OWN | DLSS | FSR | XESS | DITTO)).unwrap_or(DEFAULT);
+    let which = which
+        .filter(|w| matches!(*w, OWN | DLSS | FSR | XESS | DITTO))
+        .unwrap_or(DEFAULT);
     ASKED_UPSCALER.store(which, Relaxed);
 }
 
 /// `upscaler` ([`DLSS`] or [`FSR`]) cannot answer in this run: why, for
 /// [`status`].
 pub fn missing(upscaler: u32, why: &str) {
-    if let Some(slot) = upscaler.checked_sub(1).and_then(|i| MISSING.get(i as usize)) {
+    if let Some(slot) = upscaler
+        .checked_sub(1)
+        .and_then(|i| MISSING.get(i as usize))
+    {
         let _ = slot.set(why.to_owned());
     }
 }
@@ -233,7 +277,10 @@ pub fn missing(upscaler: u32, why: &str) {
 /// [`render_size`]); from any thread, taken at the title's frame
 /// reset. None follows the console, including after an F10 reset.
 pub fn ask_scale(scale: Option<f64>) {
-    ASKED_SCALE.store(scale.map_or(DEFAULT, |value| (value as f32).to_bits()), Relaxed);
+    ASKED_SCALE.store(
+        scale.map_or(DEFAULT, |value| (value as f32).to_bits()),
+        Relaxed,
+    );
 }
 
 /// The title's frame reset is hooked ([`resetting`] is called from it) and
@@ -263,7 +310,10 @@ pub fn live() -> bool {
 }
 
 fn unavailable(asked: u32, why: &str, missing: &[OnceLock<String>]) -> String {
-    let detail = asked.checked_sub(1).and_then(|i| missing.get(i as usize)).and_then(OnceLock::get);
+    let detail = asked
+        .checked_sub(1)
+        .and_then(|i| missing.get(i as usize))
+        .and_then(OnceLock::get);
     match detail {
         Some(error) => format!("Not there: {why}. {}: {error}.", name(asked)),
         None => format!("Not there: {why}."),
@@ -280,21 +330,45 @@ pub fn status() -> String {
     let mut said = Vec::new();
     let asked = ASKED_UPSCALER.load(Relaxed);
     if matches!(asked, DLSS | FSR | XESS | DITTO) && !ready(asked) {
-        let why = MISSING[asked as usize - 1].get().map_or("not readied", String::as_str);
+        let why = MISSING[asked as usize - 1]
+            .get()
+            .map_or("not readied", String::as_str);
         said.push(format!("{} not there: {why}.", name(asked)));
     }
     match TAKEN.load(Relaxed) {
         taken if taken != NOT_TAKEN && taken != asked_for() => {
-            said.push(if live() { "Waits for the title's frame reset." } else { "Taken at the next start." }.to_owned());
+            said.push(
+                if live() {
+                    "Waits for the title's frame reset."
+                } else {
+                    "Taken at the next start."
+                }
+                .to_owned(),
+            );
         }
         taken if taken != NOT_TAKEN && native_fallback(taken) => {
             said.push("Series S native mode unavailable. Using Quality.".to_owned());
         }
-        taken => match upscaler_of(if taken == NOT_TAKEN { asked_for() } else { taken }) {
+        taken => match upscaler_of(if taken == NOT_TAKEN {
+            asked_for()
+        } else {
+            taken
+        }) {
             DLSS => said.push("DLSS answers.".to_owned()),
-            FSR => said.push(crate::fsr::version().map_or("FSR answers.".to_owned(), |v| format!("FSR {v} answers."))),
-            DITTO => said.push(crate::fsr::version_for(crate::ffx::Library::Ditto).map_or("DittoSR answers.".to_owned(), |v| format!("DittoSR {v} answers."))),
-            XESS => said.push(crate::xess::version().map_or("XeSS answers.".to_owned(), |v| format!("XeSS {v} answers."))),
+            FSR => said.push(
+                crate::fsr::version()
+                    .map_or("FSR answers.".to_owned(), |v| format!("FSR {v} answers.")),
+            ),
+            DITTO => said.push(
+                crate::fsr::version_for(crate::ffx::Library::Ditto)
+                    .map_or("DittoSR answers.".to_owned(), |v| {
+                        format!("DittoSR {v} answers.")
+                    }),
+            ),
+            XESS => said.push(
+                crate::xess::version()
+                    .map_or("XeSS answers.".to_owned(), |v| format!("XeSS {v} answers.")),
+            ),
             _ => {}
         },
     }
@@ -319,7 +393,11 @@ fn taken() -> u64 {
 pub fn render_frame_begins() {
     let request = RESET_REQUEST.load(Relaxed);
     let taken = TAKEN.load(Relaxed);
-    let scale_waits = own_scale_waits(upscaler_of(taken), OWN_SCALE.load(Relaxed), OWN_TAKEN.load(Relaxed));
+    let scale_waits = own_scale_waits(
+        upscaler_of(taken),
+        OWN_SCALE.load(Relaxed),
+        OWN_TAKEN.load(Relaxed),
+    );
     if request != 0 && taken != NOT_TAKEN && (taken != asked_for() || scale_waits) {
         // SAFETY: the title's global in its mapped image, a byte its own
         // code sets to 1 (`frame_reset_request`) and reads on its update
@@ -407,7 +485,9 @@ pub fn render_size(width: i32, height: i32) -> (i32, i32) {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
-                width, height, upscaler = name(upscaler_of(selected)),
+                width,
+                height,
+                upscaler = name(upscaler_of(selected)),
                 "Series S native mode unavailable. Using Quality. Native mode needs DLSS or FSR, scale 1.0 \
                  and verified render pools at a supported output up to 2560x1440."
             );
@@ -424,7 +504,11 @@ fn scaled_size(width: i32, height: i32, scale: f32, backend: u32) -> (i32, i32) 
     // Scaled render targets must agree with the number of full 16x16 tiles.
     // For example, 3440x1440 Balanced rounded to 1995x835 in 0.6.2 (#807).
     // Native DLAA uses the output rectangle itself, including 1080-line modes.
-    let unit = if backend == DLSS && scale == 1.0 { 1 } else { GRID };
+    let unit = if backend == DLSS && scale == 1.0 {
+        1
+    } else {
+        GRID
+    };
     let side = |output: i32| {
         let lines = (f64::from(output) * f64::from(scale) / f64::from(unit)).round() as i32;
         lines.min(output / unit).max(1) * unit
@@ -441,7 +525,9 @@ fn own_scale_waits(upscaler: u32, scale: u64, taken: u64) -> bool {
 
 pub fn ask_own_scale(ratio: Option<(u32, u32)>) {
     let packed = match ratio {
-        Some((n, d)) if n > 0 && d > 0 && n <= d && u64::from(n) * 5 >= u64::from(d) => u64::from(n) << 32 | u64::from(d),
+        Some((n, d)) if n > 0 && d > 0 && n <= d && u64::from(n) * 5 >= u64::from(d) => {
+            u64::from(n) << 32 | u64::from(d)
+        }
         _ => 0,
     };
     OWN_SCALE.store(packed, Relaxed);
@@ -490,14 +576,26 @@ mod own_scale_tests {
 
     #[test]
     fn one_to_one_renders_the_whole_output() {
-        assert_eq!(own_sizes_at(packed(1, 1), 2560, 1440), Some(((2560, 1440), (2560, 1440))));
+        assert_eq!(
+            own_sizes_at(packed(1, 1), 2560, 1440),
+            Some(((2560, 1440), (2560, 1440)))
+        );
     }
 
     #[test]
     fn a_part_is_of_the_output_not_of_two_thirds_of_it() {
-        assert_eq!(own_sizes_at(packed(2, 3), 2560, 1440), Some(((1706, 960), (2560, 1440))));
-        assert_eq!(own_sizes_at(packed(1, 2), 2560, 1440), Some(((1280, 720), (2560, 1440))));
-        assert_eq!(own_sizes_at(packed(29, 30), 3840, 2160), Some(((3712, 2088), (3840, 2160))));
+        assert_eq!(
+            own_sizes_at(packed(2, 3), 2560, 1440),
+            Some(((1706, 960), (2560, 1440)))
+        );
+        assert_eq!(
+            own_sizes_at(packed(1, 2), 2560, 1440),
+            Some(((1280, 720), (2560, 1440)))
+        );
+        assert_eq!(
+            own_sizes_at(packed(29, 30), 3840, 2160),
+            Some(((3712, 2088), (3840, 2160)))
+        );
     }
 
     #[test]
@@ -554,10 +652,18 @@ type InitProjectId = unsafe extern "C" fn(
 ) -> u32;
 pub(crate) type GetParams = unsafe extern "C" fn(out: *mut *mut Params) -> u32;
 pub(crate) type DestroyParams = unsafe extern "C" fn(params: *mut Params) -> u32;
-pub(crate) type CreateFeature =
-    unsafe extern "C" fn(list: *mut c_void, feature: i32, params: *mut Params, handle: *mut *mut c_void) -> u32;
-pub(crate) type EvaluateFeature =
-    unsafe extern "C" fn(list: *mut c_void, handle: *const c_void, params: *const Params, progress: *const c_void) -> u32;
+pub(crate) type CreateFeature = unsafe extern "C" fn(
+    list: *mut c_void,
+    feature: i32,
+    params: *mut Params,
+    handle: *mut *mut c_void,
+) -> u32;
+pub(crate) type EvaluateFeature = unsafe extern "C" fn(
+    list: *mut c_void,
+    handle: *const c_void,
+    params: *const Params,
+    progress: *const c_void,
+) -> u32;
 pub(crate) type ReleaseFeature = unsafe extern "C" fn(handle: *mut c_void) -> u32;
 type LogCallback = unsafe extern "C" fn(message: *const u8, level: u32, feature: i32);
 
@@ -755,8 +861,14 @@ fn wide(s: &str) -> Vec<u16> {
 /// the adapter for the same path, is not made.
 fn core_folders() -> Vec<String> {
     [
-        (r"SYSTEM\CurrentControlSet\Services\nvlddmkm\Parameters\NGXCore", "NGXPath"),
-        (r"SYSTEM\CurrentControlSet\Services\nvlddmkm\NGXCore", "NGXPath"),
+        (
+            r"SYSTEM\CurrentControlSet\Services\nvlddmkm\Parameters\NGXCore",
+            "NGXPath",
+        ),
+        (
+            r"SYSTEM\CurrentControlSet\Services\nvlddmkm\NGXCore",
+            "NGXPath",
+        ),
         (r"SOFTWARE\NVIDIA Corporation\Global\NGXCore", "FullPath"),
     ]
     .into_iter()
@@ -794,7 +906,9 @@ pub(super) fn registry_text(key: &str, value: &str) -> Option<String> {
 fn load_core() -> Result<(usize, String), String> {
     use windows_sys::Win32::System::LibraryLoader::LoadLibraryW;
     let mut tried = Vec::new();
-    let named = core_folders().into_iter().map(|folder| format!(r"{}\_nvngx.dll", folder.trim_end_matches('\\')));
+    let named = core_folders()
+        .into_iter()
+        .map(|folder| format!(r"{}\_nvngx.dll", folder.trim_end_matches('\\')));
     for path in named.chain(["_nvngx.dll".to_owned(), "nvngx.dll".to_owned()]) {
         let w = wide(&path);
         // SAFETY: a terminated path.
@@ -823,7 +937,10 @@ unsafe extern "C" fn ngx_log(message: *const u8, _level: u32, _feature: i32) {
     }
     // SAFETY: NGX passes a terminated string, valid for the call.
     let text = unsafe { std::ffi::CStr::from_ptr(message.cast()) };
-    tracing::debug!("NGX: the library says: {}", text.to_string_lossy().trim_end());
+    tracing::debug!(
+        "NGX: the library says: {}",
+        text.to_string_lossy().trim_end()
+    );
 }
 
 /// Which layout the core's parameter maps have: an integer and a float set
@@ -839,7 +956,8 @@ fn probe(allocate: GetParams, destroy: DestroyParams) -> Option<Layout> {
         map.set_u32(c"larp.probe.u32", 0x1234_5678);
         map.set_f32(c"larp.probe.f32", 2.5);
         let whole = map.get_u32(c"larp.probe.u32") == Some(0x1234_5678)
-            && map.get(layout.get_f32, c"larp.probe.f32").map(|v| v as u32) == Some(2.5f32.to_bits());
+            && map.get(layout.get_f32, c"larp.probe.f32").map(|v| v as u32)
+                == Some(2.5f32.to_bits());
         // SAFETY: a map from `allocate`.
         unsafe { destroy(params) };
         if whole {
@@ -874,7 +992,9 @@ fn preset_name(preset: u32) -> String {
 }
 
 pub(crate) fn active_preset() -> Option<String> {
-    NGX.get().filter(|_| upscaler() == DLSS).map(|ngx| preset_name(ngx.preset))
+    NGX.get()
+        .filter(|_| upscaler() == DLSS)
+        .map(|ngx| preset_name(ngx.preset))
 }
 
 /// NGX searches the executable and the optional model directory. An
@@ -883,10 +1003,13 @@ fn rr_runtime_present(model: Option<&str>) -> bool {
     const DLL: &str = "nvngx_dlssd.dll";
     let name = wide(DLL);
     // SAFETY: the module name is terminated; this lookup leaves NGX in charge of loading it.
-    let loaded = unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(name.as_ptr()) };
+    let loaded =
+        unsafe { windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(name.as_ptr()) };
     !loaded.is_null()
         || model.is_some_and(|dir| std::path::Path::new(dir).join(DLL).is_file())
-        || std::env::current_exe().ok().is_some_and(|exe| exe.with_file_name(DLL).is_file())
+        || std::env::current_exe()
+            .ok()
+            .is_some_and(|exe| exe.with_file_name(DLL).is_file())
         || std::path::Path::new(DLL).is_file()
 }
 
@@ -929,7 +1052,9 @@ pub fn prepare() -> Result<String, String> {
         )
     };
     // The model's folder (plus any Reflex 2 latewarp folder), searched after the program's own.
-    let model = std::env::var("VICTORY_DLSS_PATH").ok().filter(|p| !p.trim().is_empty());
+    let model = std::env::var("VICTORY_DLSS_PATH")
+        .ok()
+        .filter(|p| !p.trim().is_empty());
     let mut extra_dirs: Vec<String> = Vec::new();
     for extra in [
         std::env::var("VICTORY_LATEWARP_PATH").ok(),
@@ -940,7 +1065,12 @@ pub fn prepare() -> Result<String, String> {
     .flatten()
     {
         let t = extra.trim();
-        if !t.is_empty() && !model.iter().chain(&extra_dirs).any(|d| d.eq_ignore_ascii_case(t)) {
+        if !t.is_empty()
+            && !model
+                .iter()
+                .chain(&extra_dirs)
+                .any(|d| d.eq_ignore_ascii_case(t))
+        {
             extra_dirs.push(t.to_owned());
         }
     }
@@ -955,7 +1085,11 @@ pub fn prepare() -> Result<String, String> {
     );
     let log = std::env::var_os("VICTORY_DLSS_LOG").is_some_and(|v| v == "1");
     let info: &'static CommonInfo = Box::leak(Box::new(CommonInfo {
-        paths: if paths.is_empty() { std::ptr::null() } else { paths.as_ptr() },
+        paths: if paths.is_empty() {
+            std::ptr::null()
+        } else {
+            paths.as_ptr()
+        },
         path_count: paths.len() as u32,
         internal: std::ptr::null_mut(),
         log: log.then_some(ngx_log as LogCallback),
@@ -983,14 +1117,18 @@ pub fn prepare() -> Result<String, String> {
         return Err(format!("NGX init refused ({result:#x}; core {core})"));
     }
     let held = lock();
-    let layout = probe(allocate, destroy).ok_or("NGX's parameter maps have neither known layout")?;
+    let layout =
+        probe(allocate, destroy).ok_or("NGX's parameter maps have neither known layout")?;
     let mut caps = std::ptr::null_mut();
     // SAFETY: the export; it writes the map's pointer.
     let result = unsafe { get_capability(&mut caps) };
     if !succeeded(result) || caps.is_null() {
         return Err(format!("NGX gave no capability parameters ({result:#x})"));
     }
-    let map = Map { params: caps, layout };
+    let map = Map {
+        params: caps,
+        layout,
+    };
     let available = map.get_i32(c"SuperSampling.Available");
     let old_driver = map.get_i32(c"SuperSampling.NeedsUpdatedDriver");
     let init_result = map.get_i32(c"SuperSampling.FeatureInitResult");
@@ -1029,9 +1167,17 @@ pub fn prepare() -> Result<String, String> {
         "NGX core {core}, model folder {}, preset {}, RR {}, parameter maps with {}{}",
         model.as_deref().unwrap_or("none (the program's own)"),
         preset_name(preset),
-        if rr_available { "available" } else { "unavailable" },
+        if rr_available {
+            "available"
+        } else {
+            "unavailable"
+        },
         layout.name,
-        if negate_jitter { ", jitter negated (VICTORY_DLSS_JITTER=negate)" } else { "" }
+        if negate_jitter {
+            ", jitter negated (VICTORY_DLSS_JITTER=negate)"
+        } else {
+            ""
+        }
     ))
 }
 
@@ -1040,7 +1186,11 @@ pub fn prepare() -> Result<String, String> {
 pub fn mode_picked(picked: u32, answered: u32) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if picked != answered && !SAID.swap(true, Relaxed) {
-        tracing::debug!(picked, answered, "upscaler: the title's mode pick answered with FidelityFX in place of its own, run by DLSS or FSR");
+        tracing::debug!(
+            picked,
+            answered,
+            "upscaler: the title's mode pick answered with FidelityFX in place of its own, run by DLSS or FSR"
+        );
     }
     FORCED.fetch_add(u64::from(picked != answered), Relaxed);
 }
@@ -1072,7 +1222,10 @@ impl Drop for Feature {
         unsafe {
             let result = (ngx.release)(self.handle as *mut c_void);
             if !succeeded(result) {
-                tracing::warn!(result = format_args!("{result:#x}"), "DLSS: a feature could not be released");
+                tracing::warn!(
+                    result = format_args!("{result:#x}"),
+                    "DLSS: a feature could not be released"
+                );
             }
             (ngx.destroy)(self.params as *mut Params);
         }
@@ -1113,10 +1266,15 @@ static QUERIES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 static SIZES: AtomicU64 = AtomicU64::new(0);
 
 fn pack_sizes(sizes: [u32; 4]) -> u64 {
-    if sizes.iter().any(|&side| side == 0 || side > u16::MAX as u32) {
+    if sizes
+        .iter()
+        .any(|&side| side == 0 || side > u16::MAX as u32)
+    {
         return 0;
     }
-    sizes.into_iter().fold(0, |bits, side| (bits << 16) | u64::from(side))
+    sizes
+        .into_iter()
+        .fold(0, |bits, side| (bits << 16) | u64::from(side))
 }
 
 fn unpack_sizes(bits: u64) -> [u32; 4] {
@@ -1218,7 +1376,11 @@ fn read<T: Copy>(desc: *const u8, offset: usize) -> T {
 /// own taken (the title took the FidelityFX path itself), for the default.
 /// A context is written whatever the runtime answered: the title does not
 /// test the result (`gctx_ffx_fsr_create_context_q`).
-pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8, _alloc: *const c_void) -> u32 {
+pub extern "system" fn create_context(
+    context: *mut *mut c_void,
+    desc: *const u8,
+    _alloc: *const c_void,
+) -> u32 {
     let _zone = victory_tracy::zone!("upscaler: create context");
     if context.is_null() || desc.is_null() {
         return FFX_PARAMETER;
@@ -1228,12 +1390,19 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         return FFX_UNKNOWN_DESCTYPE;
     }
     let upscaler = match upscaler_of(taken()) {
-        OWN => [DLSS, FSR, XESS].into_iter().find(|&u| ready(u)).unwrap_or(DLSS),
+        OWN => [DLSS, FSR, XESS]
+            .into_iter()
+            .find(|&u| ready(u))
+            .unwrap_or(DLSS),
         u => u,
     };
     let (fsr, xess, code) = match upscaler {
         FSR | DITTO => {
-            let library = if upscaler == DITTO { crate::ffx::Library::Ditto } else { crate::ffx::Library::Amd };
+            let library = if upscaler == DITTO {
+                crate::ffx::Library::Ditto
+            } else {
+                crate::ffx::Library::Amd
+            };
             let (fsr, code) = crate::fsr::create(library, desc);
             (Some(fsr), None, code)
         }
@@ -1253,7 +1422,10 @@ pub extern "system" fn create_context(context: *mut *mut c_void, desc: *const u8
         fsr,
         xess,
     };
-    crate::xefg::observe_upscaler(ctx.flags & FFX_DEPTH_INVERTED != 0, ctx.flags & FFX_MV_JITTERED != 0);
+    crate::xefg::observe_upscaler(
+        ctx.flags & FFX_DEPTH_INVERTED != 0,
+        ctx.flags & FFX_MV_JITTERED != 0,
+    );
     tracing::info!(
         upscaler = name(upscaler),
         flags = format_args!("{:#x}", ctx.flags),
@@ -1306,7 +1478,11 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
         return FFX_PARAMETER;
     }
     // SAFETY: the title's slot, holding what `create_context` wrote.
-    let ctx = if context.is_null() { std::ptr::null_mut() } else { unsafe { context.read() } };
+    let ctx = if context.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { context.read() }
+    };
     if !ctx.is_null() {
         // SAFETY: made by `create_context`, alive until the title destroys
         // it.
@@ -1379,7 +1555,11 @@ pub extern "system" fn query(context: *mut *mut c_void, desc: *mut u8) -> u32 {
 fn once_unknown(call: &str, kind: u64) {
     static SAID: AtomicBool = AtomicBool::new(false);
     if !SAID.swap(true, Relaxed) {
-        tracing::warn!(call, kind = format_args!("{kind:#x}"), "DLSS: a FidelityFX description of a kind not answered (said once)");
+        tracing::warn!(
+            call,
+            kind = format_args!("{kind:#x}"),
+            "DLSS: a FidelityFX description of a kind not answered (said once)"
+        );
     }
 }
 
@@ -1417,7 +1597,13 @@ fn make_feature(
     list: *mut c_void,
     request: FeatureRequest,
 ) -> Option<Feature> {
-    let FeatureRequest { render, output, quality, auto_exposure, packed } = request;
+    let FeatureRequest {
+        render,
+        output,
+        quality,
+        auto_exposure,
+        packed,
+    } = request;
     let started = Instant::now();
     let _zone = victory_tracy::zone!("upscaler: make the feature");
     let mut params = std::ptr::null_mut();
@@ -1427,7 +1613,10 @@ fn make_feature(
         once_failed("allocating a parameter map", result);
         return None;
     }
-    let map = Map { params, layout: ngx.layout };
+    let map = Map {
+        params,
+        layout: ngx.layout,
+    };
     let mut flags = 0;
     if ctx.flags & FFX_HDR != 0 {
         flags |= DLSS_IS_HDR;
@@ -1510,14 +1699,24 @@ fn make_feature(
     if !succeeded(result) || handle.is_null() {
         // SAFETY: a map from `allocate`.
         unsafe { (ngx.destroy)(params) };
-        once_failed(if packed.is_some() { "creating Ray Reconstruction feature" } else { "creating the feature" }, result);
+        once_failed(
+            if packed.is_some() {
+                "creating Ray Reconstruction feature"
+            } else {
+                "creating the feature"
+            },
+            result,
+        );
         return None;
     }
     CREATED.fetch_add(1, Relaxed);
     if packed.is_none() {
         // Count successful SR creation (including standby) from the start
         // of the request, so a slow NGX call cannot hide a quick fallback.
-        SR_BACKOFF.lock().unwrap_or_else(|e| e.into_inner()).created(started);
+        SR_BACKOFF
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .created(started);
     }
     tracing::info!(
         render = format_args!("{}x{}", render[0], render[1]),
@@ -1569,7 +1768,11 @@ fn feature_request(
         mode => mode,
     };
     FeatureRequest {
-        render: if native { render } else { std::array::from_fn(|i| maximum[i].min(output[i]).max(render[i])) },
+        render: if native {
+            render
+        } else {
+            std::array::from_fn(|i| maximum[i].min(output[i]).max(render[i]))
+        },
         output,
         quality,
         auto_exposure,
@@ -1586,15 +1789,22 @@ struct FeatureSlot<T = Feature> {
 
 impl<T> Default for FeatureSlot<T> {
     fn default() -> Self {
-        Self { feature: None, refused: None, idle: SrIdle::default() }
+        Self {
+            feature: None,
+            refused: None,
+            idle: SrIdle::default(),
+        }
     }
 }
 
-fn standby_request(rr: FeatureRequest, resident: bool, refused: Option<FeatureRequest>) -> Option<FeatureRequest> {
+fn standby_request(
+    rr: FeatureRequest,
+    resident: bool,
+    refused: Option<FeatureRequest>,
+) -> Option<FeatureRequest> {
     let sr = FeatureRequest { packed: None, ..rr };
     (!resident && refused != Some(sr)).then_some(sr)
 }
-
 
 impl<T> FeatureSlot<T> {
     fn install_standby(&mut self, standby: &Option<Arc<T>>) {
@@ -1645,7 +1855,10 @@ fn ensure_feature(
 
 // Decide and detach under the same lock as ensure_feature. Drop the share
 // outside it: the last share calls NGX, and submitted lists hold their own.
-fn release_idle<T>(slot: &Mutex<FeatureSlot<T>>, release: impl FnOnce(&mut SrIdle) -> bool) -> bool {
+fn release_idle<T>(
+    slot: &Mutex<FeatureSlot<T>>,
+    release: impl FnOnce(&mut SrIdle) -> bool,
+) -> bool {
     let mut slot = slot.lock().unwrap_or_else(|e| e.into_inner());
     if slot.feature.is_none() || !release(&mut slot.idle) {
         return false;
@@ -1668,7 +1881,11 @@ fn sr_override(value: &str) -> Option<bool> {
 /// releases it on the first RR success. Unset or unrecognized selects auto.
 fn keep_sr_with_rr() -> Option<bool> {
     static KEEP: OnceLock<Option<bool>> = OnceLock::new();
-    *KEEP.get_or_init(|| std::env::var("VICTORY_DLSS_KEEP_SR").ok().and_then(|s| sr_override(&s)))
+    *KEEP.get_or_init(|| {
+        std::env::var("VICTORY_DLSS_KEEP_SR")
+            .ok()
+            .and_then(|s| sr_override(&s))
+    })
 }
 
 // A context can be replaced during a settings change. Keep backoff for
@@ -1683,10 +1900,14 @@ static SR_BACKOFF: Mutex<SrBackoff> = Mutex::new(SrBackoff::Armed);
 
 impl SrBackoff {
     fn created(&mut self, started: Instant) {
-        if let Self::Released(released) = *self && let Some(elapsed) = started.checked_duration_since(released) {
+        if let Self::Released(released) = *self
+            && let Some(elapsed) = started.checked_duration_since(released)
+        {
             if elapsed < Duration::from_secs(15) {
                 *self = Self::Disabled;
-                tracing::info!("DLSS: SR needed again soon after release, keeping it resident for this session");
+                tracing::info!(
+                    "DLSS: SR needed again soon after release, keeping it resident for this session"
+                );
             } else {
                 *self = Self::Armed;
             }
@@ -1766,10 +1987,22 @@ fn evaluate_with_history(
     }
 }
 
-fn view_to_clip(planes: [f32; 2], fov: f32, aspect: f32, depth_inverted: bool) -> Option<[[f32; 4]; 4]> {
+fn view_to_clip(
+    planes: [f32; 2],
+    fov: f32,
+    aspect: f32,
+    depth_inverted: bool,
+) -> Option<[[f32; 4]; 4]> {
     let near = planes[0].min(planes[1]);
     let far = planes[0].max(planes[1]);
-    if !(near > 0.0 && far > near && far.is_finite() && fov > 0.01 && fov < 3.1 && aspect > 0.1 && aspect < 10.0) {
+    if !(near > 0.0
+        && far > near
+        && far.is_finite()
+        && fov > 0.01
+        && fov < 3.1
+        && aspect > 0.1
+        && aspect < 10.0)
+    {
         return None;
     }
     let sx = 1.0 / ((fov / 2.0).tan() * aspect);
@@ -1779,7 +2012,12 @@ fn view_to_clip(planes: [f32; 2], fov: f32, aspect: f32, depth_inverted: bool) -
     } else {
         (far / (near - far), near * far / (near - far))
     };
-    Some([[sx, 0.0, 0.0, 0.0], [0.0, sy, 0.0, 0.0], [0.0, 0.0, a, -1.0], [0.0, 0.0, b, 0.0]])
+    Some([
+        [sx, 0.0, 0.0, 0.0],
+        [0.0, sy, 0.0, 0.0],
+        [0.0, 0.0, a, -1.0],
+        [0.0, 0.0, b, 0.0],
+    ])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1819,7 +2057,11 @@ fn set_eval_common(
 /// else 1: a NaN, an infinity, a 0 or a negative one would darken or blank
 /// the picture DLSS hands back.
 fn sanitize_pre_exposure(pre_exposure: f32) -> f32 {
-    if pre_exposure.is_finite() && pre_exposure > 0.0 { pre_exposure } else { 1.0 }
+    if pre_exposure.is_finite() && pre_exposure > 0.0 {
+        pre_exposure
+    } else {
+        1.0
+    }
 }
 
 /// A title resource's host copy, made readable as a draw's shader view is
@@ -1830,7 +2072,10 @@ fn input(list: &crate::host::HostList, resource: This) -> Option<*mut c_void> {
 }
 
 /// As [`input`], the host copy itself (for [`crate::fsr`]).
-pub(crate) fn input_resource<'a>(list: &crate::host::HostList, resource: This) -> Option<&'a ID3D12Resource> {
+pub(crate) fn input_resource<'a>(
+    list: &crate::host::HostList,
+    resource: This,
+) -> Option<&'a ID3D12Resource> {
     resolved_input(list, resource, crate::resource::alias_of(resource))
 }
 
@@ -1859,7 +2104,10 @@ fn resolved_input<'a>(
 
 /// The output's host copy: the title hands its upscaler an output in the
 /// unordered access layout.
-pub(crate) fn output_resource<'a>(list: &crate::host::HostList, resource: This) -> Option<&'a ID3D12Resource> {
+pub(crate) fn output_resource<'a>(
+    list: &crate::host::HostList,
+    resource: This,
+) -> Option<&'a ID3D12Resource> {
     const UNORDERED_ACCESS: u32 = 0x8;
     if resource.is_null() {
         return None;
@@ -1895,7 +2143,9 @@ fn reactive_input<T, F: Fn(u32, u32)>(
     transition: F,
     input: impl FnOnce() -> Option<T>,
 ) -> (Option<T>, Option<RestoreMask<F>>) {
-    let Some(state) = state else { return (None, None) };
+    let Some(state) = state else {
+        return (None, None);
+    };
     let Some(before) = crate::ffx::texture_legacy_state(state) else {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -1940,12 +2190,21 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let title_list = read::<usize>(desc, 0x10) as This;
     // `FfxApiResource`: the resource first, 0x30 bytes each.
     let resource = |offset: usize| read::<usize>(desc, offset) as This;
-    let (color, depth, vectors, exposure, out) =
-        (resource(0x18), resource(0x48), resource(0x78), resource(0xA8), resource(0x138));
+    let (color, depth, vectors, exposure, out) = (
+        resource(0x18),
+        resource(0x48),
+        resource(0x78),
+        resource(0xA8),
+        resource(0x138),
+    );
     let title_mask = resource(MASK_OFFSET);
     let jitter = signed_jitter(
         [read(desc, 0x168), read(desc, 0x16C)],
-        dlss_negates(ctx.fsr.is_some(), ctx.xess.is_some(), NGX.get().map(|ngx| ngx.negate_jitter)),
+        dlss_negates(
+            ctx.fsr.is_some(),
+            ctx.xess.is_some(),
+            NGX.get().map(|ngx| ngx.negate_jitter),
+        ),
     );
     let scale: [f32; 2] = [read(desc, 0x170), read(desc, 0x174)];
     let render: [u32; 2] = [read(desc, 0x178), read(desc, 0x17C)];
@@ -1957,17 +2216,28 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     if dispatch_flags != 0 && ctx.fsr.is_none() && ctx.xess.is_none() {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
-            tracing::warn!(flags = format_args!("{dispatch_flags:#x}"), "DLSS: a dispatch has FidelityFX flags DLSS has no input for (said once)");
+            tracing::warn!(
+                flags = format_args!("{dispatch_flags:#x}"),
+                "DLSS: a dispatch has FidelityFX flags DLSS has no input for (said once)"
+            );
         }
     }
-    SIZES.store(pack_sizes([render[0], render[1], upscale[0], upscale[1]]), Relaxed);
+    SIZES.store(
+        pack_sizes([render[0], render[1], upscale[0], upscale[1]]),
+        Relaxed,
+    );
     if upscale[0] > 0 && render[0] > 0 {
         crate::mip_bias::set_scale(Some(render[0] as f32 / upscale[0] as f32));
     }
     {
         let mut j = JITTER.lock().unwrap_or_else(|e| e.into_inner());
         let j = j.get_or_insert([f32::MAX, f32::MIN, f32::MAX, f32::MIN]);
-        *j = [j[0].min(jitter[0]), j[1].max(jitter[0]), j[2].min(jitter[1]), j[3].max(jitter[1])];
+        *j = [
+            j[0].min(jitter[0]),
+            j[1].max(jitter[0]),
+            j[2].min(jitter[1]),
+            j[3].max(jitter[1]),
+        ];
     }
     {
         static SAID: AtomicBool = AtomicBool::new(false);
@@ -1998,7 +2268,10 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             resources: [color, depth, vectors, exposure, out].map(|r| r as usize),
             sizes: [render[0], render[1], upscale[0], upscale[1]],
             reset,
-            sound: [pre_exposure.is_finite() && pre_exposure > 0.0, frame_ms.is_finite() && frame_ms > 0.0],
+            sound: [
+                pre_exposure.is_finite() && pre_exposure > 0.0,
+                frame_ms.is_finite() && frame_ms > 0.0,
+            ],
         },
         pre_exposure,
         frame_ms,
@@ -2069,7 +2342,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
         return code;
     }
-    let Some(ngx) = NGX.get() else { return FFX_ERROR };
+    let Some(ngx) = NGX.get() else {
+        return FFX_ERROR;
+    };
     let mut evaluated_reset = None;
     let mut ran = false;
     let (title_color, title_depth, title_vectors) = (color, depth, vectors);
@@ -2081,7 +2356,12 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         ran = true;
         // The colour's host copy once, for the upscaler and Ray Reconstruction both.
         let color_res = input_resource(list, title_color).cloned();
-        let found = (color_res.as_ref(), input_resource(list, depth), input_resource(list, vectors), output_resource(list, out));
+        let found = (
+            color_res.as_ref(),
+            input_resource(list, depth),
+            input_resource(list, vectors),
+            output_resource(list, out),
+        );
         let (Some(color), Some(depth), Some(vectors), Some(out)) = found else {
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
@@ -2097,28 +2377,49 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
             }
             return;
         };
-        let motion = if ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0 { upscale } else { render };
-        if ![(color, render), (depth, render), (vectors, motion), (out, upscale)].into_iter()
-            .all(|(texture, size)| crate::fsr::resource_fits(texture, size))
+        let motion = if ctx.flags & FFX_DISPLAY_RESOLUTION_MV != 0 {
+            upscale
+        } else {
+            render
+        };
+        if ![
+            (color, render),
+            (depth, render),
+            (vectors, motion),
+            (out, upscale),
+        ]
+        .into_iter()
+        .all(|(texture, size)| crate::fsr::resource_fits(texture, size))
         {
             SKIPPED.fetch_add(1, Relaxed);
             static SAID: AtomicBool = AtomicBool::new(false);
             if !SAID.swap(true, Relaxed) {
-                tracing::warn!(?render, ?upscale, "DLSS: input or output texture dimensions do not fit the dispatch");
+                tracing::warn!(
+                    ?render,
+                    ?upscale,
+                    "DLSS: input or output texture dimensions do not fit the dispatch"
+                );
             }
             return;
         }
-        let (color, depth, vectors, out) = (color.as_raw(), depth.as_raw(), vectors.as_raw(), out.as_raw());
+        let (color, depth, vectors, out) = (
+            color.as_raw(),
+            depth.as_raw(),
+            vectors.as_raw(),
+            out.as_raw(),
+        );
         let exposure = input(list, exposure);
         let mask_state = (bias_mask::use_title()
             && !title_mask.is_null()
             && crate::resource::host_side(title_mask).is_some())
-            .then(|| read::<u32>(desc, MASK_STATE));
+        .then(|| read::<u32>(desc, MASK_STATE));
         let mask_alias = mask_state.and_then(|_| crate::resource::alias_of(title_mask));
         let (reactive, restore_mask) = reactive_input(
             mask_state,
             mask_alias.is_some(),
-            |from, to| crate::barriers::title_transition(list, title_mask as usize, u32::MAX, from, to),
+            |from, to| {
+                crate::barriers::title_transition(list, title_mask as usize, u32::MAX, from, to)
+            },
             || resolved_input(list, title_mask, mask_alias).map(ID3D12Resource::as_raw),
         );
         if exposure.is_none() {
@@ -2126,8 +2427,18 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
         let raw = list.list.as_raw();
         let auto_exposure = ctx.flags & FFX_AUTO_EXPOSURE != 0 || exposure.is_none();
-        let native_output = BUDGETED_OUTPUT.get().copied().filter(|_| f32::from_bits(selection() as u32) == 1.0);
-        let request = feature_request(crate::console::current(), native_output, ctx.max_render, render, upscale, auto_exposure);
+        let native_output = BUDGETED_OUTPUT
+            .get()
+            .copied()
+            .filter(|_| f32::from_bits(selection() as u32) == 1.0);
+        let request = feature_request(
+            crate::console::current(),
+            native_output,
+            ctx.max_render,
+            render,
+            upscale,
+            auto_exposure,
+        );
         let hdr = ctx.flags & FFX_HDR != 0;
         let planes = [read(desc, 0x19C), read(desc, 0x1A0)];
         let fov = read(desc, 0x1A4);
@@ -2139,30 +2450,92 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         });
 
         if let Some(guides) = crate::rr::gather(list, render, ctx.flags, color_res.as_ref()) {
-            let request = FeatureRequest { packed: Some(guides.packed), ..request };
+            let request = FeatureRequest {
+                packed: Some(guides.packed),
+                ..request
+            };
             let (feature, made) = ensure_feature(ngx, ctx, &ctx.rr_feature, raw, render, request);
             if let Some(feature) = feature {
                 crate::cardzones::own(list, "layer: DLSS Ray Reconstruction");
-                let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
+                let map = Map {
+                    params: feature.params as *mut Params,
+                    layout: ngx.layout,
+                };
                 let wtv = guides.view.map(|v| v.world_to_view);
-                let vtc = view_to_clip(planes, fov, render[0] as f32 / render[1].max(1) as f32, depth_inverted);
+                let vtc = view_to_clip(
+                    planes,
+                    fov,
+                    render[0] as f32 / render[1].max(1) as f32,
+                    depth_inverted,
+                );
                 let rr_reset = reset || crate::rr::switching(true);
-                let rr_reactive = bias_mask::for_dispatch(true, reactive, guides.reactive.as_ref().map(Interface::as_raw));
+                let rr_reactive = bias_mask::for_dispatch(
+                    true,
+                    reactive,
+                    guides.reactive.as_ref().map(Interface::as_raw),
+                );
                 let result = {
                     let _held = lock();
                     evaluate_with_history(&feature.last_evaluated, dispatch, rr_reset, |reset| {
-                        set_eval_common(&map, color, dlss_out, depth, vectors, exposure, jitter, scale, render, frame_ms, pre_exposure, reset);
+                        set_eval_common(
+                            &map,
+                            color,
+                            dlss_out,
+                            depth,
+                            vectors,
+                            exposure,
+                            jitter,
+                            scale,
+                            render,
+                            frame_ms,
+                            pre_exposure,
+                            reset,
+                        );
                         map.set_resource(c"DLSS.Input.DiffuseAlbedo", guides.albedo.as_raw());
                         map.set_resource(c"DLSS.Input.SpecularAlbedo", guides.specular.as_raw());
                         map.set_resource(c"GBuffer.Normals", guides.normals.as_raw());
-                        map.set_resource(c"GBuffer.Roughness", guides.roughness.as_ref().map_or(std::ptr::null_mut(), Interface::as_raw));
-                        map.set_resource(c"DLSSD.SpecularHitDistance", guides.hit.as_ref().map_or(std::ptr::null_mut(), Interface::as_raw));
-                        map.set_resource(c"DLSS.Input.Bias.Current.Color.Mask", rr_reactive.unwrap_or(std::ptr::null_mut()));
-                        map.set_resource(c"GBuffer.SpecularMvec", guides.specular_mv.as_ref().map_or(std::ptr::null_mut(), Interface::as_raw));
-                        map.set_pointer(c"WorldToViewMatrix", wtv.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()));
-                        map.set_pointer(c"ViewToClipMatrix", vtc.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()));
+                        map.set_resource(
+                            c"GBuffer.Roughness",
+                            guides
+                                .roughness
+                                .as_ref()
+                                .map_or(std::ptr::null_mut(), Interface::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSSD.SpecularHitDistance",
+                            guides
+                                .hit
+                                .as_ref()
+                                .map_or(std::ptr::null_mut(), Interface::as_raw),
+                        );
+                        map.set_resource(
+                            c"DLSS.Input.Bias.Current.Color.Mask",
+                            rr_reactive.unwrap_or(std::ptr::null_mut()),
+                        );
+                        map.set_resource(
+                            c"GBuffer.SpecularMvec",
+                            guides
+                                .specular_mv
+                                .as_ref()
+                                .map_or(std::ptr::null_mut(), Interface::as_raw),
+                        );
+                        map.set_pointer(
+                            c"WorldToViewMatrix",
+                            wtv.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()),
+                        );
+                        map.set_pointer(
+                            c"ViewToClipMatrix",
+                            vtc.as_ref().map_or(std::ptr::null(), |m| m.as_ptr().cast()),
+                        );
                         // SAFETY: open host list, live RR feature, guide textures and parameter map.
-                        unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
+                        unsafe {
+                            (ngx.evaluate)(
+                                raw,
+                                feature.handle as *const c_void,
+                                map.params,
+                                std::ptr::null(),
+                            )
+                        }
                     })
                 };
                 state.after_foreign(list);
@@ -2170,16 +2543,24 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 evaluated_reset = result.map_err(crate::rr::eval_failed).ok();
                 if evaluated_reset.is_some() {
                     let keep = keep_sr_with_rr();
-                    if keep != Some(true) && release_idle(&ctx.feature, |idle| {
-                        idle.after_rr(dispatch, keep, Instant::now(), &SR_BACKOFF, || {
-                            crate::cardmem::fresh_figures().is_some_and(|m| keep_sr_room(m.budget, m.used))
+                    if keep != Some(true)
+                        && release_idle(&ctx.feature, |idle| {
+                            idle.after_rr(dispatch, keep, Instant::now(), &SR_BACKOFF, || {
+                                crate::cardmem::fresh_figures()
+                                    .is_some_and(|m| keep_sr_room(m.budget, m.used))
+                            })
                         })
-                    }) {
+                    {
                         tracing::info!("DLSS: released idle SR while RR is active");
-                    } else if keep != Some(false) && made && crate::enabled_by_default("VICTORY_RR_PREWARM_SR") {
+                    } else if keep != Some(false)
+                        && made
+                        && crate::enabled_by_default("VICTORY_RR_PREWARM_SR")
+                    {
                         let mut slot = ctx.feature.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(sr) = standby_request(request, slot.feature.is_some(), slot.refused)
-                            && crate::cardmem::fresh_figures().is_some_and(|m| prewarm_room(m.budget, m.used))
+                        if let Some(sr) =
+                            standby_request(request, slot.feature.is_some(), slot.refused)
+                            && crate::cardmem::fresh_figures()
+                                .is_some_and(|m| prewarm_room(m.budget, m.used))
                         {
                             let standby = {
                                 let _held = lock();
@@ -2189,7 +2570,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                             slot.install_standby(&standby);
                             drop(slot);
                             state.after_foreign(list);
-                            if let Some(standby) = standby { list.hold(Box::new(standby)); }
+                            if let Some(standby) = standby {
+                                list.hold(Box::new(standby));
+                            }
                         }
                     }
                     crate::rr::took(true);
@@ -2214,22 +2597,50 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
                 }
                 return;
             };
-            let map = Map { params: feature.params as *mut Params, layout: ngx.layout };
+            let map = Map {
+                params: feature.params as *mut Params,
+                layout: ngx.layout,
+            };
             crate::cardzones::own(list, "layer: DLSS upscale");
             let sr_reset = reset || crate::rr::switching(false);
             let sr_reactive = bias_mask::for_dispatch(false, reactive, None);
             let result = {
                 let _held = lock();
                 evaluate_with_history(&feature.last_evaluated, dispatch, sr_reset, |reset| {
-                    set_eval_common(&map, color, dlss_out, depth, vectors, exposure, jitter, scale, render, frame_ms, pre_exposure, reset);
-                    map.set_resource(c"DLSS.Input.Bias.Current.Color.Mask", sr_reactive.unwrap_or(std::ptr::null_mut()));
+                    set_eval_common(
+                        &map,
+                        color,
+                        dlss_out,
+                        depth,
+                        vectors,
+                        exposure,
+                        jitter,
+                        scale,
+                        render,
+                        frame_ms,
+                        pre_exposure,
+                        reset,
+                    );
+                    map.set_resource(
+                        c"DLSS.Input.Bias.Current.Color.Mask",
+                        sr_reactive.unwrap_or(std::ptr::null_mut()),
+                    );
                     // SAFETY: an open host list, a live feature and its map.
-                    unsafe { (ngx.evaluate)(raw, feature.handle as *const c_void, map.params, std::ptr::null()) }
+                    unsafe {
+                        (ngx.evaluate)(
+                            raw,
+                            feature.handle as *const c_void,
+                            map.params,
+                            std::ptr::null(),
+                        )
+                    }
                 })
             };
             state.after_foreign(list);
             list.hold(Box::new(feature));
-            evaluated_reset = result.map_err(|result| once_failed("evaluating", result)).ok();
+            evaluated_reset = result
+                .map_err(|result| once_failed("evaluating", result))
+                .ok();
             if evaluated_reset.is_some() {
                 crate::rr::took(false);
             }
@@ -2299,15 +2710,26 @@ unsafe impl Sync for Feature {}
 /// The report's line (diagnostics builds): what was counted since the last.
 #[cfg(feature = "diagnostics")]
 pub(crate) fn report(frames: f64) {
-    if NGX.get().is_none() && !crate::fsr::ready() && !crate::fsr::ready_for(crate::ffx::Library::Ditto) && !crate::xess::ready() {
+    if NGX.get().is_none()
+        && !crate::fsr::ready()
+        && !crate::fsr::ready_for(crate::ffx::Library::Ditto)
+        && !crate::xess::ready()
+    {
         return;
     }
     let per = |v: &AtomicU64| v.swap(0, Relaxed) as f64 / frames;
     let jitter = JITTER.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let jitter = jitter.map_or("none".to_owned(), |j| format!("x {:.3}..{:.3}, y {:.3}..{:.3}", j[0], j[1], j[2], j[3]));
+    let jitter = jitter.map_or("none".to_owned(), |j| {
+        format!("x {:.3}..{:.3}, y {:.3}..{:.3}", j[0], j[1], j[2], j[3])
+    });
     let s = unpack_sizes(SIZES.load(Relaxed));
-    let pre = PRE_EXPOSURE.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let pre = pre.map_or("none".to_owned(), |(p, bad)| format!("{}..{}, {bad} not finite", p[0], p[1]));
+    let pre = PRE_EXPOSURE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take();
+    let pre = pre.map_or("none".to_owned(), |(p, bad)| {
+        format!("{}..{}, {bad} not finite", p[0], p[1])
+    });
     let fsr = crate::fsr::report(frames);
     let xess = crate::xess::report(frames);
     tracing::debug!(
@@ -2340,7 +2762,11 @@ fn dlss_negates(fsr: bool, xess: bool, ngx: Option<bool>) -> bool {
 }
 
 pub(crate) fn signed_jitter(jitter: [f32; 2], negate: bool) -> [f32; 2] {
-    if negate { [-jitter[0], -jitter[1]] } else { jitter }
+    if negate {
+        [-jitter[0], -jitter[1]]
+    } else {
+        jitter
+    }
 }
 
 #[cfg(test)]
@@ -2353,7 +2779,11 @@ mod tests {
                 for (fsr, xess) in [(true, false), (false, true), (false, false)] {
                     let parsed = super::signed_jitter(j, super::dlss_negates(fsr, xess, ngx));
                     let actual = super::signed_jitter(parsed, xess && local);
-                    let flip = if xess { local } else { !fsr && ngx == Some(true) };
+                    let flip = if xess {
+                        local
+                    } else {
+                        !fsr && ngx == Some(true)
+                    };
                     assert_eq!(actual, if flip { [-0.25, 0.5] } else { j });
                 }
             }
@@ -2362,21 +2792,31 @@ mod tests {
 
     use super::{
         Console, DLSS, Duration, FSR, Instant, Mutex, OWN, QUALITY, SrBackoff, SrIdle, XESS,
-        feature_request, scaled_size, native_allowed, perf_quality,
-        resolved_scale, sanitize_pre_exposure,
+        feature_request, native_allowed, perf_quality, resolved_scale, sanitize_pre_exposure,
+        scaled_size,
     };
 
     #[test]
     fn unavailable_reports_only_the_selected_runtime_error() {
         use super::{DEFAULT, OnceLock, unavailable};
         let errors = ["ngx", "ffx", "intel"].map(|s| OnceLock::from(s.to_owned()));
-        for (backend, detail) in [(DLSS, "DLSS: ngx"), (FSR, "FSR: ffx"), (XESS, "XeSS: intel")] {
-            assert_eq!(unavailable(backend, "none", &errors), format!("Not there: none. {detail}."));
+        for (backend, detail) in [
+            (DLSS, "DLSS: ngx"),
+            (FSR, "FSR: ffx"),
+            (XESS, "XeSS: intel"),
+        ] {
+            assert_eq!(
+                unavailable(backend, "none", &errors),
+                format!("Not there: none. {detail}.")
+            );
         }
         for backend in [DEFAULT, OWN, 4] {
             assert_eq!(unavailable(backend, "none", &errors), "Not there: none.");
         }
-        assert_eq!(unavailable(DLSS, "no hooks", &[OnceLock::new()]), "Not there: no hooks.");
+        assert_eq!(
+            unavailable(DLSS, "no hooks", &[OnceLock::new()]),
+            "Not there: no hooks."
+        );
     }
 
     #[test]
@@ -2423,7 +2863,10 @@ mod tests {
             assert_eq!(evaluate_with_history(&sr, 7, false, |_| 1), Ok(false));
         }
         let sr = AtomicU64::new(5);
-        assert_eq!(evaluate_with_history(&sr, 6, false, |_| FAILED), Err(FAILED));
+        assert_eq!(
+            evaluate_with_history(&sr, 6, false, |_| FAILED),
+            Err(FAILED)
+        );
         assert_eq!(evaluate_with_history(&sr, 7, false, |_| 1), Ok(true));
     }
 
@@ -2431,7 +2874,14 @@ mod tests {
     fn reactive_mask_missing_or_invalid_does_not_bind_or_transition() {
         // None covers an opt-out, null resource or absent host copy. The
         // unsupported state must not accidentally turn into COMMON.
-        for state in [None, Some(0), Some(1 << 7), Some(1 << 6), Some(0x8000_0004), Some(2 | 4)] {
+        for state in [
+            None,
+            Some(0),
+            Some(1 << 7),
+            Some(1 << 6),
+            Some(0x8000_0004),
+            Some(2 | 4),
+        ] {
             let (input, restore) = super::reactive_input::<u32, _>(
                 state,
                 false,
@@ -2473,10 +2923,28 @@ mod tests {
     fn reactive_mask_scopes_both_evaluations_and_restores_on_early_exit() {
         use std::cell::RefCell;
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        enum Step { Barrier(u32, u32), Lookup, Rr, Sr }
+        enum Step {
+            Barrier(u32, u32),
+            Lookup,
+            Rr,
+            Sr,
+        }
         use Step::*;
-        for (state, before) in [(1, 0), (2, 8), (8, 0x80), (16, 0x800), (32, 0x400), (256, 4), (512, 0x10)] {
-            for (found, rr_ok, sr_ready) in [(false, false, false), (true, true, false), (true, false, false), (true, false, true)] {
+        for (state, before) in [
+            (1, 0),
+            (2, 8),
+            (8, 0x80),
+            (16, 0x800),
+            (32, 0x400),
+            (256, 4),
+            (512, 0x10),
+        ] {
+            for (found, rr_ok, sr_ready) in [
+                (false, false, false),
+                (true, true, false),
+                (true, false, false),
+                (true, false, true),
+            ] {
                 let trace = RefCell::new(Vec::new());
                 let execute = || {
                     let (input, restore) = super::reactive_input(
@@ -2505,8 +2973,12 @@ mod tests {
                 };
                 execute();
                 let mut expected = vec![Barrier(before, 0x40), Lookup];
-                if found { expected.push(Rr); }
-                if sr_ready { expected.push(Sr); }
+                if found {
+                    expected.push(Rr);
+                }
+                if sr_ready {
+                    expected.push(Sr);
+                }
                 expected.push(Barrier(0x40, before));
                 assert_eq!(trace.into_inner(), expected);
             }
@@ -2515,16 +2987,27 @@ mod tests {
 
     #[test]
     fn auto_follows_the_profile_and_explicit_scales_survive_switches() {
-        use super::{ASKED_SCALE, DEFAULT, Relaxed, TAKEN, ask_scale, render_size, request_for, upscaler_of};
+        use super::{
+            ASKED_SCALE, DEFAULT, Relaxed, TAKEN, ask_scale, render_size, request_for, upscaler_of,
+        };
         // Keep the process-wide console, live selection and mip bias private.
         const CHILD: &str = "VICTORY_TEST_UPSCALER_PROFILES";
         if std::env::var_os(CHILD).is_none() {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
                 .env(CHILD, "1")
-                .output().unwrap();
+                .output()
+                .unwrap();
             let stdout = String::from_utf8_lossy(&output.stdout);
-            assert!(output.status.success() && stdout.contains("1 passed;"), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+            assert!(
+                output.status.success() && stdout.contains("1 passed;"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
             return;
         }
         assert_eq!(ASKED_SCALE.load(Relaxed), DEFAULT);
@@ -2534,7 +3017,12 @@ mod tests {
                 let series_s = console == Console::SeriesS;
                 // Supply an available backend without loading a vendor runtime.
                 let take = || {
-                    let selection = request_for(console, backend, ASKED_SCALE.load(Relaxed), Some((1920, 1080)));
+                    let selection = request_for(
+                        console,
+                        backend,
+                        ASKED_SCALE.load(Relaxed),
+                        Some((1920, 1080)),
+                    );
                     assert_eq!(upscaler_of(selection), backend);
                     TAKEN.store(selection, Relaxed);
                     f32::from_bits(selection as u32)
@@ -2569,8 +3057,16 @@ mod tests {
         assert_eq!(super::upscaler_of(own), OWN);
         assert_eq!(super::dlss_mip_scale(own, None), None);
         for console in [Console::SeriesS, Console::SeriesX] {
-            for bits in [super::DEFAULT, QUALITY.to_bits(), 0.5_f32.to_bits(), 1.0_f32.to_bits()] {
-                assert_eq!(super::request_for(console, OWN, bits, Some((1920, 1080))), own);
+            for bits in [
+                super::DEFAULT,
+                QUALITY.to_bits(),
+                0.5_f32.to_bits(),
+                1.0_f32.to_bits(),
+            ] {
+                assert_eq!(
+                    super::request_for(console, OWN, bits, Some((1920, 1080))),
+                    own
+                );
             }
         }
     }
@@ -2578,13 +3074,24 @@ mod tests {
     #[test]
     fn aligned_dlss_sizes_and_ngx_modes_do_not_depend_on_capacity() {
         for (scale, expected, mode) in [
-            (1.0, (1920, 1080), 5), (0.77, (1472, 832), 2), (QUALITY, (1280, 720), 2),
-            (0.58, (1120, 624), 1), (0.5, (960, 544), 0), (1.0 / 3.0, (640, 368), 3),
+            (1.0, (1920, 1080), 5),
+            (0.77, (1472, 832), 2),
+            (QUALITY, (1280, 720), 2),
+            (0.58, (1120, 624), 1),
+            (0.5, (960, 544), 0),
+            (1.0 / 3.0, (640, 368), 3),
         ] {
             let (w, h) = scaled_size(1920, 1080, scale, DLSS);
             assert_eq!((w, h), expected);
             for console in [Console::SeriesS, Console::SeriesX] {
-                let request = feature_request(console, Some((1920, 1080)), [1920, 1088], [w as u32, h as u32], [1920, 1080], true);
+                let request = feature_request(
+                    console,
+                    Some((1920, 1080)),
+                    [1920, 1088],
+                    [w as u32, h as u32],
+                    [1920, 1080],
+                    true,
+                );
                 assert_eq!(request.quality, mode);
                 assert_eq!(request.render, [1920, 1080]);
             }
@@ -2620,10 +3127,21 @@ mod tests {
     #[test]
     fn series_s_native_requires_checked_pools_a_pc_upscaler_and_an_exact_supported_output() {
         let s = Console::SeriesS;
-        for (w, h) in [(1280, 720), (1280, 800), (1664, 936), (1680, 1050), (1920, 1080), (1920, 1200), (2560, 1440)] {
+        for (w, h) in [
+            (1280, 720),
+            (1280, 800),
+            (1664, 936),
+            (1680, 1050),
+            (1920, 1080),
+            (1920, 1200),
+            (2560, 1440),
+        ] {
             assert_eq!(resolved_scale(1.0, s, DLSS, Some((w, h))), 1.0);
             assert_eq!(resolved_scale(1.0, s, FSR, Some((w, h))), 1.0);
-            assert_eq!(scaled_size(w as i32, h as i32, 1.0, DLSS), (w as i32, h as i32));
+            assert_eq!(
+                scaled_size(w as i32, h as i32, 1.0, DLSS),
+                (w as i32, h as i32)
+            );
         }
         for output in [None, Some((0, 0)), Some((2560, 1600)), Some((3840, 2160))] {
             assert!(!native_allowed(s, DLSS, output));
@@ -2648,7 +3166,14 @@ mod tests {
     fn series_s_ngx_does_not_infer_dlaa_from_capacity_or_width_alone() {
         let output = [1280, 720];
         for render in [[1280, 704], [1264, 720], [848, 480]] {
-            let request = feature_request(Console::SeriesS, Some((1280, 720)), output, render, output, false);
+            let request = feature_request(
+                Console::SeriesS,
+                Some((1280, 720)),
+                output,
+                render,
+                output,
+                false,
+            );
             assert_eq!(request.quality, 2);
         }
         for budget in [None, Some((1280, 800))] {
@@ -2659,16 +3184,24 @@ mod tests {
 
     #[test]
     fn early_mip_scale_tracks_only_dlss_then_uses_the_aligned_width() {
-        let selected = |backend: u32| (u64::from(backend) << super::UPSCALER_SHIFT) | u64::from(QUALITY.to_bits());
+        let selected = |backend: u32| {
+            (u64::from(backend) << super::UPSCALER_SHIFT) | u64::from(QUALITY.to_bits())
+        };
         assert_eq!(super::dlss_mip_scale(selected(DLSS), None), Some(QUALITY));
         let measured = 848.0 / 1280.0;
-        assert_eq!(super::dlss_mip_scale(selected(DLSS), Some(measured)), Some(measured));
+        assert_eq!(
+            super::dlss_mip_scale(selected(DLSS), Some(measured)),
+            Some(measured)
+        );
         for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY] {
             assert_eq!(super::dlss_mip_scale(selected(DLSS), Some(invalid)), None);
         }
         for backend in [OWN, FSR, XESS] {
             assert_eq!(super::dlss_mip_scale(selected(backend), None), None);
-            assert_eq!(super::dlss_mip_scale(selected(backend), Some(measured)), None);
+            assert_eq!(
+                super::dlss_mip_scale(selected(backend), Some(measured)),
+                None
+            );
         }
     }
 
@@ -2677,14 +3210,20 @@ mod tests {
         let output = [1920, 1080];
         let sr = feature_request(Console::SeriesX, None, output, [1280, 720], output, true);
         for packed in [true, false] {
-            let rr = super::FeatureRequest { packed: Some(packed), ..sr };
+            let rr = super::FeatureRequest {
+                packed: Some(packed),
+                ..sr
+            };
             assert!(super::standby_request(rr, false, None) == Some(sr));
             assert!(super::standby_request(rr, true, None).is_none());
             assert!(super::standby_request(rr, false, Some(sr)).is_none());
             let other = super::FeatureRequest { quality: 0, ..sr };
             let refused = Some(other);
             assert!(super::standby_request(rr, false, refused) == Some(sr));
-            let mut slot = super::FeatureSlot { refused, ..Default::default() };
+            let mut slot = super::FeatureSlot {
+                refused,
+                ..Default::default()
+            };
             slot.install_standby(&None);
             assert!(slot.feature.is_none() && slot.refused == refused);
             slot.install_standby(&Some(std::sync::Arc::new(sr)));
@@ -2697,12 +3236,21 @@ mod tests {
     fn sr_on_8gb_requires_three_seconds_of_consecutive_rr_before_release() {
         use super::{Arc, FeatureSlot, keep_sr_room, release_idle};
         let in_flight = Arc::new(());
-        let slot = Mutex::new(FeatureSlot { feature: Some(in_flight.clone()), ..Default::default() });
+        let slot = Mutex::new(FeatureSlot {
+            feature: Some(in_flight.clone()),
+            ..Default::default()
+        });
         let backoff = Mutex::new(SrBackoff::Armed);
         let start = Instant::now();
         let rr = |dispatch, ms| {
             release_idle(&slot, |idle| {
-                idle.after_rr(dispatch, None, start + Duration::from_millis(ms), &backoff, || keep_sr_room(7 << 30, 5 << 30))
+                idle.after_rr(
+                    dispatch,
+                    None,
+                    start + Duration::from_millis(ms),
+                    &backoff,
+                    || keep_sr_room(7 << 30, 5 << 30),
+                )
             })
         };
         assert!(!rr(1, 0));
@@ -2741,9 +3289,13 @@ mod tests {
             }));
         }
         assert_eq!(queries, 1);
-        assert!(idle.after_rr(62, None, start + Duration::from_millis(6100), &backoff, || {
-            keep_sr_room(budget, budget - gb + 1)
-        }));
+        assert!(idle.after_rr(
+            62,
+            None,
+            start + Duration::from_millis(6100),
+            &backoff,
+            || { keep_sr_room(budget, budget - gb + 1) }
+        ));
     }
 
     #[test]
@@ -2753,14 +3305,25 @@ mod tests {
             let mut backoff = Mutex::new(SrBackoff::Armed);
             let run = |now: Instant, backoff: &Mutex<SrBackoff>| {
                 let mut idle = SrIdle::default();
-                (1..=4).any(|n| idle.after_rr(n, None, now + Duration::from_secs(n - 1), backoff, || false))
+                (1..=4).any(|n| {
+                    idle.after_rr(n, None, now + Duration::from_secs(n - 1), backoff, || false)
+                })
             };
             assert!(run(start, &backoff));
             let released = start + Duration::from_secs(3);
-            backoff.get_mut().unwrap().created(released + Duration::from_millis(delay_ms));
-            assert_eq!(run(released + Duration::from_secs(30), &backoff), release_again);
+            backoff
+                .get_mut()
+                .unwrap()
+                .created(released + Duration::from_millis(delay_ms));
+            assert_eq!(
+                run(released + Duration::from_secs(30), &backoff),
+                release_again
+            );
             if !release_again {
-                backoff.get_mut().unwrap().created(released + Duration::from_secs(60));
+                backoff
+                    .get_mut()
+                    .unwrap()
+                    .created(released + Duration::from_secs(60));
                 assert!(!run(released + Duration::from_secs(120), &backoff));
             }
         }
@@ -2770,14 +3333,25 @@ mod tests {
     fn sr_explicit_overrides_bypass_the_budget_and_grace_period() {
         let backoff = Mutex::new(SrBackoff::Disabled);
         for (value, keep) in [
-            ("1", true), (" true ", true), ("ON", true), ("Yes", true),
-            ("0", false), ("False", false), ("off", false), (" no ", false),
+            ("1", true),
+            (" true ", true),
+            ("ON", true),
+            ("Yes", true),
+            ("0", false),
+            ("False", false),
+            ("off", false),
+            (" no ", false),
         ] {
             let mut idle = SrIdle::default();
             let setting = super::sr_override(value);
             assert_eq!(setting, Some(keep));
             for dispatch in 1..=5 {
-                assert_eq!(idle.after_rr(dispatch, setting, Instant::now(), &backoff, || panic!("unexpected query")), !keep);
+                assert_eq!(
+                    idle.after_rr(dispatch, setting, Instant::now(), &backoff, || panic!(
+                        "unexpected query"
+                    )),
+                    !keep
+                );
             }
         }
         assert_eq!(super::sr_override(""), None);
@@ -2809,12 +3383,23 @@ mod tests {
     /// widths, gives that mode's perf-quality value.
     #[test]
     fn perf_quality_by_mode_on_the_grid() {
-        let modes = [(1.0, 5), (0.77, 2), (2.0 / 3.0, 2), (0.58, 1), (0.5, 0), (1.0 / 3.0, 3)];
+        let modes = [
+            (1.0, 5),
+            (0.77, 2),
+            (2.0 / 3.0, 2),
+            (0.58, 1),
+            (0.5, 0),
+            (1.0 / 3.0, 3),
+        ];
         for output in [1280, 1920, 2560, 3440, 3840] {
             for (scale, expected) in modes {
                 let lines = (f64::from(output) * scale / 16.0 + 0.5).floor() as i32;
                 let width = lines.min(output / 16).max(1) * 16;
-                assert_eq!(perf_quality(width as f32 / output as f32), expected, "{output} at {scale}");
+                assert_eq!(
+                    perf_quality(width as f32 / output as f32),
+                    expected,
+                    "{output} at {scale}"
+                );
             }
         }
     }

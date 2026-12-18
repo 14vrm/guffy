@@ -51,7 +51,11 @@ pub(super) struct Direct {
 
 impl Direct {
     pub(super) fn new(map: *mut u8) -> Direct {
-        Direct { map: map as usize, marks: [AtomicU64::new(0), AtomicU64::new(0)], lock: Mutex::new(()) }
+        Direct {
+            map: map as usize,
+            marks: [AtomicU64::new(0), AtomicU64::new(0)],
+            lock: Mutex::new(()),
+        }
     }
 
     /// Called under OWNED_SENDS. A queued fallback must also take this
@@ -62,7 +66,12 @@ impl Direct {
 
     fn reserve(&self, finished: u64, cut: u64, post_cut: bool) -> Option<MutexGuard<'_, ()>> {
         if post_cut
-            || !crate::heapfeed::direct_may_write(self.marks[0].load(Relaxed), self.marks[1].load(Relaxed), finished, cut)
+            || !crate::heapfeed::direct_may_write(
+                self.marks[0].load(Relaxed),
+                self.marks[1].load(Relaxed),
+                finished,
+                cut,
+            )
         {
             return None;
         }
@@ -119,7 +128,14 @@ pub(super) fn begin(shadow: &Arc<Shadow>, why: crate::bufobj::Sent) -> Option<Wr
         return None;
     };
     let epoch = crate::heapfeed::direct_write_enter(1);
-    Some(Write { shadow, object, direct, why, _writing: writing, epoch })
+    Some(Write {
+        shadow,
+        object,
+        direct,
+        why,
+        _writing: writing,
+        epoch,
+    })
 }
 
 impl Write<'_> {
@@ -129,7 +145,9 @@ impl Write<'_> {
         check::written(self.shadow);
         // SAFETY: the copy is mapped whole and held alive by shadow.
         // The per-copy lock excludes any overlapping writes.
-        let into = unsafe { std::slice::from_raw_parts_mut(self.direct.map as *mut u8, self.shadow.len as usize) };
+        let into = unsafe {
+            std::slice::from_raw_parts_mut(self.direct.map as *mut u8, self.shadow.len as usize)
+        };
         super::write_object(self.object, self.why, into);
         if matches!(self.why, crate::bufobj::Sent::Close) {
             COUNTS[0].fetch_add(1, Relaxed);
@@ -187,11 +205,15 @@ pub(crate) mod check {
                 return;
             }
             let from = NEXT.fetch_add(EACH as u64, Relaxed) as usize;
-            (0..EACH.min(copies.len())).filter_map(|k| copies[(from + k) % copies.len()].1.upgrade()).collect()
+            (0..EACH.min(copies.len()))
+                .filter_map(|k| copies[(from + k) % copies.len()].1.upgrade())
+                .collect()
         };
         let finished = crate::host::finished();
         for copy in picked {
-            let (Some(object), Some(d)) = (&copy.uploaded, &copy.object_direct) else { continue };
+            let (Some(object), Some(d)) = (&copy.uploaded, &copy.object_direct) else {
+                continue;
+            };
             let pending = d.marks[0].load(Relaxed) > finished;
             // Under its lock, so a close writing in place meanwhile is
             // ordered against this look: the guards it decided by still hold.
@@ -232,7 +254,11 @@ pub(crate) fn line(frames: f64) {
         c[1] as f64 / 1e6 / frames,
         c[2] as f64 / frames,
         c[3] as f64 / 1e6 / frames,
-        if all == 0 { 0.0 } else { 100.0 * c[0] as f64 / all as f64 },
+        if all == 0 {
+            0.0
+        } else {
+            100.0 * c[0] as f64 / all as f64
+        },
     );
 }
 
@@ -244,7 +270,9 @@ mod tests {
     fn mapped_first_write_serializes_closes_and_marks_the_next_cut() {
         let mut byte = 0u8;
         let direct = Direct::new(&raw mut byte);
-        let first = direct.reserve(8, 10, false).expect("the new mapping has no pending copies");
+        let first = direct
+            .reserve(8, 10, false)
+            .expect("the new mapping has no pending copies");
         assert_eq!(direct.marks[1].load(Relaxed), 11);
         assert!(direct.lock.try_lock().is_err());
         drop(first);

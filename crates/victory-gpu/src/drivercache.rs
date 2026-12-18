@@ -1,7 +1,7 @@
 //! Trims cold NVIDIA DXCache mappings from the Windows working set.
 
-use std::sync::{Mutex, Once, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Memory::WIN32_MEMORY_REGION_INFORMATION;
 
@@ -267,18 +267,24 @@ fn compile_probe() -> windows::core::Result<()> {
     use crate::host;
     use std::mem::ManuallyDrop;
     use windows::Win32::Graphics::Direct3D12::{
-        D3D12_COMPUTE_PIPELINE_STATE_DESC, D3D12_ROOT_PARAMETER_TYPE_UAV,
-        D3D12_SHADER_BYTECODE, ID3D12PipelineState,
+        D3D12_COMPUTE_PIPELINE_STATE_DESC, D3D12_ROOT_PARAMETER_TYPE_UAV, D3D12_SHADER_BYTECODE,
+        ID3D12PipelineState,
     };
     use windows::core::s;
 
     let device = &host::host().ok_or_else(windows::core::Error::empty)?.device;
-    let literal = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_millis() as u32;
+    let literal = std::time::UNIX_EPOCH
+        .elapsed()
+        .unwrap_or_default()
+        .as_millis() as u32;
     let source = format!(
         "RWByteAddressBuffer u : register(u0); [numthreads(1,1,1)] void main() {{ u.Store(0, {literal}u); }}"
     );
     let code = host::compile(&source, s!("main"), s!("cs_5_1"))?;
-    let params = [host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 0)];
+    let params = [host::root_param_descriptor(
+        D3D12_ROOT_PARAMETER_TYPE_UAV,
+        0,
+    )];
     let root = host::root_signature_from_params(device, &params)?;
     let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
         pRootSignature: ManuallyDrop::new(Some(root)),
@@ -297,9 +303,11 @@ fn compile_probe() -> windows::core::Result<()> {
 fn probe() -> &'static str {
     use std::sync::mpsc::{RecvTimeoutError, channel};
     let (send, recv) = channel();
-    let worker = std::thread::Builder::new().name("victory-cache-probe".into()).spawn(move || {
-        let _ = send.send(compile_probe().is_ok());
-    });
+    let worker = std::thread::Builder::new()
+        .name("victory-cache-probe".into())
+        .spawn(move || {
+            let _ = send.send(compile_probe().is_ok());
+        });
     if worker.is_err() {
         return "spawn failed";
     }
@@ -331,8 +339,13 @@ pub(crate) fn warm_at_startup() {
     let mapped = !needs_probe(&done);
     WARM_MAPPED.store(mapped, Ordering::Relaxed);
     tracing::info!(
-        forced, status, views = views.len(), mapped_mb = last_mapped_mb(), warm_mapped = mapped,
-        skipped, elapsed_ms = started.elapsed().as_millis(),
+        forced,
+        status,
+        views = views.len(),
+        mapped_mb = last_mapped_mb(),
+        warm_mapped = mapped,
+        skipped,
+        elapsed_ms = started.elapsed().as_millis(),
         "driver shader cache: startup warm-map"
     );
 }
@@ -376,7 +389,11 @@ fn run(schedule: Schedule, mut adaptive: bool) {
             0
         };
         let earlier = done.len();
-        let mut skipped = if trim { trim_views(&mut done, &fresh, retrim, take_out) } else { 0 };
+        let mut skipped = if trim {
+            trim_views(&mut done, &fresh, retrim, take_out)
+        } else {
+            0
+        };
         // A fresh cache may first reach full size after the startup probe.
         // Only a successfully trimmed view in DONE can open the claim gate.
         if !needs_probe(&done) {
@@ -412,7 +429,11 @@ fn run(schedule: Schedule, mut adaptive: bool) {
         let Some(look) = look else {
             if retrim || !fresh.is_empty() {
                 tracing::info!(
-                    mapped_mb, new_views = fresh.len(), retrim, skipped, elapsed_ms = t0.elapsed().as_millis(),
+                    mapped_mb,
+                    new_views = fresh.len(),
+                    retrim,
+                    skipped,
+                    elapsed_ms = t0.elapsed().as_millis(),
                     "driver shader cache: checked views during pipeline creation"
                 );
             }
@@ -462,7 +483,8 @@ fn run(schedule: Schedule, mut adaptive: bool) {
                         crate::pipeline::drawn_preload_floor(),
                     )
                 } else {
-                    crate::pipeline::compile_budget(usize::MAX).1 == Some(crate::pipeline::MemoryLimit::Ram)
+                    crate::pipeline::compile_budget(usize::MAX).1
+                        == Some(crate::pipeline::MemoryLimit::Ram)
                 }
             })
         } else {
@@ -470,7 +492,10 @@ fn run(schedule: Schedule, mut adaptive: bool) {
             false
         };
         if early {
-            tracing::info!(look, "driver shader cache: advancing check under sustained startup RAM pressure");
+            tracing::info!(
+                look,
+                "driver shader cache: advancing check under sustained startup RAM pressure"
+            );
         }
         inspect(Some(look), early);
         adaptive &= schedule.keep_waiting(look, early);
@@ -513,7 +538,14 @@ fn allocation_info(at: usize) -> Option<WIN32_MEMORY_REGION_INFORMATION> {
     use windows_sys::Win32::System::Memory::MemoryRegionInfo;
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-    type Query = unsafe extern "system" fn(*mut c_void, *const c_void, i32, *mut c_void, usize, *mut usize) -> i32;
+    type Query = unsafe extern "system" fn(
+        *mut c_void,
+        *const c_void,
+        i32,
+        *mut c_void,
+        usize,
+        *mut usize,
+    ) -> i32;
     static API: std::sync::OnceLock<Option<Query>> = std::sync::OnceLock::new();
     let query = API.get_or_init(|| {
         if crate::host::on_wine() {
@@ -527,7 +559,10 @@ fn allocation_info(at: usize) -> Option<WIN32_MEMORY_REGION_INFORMATION> {
                 return None;
             }
             let proc = GetProcAddress(module, c"QueryVirtualMemoryInformation".as_ptr().cast())?;
-            Some(std::mem::transmute::<unsafe extern "system" fn() -> isize, Query>(proc))
+            Some(std::mem::transmute::<
+                unsafe extern "system" fn() -> isize,
+                Query,
+            >(proc))
         }
     });
     let query = query.as_ref()?;
@@ -634,7 +669,11 @@ fn scan_region(at: usize) -> Option<(usize, bool)> {
     }
     if m.Type == MEM_MAPPED && alloc == base && base == at {
         let len = view_len(base);
-        return if len == 0 { Some((next, false)) } else { Some((base.checked_add(len)?, true)) };
+        return if len == 0 {
+            Some((next, false))
+        } else {
+            Some((base.checked_add(len)?, true))
+        };
     }
     Some((skip_allocation(alloc, next), false))
 }
@@ -650,10 +689,15 @@ fn find() -> Vec<CacheView> {
             break;
         }
         let len = end - at;
-        if file && len >= MIN_CACHE_REGION
+        if file
+            && len >= MIN_CACHE_REGION
             && let Some(path) = mapped_path(at).filter(|p| is_driver_cache(p))
         {
-            views.push(CacheView { base: at, len, path });
+            views.push(CacheView {
+                base: at,
+                len,
+                path,
+            });
         }
         at = end;
         steps = steps.wrapping_add(1);
@@ -777,7 +821,11 @@ mod tests {
     use super::*;
 
     fn cache_view(len: usize) -> CacheView {
-        CacheView { base: PAGE, len, path: String::new() }
+        CacheView {
+            base: PAGE,
+            len,
+            path: String::new(),
+        }
     }
 
     #[test]
@@ -785,7 +833,10 @@ mod tests {
         let small = cache_view(16 << 20);
         assert!(super::needs_probe(&[]));
         assert!(super::needs_probe(std::slice::from_ref(&small)));
-        assert!(super::needs_probe(&[small.clone(), cache_view((1 << 30) - PAGE)]));
+        assert!(super::needs_probe(&[
+            small.clone(),
+            cache_view((1 << 30) - PAGE)
+        ]));
         assert!(!super::needs_probe(&[small, cache_view(1 << 30)]));
         assert!(!super::needs_probe(&[cache_view((1 << 30) + PAGE)]));
     }
@@ -801,10 +852,19 @@ mod tests {
         assert!(!PENDING.load(Ordering::Acquire));
         assert!(!RETRIM.load(Ordering::Relaxed));
         assert!(request_retrim(false));
-        assert_eq!(timer.delay(start, PENDING.load(Ordering::Acquire)), Some(BurstTimer::DEBOUNCE));
-        assert!(!take_retrim(Some(1)), "a scheduled look must leave the request pending");
+        assert_eq!(
+            timer.delay(start, PENDING.load(Ordering::Acquire)),
+            Some(BurstTimer::DEBOUNCE)
+        );
+        assert!(
+            !take_retrim(Some(1)),
+            "a scheduled look must leave the request pending"
+        );
         let first = start + BurstTimer::DEBOUNCE;
-        assert_eq!(timer.delay(first, PENDING.swap(false, Ordering::Acquire)), Some(Duration::ZERO));
+        assert_eq!(
+            timer.delay(first, PENDING.swap(false, Ordering::Acquire)),
+            Some(Duration::ZERO)
+        );
         trim_views(&mut done, &[&fresh], take_retrim(None), |v| {
             seen.push(v.len);
             0
@@ -813,10 +873,18 @@ mod tests {
         assert_eq!(done.len(), 2);
         timer.completed(first);
         assert!(request_check(&PENDING, false));
-        assert_eq!(timer.delay(first, PENDING.load(Ordering::Acquire)), Some(BurstTimer::COOLDOWN));
+        assert_eq!(
+            timer.delay(first, PENDING.load(Ordering::Acquire)),
+            Some(BurstTimer::COOLDOWN)
+        );
         let next = first + BurstTimer::COOLDOWN;
-        assert_eq!(timer.delay(next, PENDING.swap(false, Ordering::Acquire)), Some(Duration::ZERO));
-        trim_views(&mut done, &[], take_retrim(None), |_| panic!("ordinary pass"));
+        assert_eq!(
+            timer.delay(next, PENDING.swap(false, Ordering::Acquire)),
+            Some(Duration::ZERO)
+        );
+        trim_views(&mut done, &[], take_retrim(None), |_| {
+            panic!("ordinary pass")
+        });
     }
 
     #[test]
@@ -852,7 +920,10 @@ mod tests {
         assert_eq!(timer.delay(next, true), Some(Duration::ZERO));
         timer.completed(next);
         assert_eq!(timer.delay(next, false), None);
-        assert_eq!(timer.delay(next + Duration::from_secs(600), true), Some(BurstTimer::DEBOUNCE));
+        assert_eq!(
+            timer.delay(next + Duration::from_secs(600), true),
+            Some(BurstTimer::DEBOUNCE)
+        );
     }
 
     #[test]
@@ -919,7 +990,10 @@ mod tests {
         assert_eq!(run(&[Some(Ram), None, Some(Ram)]), (false, 60));
         assert_eq!(run(&[Some(Commit), Some(Commit), Some(Ram)]), (false, 60));
         assert_eq!(run(&[None, Some(Ram), Some(Ram)]), (true, 3));
-        assert_eq!(run(&[Some(Ram), Some(Commit), Some(Ram), Some(Ram)]), (true, 4));
+        assert_eq!(
+            run(&[Some(Ram), Some(Commit), Some(Ram), Some(Ram)]),
+            (true, 4)
+        );
     }
 
     #[test]
@@ -977,7 +1051,12 @@ mod tests {
         // holds a reference to the mapping after the handle is closed.
         let mapped = unsafe {
             let handle = CreateFileMappingW(
-                file.as_raw_handle(), std::ptr::null(), PAGE_READONLY, 0, 0, std::ptr::null(),
+                file.as_raw_handle(),
+                std::ptr::null(),
+                PAGE_READONLY,
+                0,
+                0,
+                std::ptr::null(),
             );
             assert!(!handle.is_null());
             let mapped = MapViewOfFile(handle, FILE_MAP_READ, 0, 0, len);
@@ -986,7 +1065,11 @@ mod tests {
         };
         let base = mapped.Value as usize;
         assert_ne!(base, 0);
-        let view = CacheView { base, len, path: String::new() };
+        let view = CacheView {
+            base,
+            len,
+            path: String::new(),
+        };
         let at = base + PAGE;
         let last = base + len - 1;
         let info = allocation_info(at);
@@ -1001,10 +1084,14 @@ mod tests {
         let supported = unsafe {
             let module = GetModuleHandleA(c"api-ms-win-core-memory-l1-1-4.dll".as_ptr().cast());
             !module.is_null()
-                && GetProcAddress(module, c"QueryVirtualMemoryInformation".as_ptr().cast()).is_some()
+                && GetProcAddress(module, c"QueryVirtualMemoryInformation".as_ptr().cast())
+                    .is_some()
         };
         if supported && !crate::host::on_wine() {
-            assert!(info.is_some(), "native query rejected the test file mapping");
+            assert!(
+                info.is_some(),
+                "native query rejected the test file mapping"
+            );
         }
         if let Some(info) = info {
             assert!(covers_piece(&view, at, last, &info));

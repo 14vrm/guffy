@@ -75,7 +75,10 @@ unsafe impl Sync for Shared {}
 
 fn shared(device: &ID3D12Device) -> Result<&'static Shared, String> {
     static SHARED: OnceLock<Result<Shared, String>> = OnceLock::new();
-    SHARED.get_or_init(|| Shared::new(device)).as_ref().map_err(Clone::clone)
+    SHARED
+        .get_or_init(|| Shared::new(device))
+        .as_ref()
+        .map_err(Clone::clone)
 }
 
 impl Shared {
@@ -120,13 +123,20 @@ impl Shared {
         let mut pipelines = Vec::with_capacity(PASSES);
         for pass in 0..PASSES {
             let source = format!("#define PASS {pass}\n{SOURCE}");
-            let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
-                .map_err(|e| format!("its pass {pass} did not compile ({e})"))?;
+            let code = crate::host::compile(
+                &source,
+                windows::core::s!("main"),
+                windows::core::s!("cs_5_1"),
+            )
+            .map_err(|e| format!("its pass {pass} did not compile ({e})"))?;
             // SAFETY: the description points at the live code and root signature through the call.
             let pso = unsafe {
                 device.CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
                     pRootSignature: std::mem::transmute_copy(&root),
-                    CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+                    CS: D3D12_SHADER_BYTECODE {
+                        pShaderBytecode: code.as_ptr().cast(),
+                        BytecodeLength: code.len(),
+                    },
                     ..Default::default()
                 })
             }
@@ -157,7 +167,9 @@ struct Tables {
 impl Tables {
     /// `count` tables of `size` descriptors each, all free.
     fn new(count: u32, size: u32) -> Tables {
-        Tables { free: Mutex::new((0..count).rev().map(|t| t * size).collect()) }
+        Tables {
+            free: Mutex::new((0..count).rev().map(|t| t * size).collect()),
+        }
     }
 
     /// A free table, or `None` while every one is named by a list in flight.
@@ -177,19 +189,25 @@ pub(crate) struct Table {
 
 impl Drop for Table {
     fn drop(&mut self) {
-        self.home.free.lock().unwrap_or_else(|e| e.into_inner()).push(self.slot);
+        self.home
+            .free
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(self.slot);
     }
 }
 
 /// The depth and stencil plane formats of a depth texture with a stencil.
 fn plane_views(format: DXGI_FORMAT) -> Option<(DXGI_FORMAT, DXGI_FORMAT)> {
     match format {
-        DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => {
-            Some((DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS, DXGI_FORMAT_X32_TYPELESS_G8X24_UINT))
-        }
-        DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT => {
-            Some((DXGI_FORMAT_R24_UNORM_X8_TYPELESS, DXGI_FORMAT_X24_TYPELESS_G8_UINT))
-        }
+        DXGI_FORMAT_R32G8X24_TYPELESS | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => Some((
+            DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS,
+            DXGI_FORMAT_X32_TYPELESS_G8X24_UINT,
+        )),
+        DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT => Some((
+            DXGI_FORMAT_R24_UNORM_X8_TYPELESS,
+            DXGI_FORMAT_X24_TYPELESS_G8_UINT,
+        )),
         _ => None,
     }
 }
@@ -246,7 +264,12 @@ pub(crate) struct Mask {
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for Mask {}
 
-fn texture(size: [u32; 2], format: DXGI_FORMAT, state: D3D12_RESOURCE_STATES, what: &str) -> Result<ID3D12Resource, String> {
+fn texture(
+    size: [u32; 2],
+    format: DXGI_FORMAT,
+    state: D3D12_RESOURCE_STATES,
+    what: &str,
+) -> Result<ID3D12Resource, String> {
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
         Width: u64::from(size[0].max(1)),
@@ -254,7 +277,10 @@ fn texture(size: [u32; 2], format: DXGI_FORMAT, state: D3D12_RESOURCE_STATES, wh
         DepthOrArraySize: 1,
         MipLevels: 1,
         Format: format,
-        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
         Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
         ..Default::default()
     };
@@ -267,7 +293,10 @@ impl Mask {
         let host = crate::host::host().ok_or("no host device")?;
         shared(&host.device)?;
         if size[0] > LONGEST || size[1] > LONGEST {
-            return Err(format!("render size {}x{} is past the spread's {LONGEST}", size[0], size[1]));
+            return Err(format!(
+                "render size {}x{} is past the spread's {LONGEST}",
+                size[0], size[1]
+            ));
         }
         Ok(Mask {
             size,
@@ -278,8 +307,18 @@ impl Mask {
             next: 0,
             before_valid: false,
             fov_before: None,
-            nearest: texture([1, 1], DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "the nearest seed")?,
-            bounds: texture([4, 1], DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "the mark's box")?,
+            nearest: texture(
+                [1, 1],
+                DXGI_FORMAT_R32_UINT,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                "the nearest seed",
+            )?,
+            bounds: texture(
+                [4, 1],
+                DXGI_FORMAT_R32_UINT,
+                D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                "the mark's box",
+            )?,
             field: texture(size, DXGI_FORMAT_R16G16_FLOAT, REST, "the distortion field")?,
         })
     }
@@ -290,23 +329,32 @@ impl Mask {
 
     /// Records this frame's mark into `list`; returns the field, left in [`REST`],
     /// and the table the list names, to be kept until the list has run.
-    pub(crate) fn record(&mut self, list: &ID3D12GraphicsCommandList, f: &Inputs) -> Result<(&ID3D12Resource, Table), String> {
+    pub(crate) fn record(
+        &mut self,
+        list: &ID3D12GraphicsCommandList,
+        f: &Inputs,
+    ) -> Result<(&ID3D12Resource, Table), String> {
         let host = crate::host::host().ok_or("no host device")?;
         let device = &host.device;
         let shared = shared(device)?;
         if f.render != self.size {
-            return Err(format!("the frame's render size {:?} is not the mark's {:?}", f.render, self.size));
+            return Err(format!(
+                "the frame's render size {:?} is not the mark's {:?}",
+                f.render, self.size
+            ));
         }
         // SAFETY: live resources.
         let (depth_desc, vectors_desc) = unsafe { (f.depth.GetDesc(), f.vectors.GetDesc()) };
         let (depth_format, stencil_format) = plane_views(depth_desc.Format)
             .ok_or_else(|| format!("the depth (format {}) has no stencil", depth_desc.Format.0))?;
-        let motion_format =
-            motion_view(vectors_desc.Format).ok_or_else(|| format!("motion vectors of format {}", vectors_desc.Format.0))?;
+        let motion_format = motion_view(vectors_desc.Format)
+            .ok_or_else(|| format!("motion vectors of format {}", vectors_desc.Format.0))?;
         if depth_desc.Width < u64::from(f.render[0]) || depth_desc.Height < f.render[1] {
             return Err("the depth is smaller than the render size".to_owned());
         }
-        if vectors_desc.Width < u64::from(f.vectors_size[0]) || vectors_desc.Height < f.vectors_size[1] {
+        if vectors_desc.Width < u64::from(f.vectors_size[0])
+            || vectors_desc.Height < f.vectors_size[1]
+        {
             return Err("the motion vectors are smaller than their size in use".to_owned());
         }
         if f.reset {
@@ -332,17 +380,29 @@ impl Mask {
             zoom,
         };
 
-        let held = shared.tables.take().ok_or("every descriptor table is still named by a list in flight")?;
+        let held = shared
+            .tables
+            .take()
+            .ok_or("every descriptor table is still named by a list in flight")?;
         let slot = held.slot;
-        let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE { ptr: shared.cpu + ((slot + at) * shared.step) as usize };
-        let table = D3D12_GPU_DESCRIPTOR_HANDLE { ptr: shared.gpu + u64::from(slot * shared.step) };
+        let cpu = |at: u32| D3D12_CPU_DESCRIPTOR_HANDLE {
+            ptr: shared.cpu + ((slot + at) * shared.step) as usize,
+        };
+        let table = D3D12_GPU_DESCRIPTOR_HANDLE {
+            ptr: shared.gpu + u64::from(slot * shared.step),
+        };
         let srv = |resource: &ID3D12Resource, format: DXGI_FORMAT, plane: u32, at: u32| {
             let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
                 Format: format,
                 ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
                 Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
                 Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
-                    Texture2D: D3D12_TEX2D_SRV { MostDetailedMip: 0, MipLevels: 1, PlaneSlice: plane, ..Default::default() },
+                    Texture2D: D3D12_TEX2D_SRV {
+                        MostDetailedMip: 0,
+                        MipLevels: 1,
+                        PlaneSlice: plane,
+                        ..Default::default()
+                    },
                 },
             };
             // SAFETY: a live resource and a slot of our heap.
@@ -352,10 +412,22 @@ impl Mask {
             let desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
                 Format: format,
                 ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
-                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 { Texture2D: D3D12_TEX2D_UAV { MipSlice: 0, PlaneSlice: 0 } },
+                Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                    Texture2D: D3D12_TEX2D_UAV {
+                        MipSlice: 0,
+                        PlaneSlice: 0,
+                    },
+                },
             };
             // SAFETY: a live resource and a slot of our heap.
-            unsafe { device.CreateUnorderedAccessView(resource, None::<&ID3D12Resource>, Some(&desc), cpu(at)) };
+            unsafe {
+                device.CreateUnorderedAccessView(
+                    resource,
+                    None::<&ID3D12Resource>,
+                    Some(&desc),
+                    cpu(at),
+                )
+            };
         };
         srv(f.depth, stencil_format, 1, 0);
         srv(f.vectors, motion_format, 0, 1);
@@ -366,13 +438,20 @@ impl Mask {
         uav(&self.nearest, DXGI_FORMAT_R32_UINT, 6);
         uav(&self.bounds, DXGI_FORMAT_R32_UINT, 7);
 
-        let all_uav = D3D12_RESOURCE_BARRIER { Type: D3D12_RESOURCE_BARRIER_TYPE_UAV, ..Default::default() };
+        let all_uav = D3D12_RESOURCE_BARRIER {
+            Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+            ..Default::default()
+        };
         let groups = [self.size[0].div_ceil(8), self.size[1].div_ceil(8)];
         // SAFETY: an open list; every resource is in its resting state, left
         // there, and kept by the caller until the list has run.
         unsafe {
             list.ResourceBarrier(&[
-                transition(&self.marks[write], REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
+                transition(
+                    &self.marks[write],
+                    REST,
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                ),
                 transition(&self.field, REST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS),
             ]);
             list.SetDescriptorHeaps(&[Some(shared.views.clone())]);
@@ -394,7 +473,11 @@ impl Mask {
             dispatch(UNDER, groups[0], groups[1]);
             dispatch(FIELD, groups[0], groups[1]);
             list.ResourceBarrier(&[
-                transition(&self.marks[write], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, REST),
+                transition(
+                    &self.marks[write],
+                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                    REST,
+                ),
                 transition(&self.field, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, REST),
             ]);
         }
@@ -413,7 +496,9 @@ mod tests {
     }
 
     fn take_all(tables: &'static Tables) -> Vec<Table> {
-        (0..TABLES).map(|_| tables.take().expect("a free table")).collect()
+        (0..TABLES)
+            .map(|_| tables.take().expect("a free table"))
+            .collect()
     }
 
     /// Every table can be taken, each once, and then none is left.
@@ -448,7 +533,8 @@ mod tests {
         let mut held = take_all(tables);
         let in_flight = held.pop().expect("a table");
         let slot = in_flight.slot;
-        let mut retiring: Vec<(u64, Box<dyn std::any::Any + Send>)> = vec![(7, Box::new(in_flight))];
+        let mut retiring: Vec<(u64, Box<dyn std::any::Any + Send>)> =
+            vec![(7, Box::new(in_flight))];
         crate::dlssfg::release_finished(&mut retiring, 6);
         assert_eq!(retiring.len(), 1);
         assert!(tables.take().is_none());
@@ -462,12 +548,21 @@ mod tests {
     /// this runs without a GPU.
     #[test]
     fn every_mask_pass_compiles() {
-        assert!(SOURCE.contains("HeldPx"), "the shader holds the previous frame's seeds");
+        assert!(
+            SOURCE.contains("HeldPx"),
+            "the shader holds the previous frame's seeds"
+        );
         for pass in 0..PASSES {
-            let source = format!("#define PASS {pass}
-{SOURCE}");
-            let code = crate::host::compile(&source, windows::core::s!("main"), windows::core::s!("cs_5_1"))
-                .unwrap_or_else(|e| panic!("mask pass {pass} did not compile: {e}"));
+            let source = format!(
+                "#define PASS {pass}
+{SOURCE}"
+            );
+            let code = crate::host::compile(
+                &source,
+                windows::core::s!("main"),
+                windows::core::s!("cs_5_1"),
+            )
+            .unwrap_or_else(|e| panic!("mask pass {pass} did not compile: {e}"));
             assert!(!code.is_empty(), "mask pass {pass} compiled to nothing");
         }
     }

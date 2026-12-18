@@ -198,7 +198,8 @@ mod tests {
             .iter()
             .find(|d| d.target == Target::FirstPersonFov)
             .unwrap();
-        let path = std::env::temp_dir().join(format!("victory-fov-menu-{}.ini", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("victory-fov-menu-{}.ini", std::process::id()));
         let text = "[picture]\nfirst_person = off\n; preserve this\nfirst_person_fov = 91\n";
         let saved = parse(def, "91").unwrap();
         let mut s = State {
@@ -228,7 +229,11 @@ mod tests {
         {
             use std::os::windows::fs::OpenOptionsExt;
             std::fs::write(&path, text).unwrap();
-            let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+            let lock = std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&path)
+                .unwrap();
             act_on(&mut s, CONFIRM);
             act_on(&mut s, RIGHT);
             assert_eq!(first_person_fov(), Some(92.0));
@@ -244,7 +249,10 @@ mod tests {
             act_on(&mut s, RIGHT);
             act_on(&mut s, CONFIRM);
             assert_eq!(first_person_fov(), Some(92.0));
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), text.replace("91", "92"));
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                text.replace("91", "92")
+            );
             act_on(&mut s, CONFIRM);
             act_on(&mut s, LEFT);
             act_on(&mut s, CONFIRM);

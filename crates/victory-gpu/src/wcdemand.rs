@@ -90,9 +90,11 @@ fn live() -> std::sync::MutexGuard<'static, BTreeMap<usize, usize>> {
 }
 
 fn live_covers(allocations: &BTreeMap<usize, usize>, at: usize, end: usize) -> bool {
-    at < end && allocations.range(..=at).next_back().is_some_and(|(&start, &size)| {
-        start.checked_add(size).is_some_and(|last| end <= last)
-    })
+    at < end
+        && allocations
+            .range(..=at)
+            .next_back()
+            .is_some_and(|(&start, &size)| start.checked_add(size).is_some_and(|last| end <= last))
 }
 
 #[test]
@@ -137,7 +139,14 @@ pub fn allocated(allocator: usize, at: usize, len: usize) {
     let started = std::time::Instant::now();
     // SAFETY: pages of the heap's reservation; committing a committed page
     // leaves it as it is.
-    let done = unsafe { VirtualAlloc(from as *const _, to - from, MEM_COMMIT, PROTECT.load(Relaxed) as u32) };
+    let done = unsafe {
+        VirtualAlloc(
+            from as *const _,
+            to - from,
+            MEM_COMMIT,
+            PROTECT.load(Relaxed) as u32,
+        )
+    };
     COUNTS[COMMIT_NS].fetch_add(started.elapsed().as_nanos() as u64, Relaxed);
     COUNTS[COMMITS].fetch_add(1, Relaxed);
     if done.is_null() {
@@ -167,7 +176,10 @@ pub fn freeing(allocator: usize, at: usize) {
     // What the commit counted and this does not give back stays counted
     // with the neighbours that share it: the figure is pages, not bytes
     // asked for, and a page two allocations share was counted by each.
-    COUNTS[0].fetch_sub(((at + len).next_multiple_of(PAGE) - (at & !(PAGE - 1))) as u64, Relaxed);
+    COUNTS[0].fetch_sub(
+        ((at + len).next_multiple_of(PAGE) - (at & !(PAGE - 1))) as u64,
+        Relaxed,
+    );
     if from < to {
         let started = std::time::Instant::now();
         // SAFETY: whole pages of the heap's reservation that no live
@@ -193,7 +205,11 @@ pub(crate) fn figures() -> Option<([u64; 4], [f64; 4])> {
     let frames = now.saturating_sub(FIGURES_FRAME.swap(now, Relaxed)).max(1) as f64;
     let per_frame = [COMMITS, COMMIT_NS, DECOMMITS, DECOMMIT_NS].map(|i| {
         let n = COUNTS[i].swap(0, Relaxed) as f64 / frames;
-        if i == COMMIT_NS || i == DECOMMIT_NS { n / 1e6 } else { n }
+        if i == COMMIT_NS || i == DECOMMIT_NS {
+            n / 1e6
+        } else {
+            n
+        }
     });
     Some((std::array::from_fn(|i| COUNTS[i].load(Relaxed)), per_frame))
 }
@@ -203,7 +219,8 @@ pub(crate) fn figures() -> Option<([u64; 4], [f64; 4])> {
 fn install() {
     use windows_sys::Win32::Foundation::{EXCEPTION_ACCESS_VIOLATION, NTSTATUS};
     use windows_sys::Win32::System::Diagnostics::Debug::{
-        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH, EXCEPTION_POINTERS,
+        AddVectoredExceptionHandler, EXCEPTION_CONTINUE_EXECUTION, EXCEPTION_CONTINUE_SEARCH,
+        EXCEPTION_POINTERS,
     };
     unsafe extern "system" fn outside(info: *mut EXCEPTION_POINTERS) -> i32 {
         // SAFETY: the system passes the exception being dispatched.
@@ -219,7 +236,16 @@ fn install() {
         // SAFETY: a page of the heap's reservation. No lock is taken: a
         // free giving the same page back at this moment leaves it to fault
         // once more.
-        if unsafe { VirtualAlloc(page as *const _, PAGE, MEM_COMMIT, PROTECT.load(Relaxed) as u32) }.is_null() {
+        if unsafe {
+            VirtualAlloc(
+                page as *const _,
+                PAGE,
+                MEM_COMMIT,
+                PROTECT.load(Relaxed) as u32,
+            )
+        }
+        .is_null()
+        {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         if COUNTS[2].fetch_add(1, Relaxed) < 8 {

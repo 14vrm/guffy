@@ -36,7 +36,9 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use iced_x86::{Decoder, DecoderOptions, FlowControl};
-use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualProtect};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READ, PAGE_READWRITE, VirtualAlloc, VirtualProtect,
+};
 
 use crate::detour::{DetourError, detour};
 
@@ -81,7 +83,9 @@ struct Entry {
 fn block() -> usize {
     let array: usize;
     // SAFETY: reads the TEB's pointer to the calling thread's TLS array.
-    unsafe { std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags)) };
+    unsafe {
+        std::arch::asm!("mov {}, gs:[0x58]", out(reg) array, options(nostack, readonly, preserves_flags))
+    };
     // SAFETY: the array has a slot for every TLS index of the process.
     unsafe { ((array + TLS_SLOT.load(Ordering::Relaxed)) as *const usize).read() }
 }
@@ -101,7 +105,9 @@ extern "C" fn begin() -> u32 {
 /// the thread's bytes say it records for that slot.
 extern "C" fn pass(left: u32) {
     let count = ADDED_COUNT.load(Ordering::Relaxed);
-    let Some(slot) = count.checked_sub(left as usize) else { return };
+    let Some(slot) = count.checked_sub(left as usize) else {
+        return;
+    };
     let block = block();
     // SAFETY: the title's TLS block of this thread, which a thread running
     // title code has, at the offsets of the title's two bytes.
@@ -146,7 +152,10 @@ extern "C" fn end_dirty(entry: *const Entry) {
             // SAFETY: a dirty word of an added slot, in memory the caller
             // of `replay_dirty` keeps for good; its thread clears bits in
             // it meanwhile.
-            unsafe { (*((row.load(Ordering::Relaxed) + slot * 4) as *const std::sync::atomic::AtomicU32)).fetch_or(dirty, Ordering::Relaxed) };
+            unsafe {
+                (*((row.load(Ordering::Relaxed) + slot * 4) as *const std::sync::atomic::AtomicU32))
+                    .fetch_or(dirty, Ordering::Relaxed)
+            };
         }
     }
 }
@@ -355,7 +364,10 @@ unsafe fn displaced(target: usize, end: usize) -> Option<(Vec<u8>, Vec<usize>)> 
         if ins.is_invalid() {
             break;
         }
-        if matches!(ins.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) {
+        if matches!(
+            ins.flow_control(),
+            FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch
+        ) {
             let to = ins.near_branch_target() as usize;
             if to > target && to < target + len {
                 return None;
@@ -371,7 +383,12 @@ unsafe fn displaced(target: usize, end: usize) -> Option<(Vec<u8>, Vec<usize>)> 
 ///
 /// # Safety
 /// As [`detour`]; `[target, end)` is a whole function of mapped code.
-pub unsafe fn detour_found(target: usize, end: usize, hook: usize, original: &AtomicUsize) -> Result<(), DetourError> {
+pub unsafe fn detour_found(
+    target: usize,
+    end: usize,
+    hook: usize,
+    original: &AtomicUsize,
+) -> Result<(), DetourError> {
     // SAFETY: by contract.
     unsafe {
         match displaced(target, end) {
@@ -429,13 +446,31 @@ pub fn replayed() -> usize {
 pub unsafe fn replay_install(functions: &[(usize, usize, u32)]) -> Vec<(usize, DetourError)> {
     // One stub per function: `mov r11, entry; mov rax, thunk; jmp rax`.
     const STUB: usize = 24;
-    let entries: &'static [Entry] = Vec::leak(functions.iter().map(|&(.., dirty)| Entry { original: AtomicUsize::new(0), dirty }).collect());
+    let entries: &'static [Entry] = Vec::leak(
+        functions
+            .iter()
+            .map(|&(.., dirty)| Entry {
+                original: AtomicUsize::new(0),
+                dirty,
+            })
+            .collect(),
+    );
     let bytes = (functions.len() * STUB).max(1);
     // SAFETY: a fresh allocation of ours.
-    let stubs = unsafe { VirtualAlloc(std::ptr::null(), bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) } as usize;
+    let stubs = unsafe {
+        VirtualAlloc(
+            std::ptr::null(),
+            bytes,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_READWRITE,
+        )
+    } as usize;
     let mut failed = Vec::new();
     if stubs == 0 {
-        return functions.iter().map(|&(target, ..)| (target, DetourError::NoRoom(target))).collect();
+        return functions
+            .iter()
+            .map(|&(target, ..)| (target, DetourError::NoRoom(target)))
+            .collect();
     }
     for (i, entry) in entries.iter().enumerate() {
         let mut code = [0xCCu8; STUB];
@@ -446,7 +481,9 @@ pub unsafe fn replay_install(functions: &[(usize, usize, u32)]) -> Vec<(usize, D
         code[12..20].copy_from_slice(&(thunk as *const () as u64).to_le_bytes());
         code[20..22].copy_from_slice(&[0xFF, 0xE0]);
         // SAFETY: inside the allocation above, still writable.
-        unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), (stubs + i * STUB) as *mut u8, STUB) };
+        unsafe {
+            std::ptr::copy_nonoverlapping(code.as_ptr(), (stubs + i * STUB) as *mut u8, STUB)
+        };
     }
     let mut old = 0u32;
     // SAFETY: the allocation above.
@@ -457,7 +494,13 @@ pub unsafe fn replay_install(functions: &[(usize, usize, u32)]) -> Vec<(usize, D
         // into them, found by decoding.
         let placed = unsafe {
             match displaced(target, end) {
-                Some((bytes, relative)) => detour(target, &bytes, &relative, stubs + i * STUB, &entries[i].original),
+                Some((bytes, relative)) => detour(
+                    target,
+                    &bytes,
+                    &relative,
+                    stubs + i * STUB,
+                    &entries[i].original,
+                ),
                 None => Err(DetourError::OtherCode(target)),
             }
         };
@@ -470,7 +513,11 @@ pub unsafe fn replay_install(functions: &[(usize, usize, u32)]) -> Vec<(usize, D
 
 impl Entry {
     fn thunk(&self) -> unsafe extern "C" fn() {
-        if self.dirty == 0 { victory_replay_thunk } else { victory_replay_dirty_thunk }
+        if self.dirty == 0 {
+            victory_replay_thunk
+        } else {
+            victory_replay_dirty_thunk
+        }
     }
 }
 
@@ -490,33 +537,65 @@ mod tests {
     // call, including a floating point argument and all eight stack words.
     #[unsafe(naked)]
     unsafe extern "C" fn invoke(
-        _: *const Entry, _: unsafe extern "C" fn(), _: f64, _: u64,
-        _: u64, _: u64, _: u64, _: u64, _: u64, _: u64, _: u64, _: u64,
+        _: *const Entry,
+        _: unsafe extern "C" fn(),
+        _: f64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: u64,
     ) -> f64 {
         std::arch::naked_asm!("mov r11, rcx", "jmp rdx");
     }
 
     extern "C" fn setter(
-        _: *const Entry, _: unsafe extern "C" fn(), value: f64, n: u64,
-        a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64,
+        _: *const Entry,
+        _: unsafe extern "C" fn(),
+        value: f64,
+        n: u64,
+        a: u64,
+        b: u64,
+        c: u64,
+        d: u64,
+        e: u64,
+        f: u64,
+        g: u64,
+        h: u64,
     ) -> f64 {
         CALLS.with_borrow_mut(|calls| calls.push((FLAG.get(), INDEX.get(), DEPTH.get())));
-        if [n, a, b, c, d, e, f, g, h] == [4, 5, 6, 7, 8, 9, 10, 11, 12] { value } else { -1.0 }
+        if [n, a, b, c, d, e, f, g, h] == [4, 5, 6, 7, 8, 9, 10, 11, 12] {
+            value
+        } else {
+            -1.0
+        }
     }
 
     #[test]
     fn dirty_and_full_thunks_forward_arguments_and_respect_recording_slots() {
         // Use the test executable's own static TLS block (slot zero).
         let base = block();
-        replay_bytes(0, FLAG.with(|v| v.as_ptr() as usize - base), INDEX.with(|v| v.as_ptr() as usize - base));
+        replay_bytes(
+            0,
+            FLAG.with(|v| v.as_ptr() as usize - base),
+            INDEX.with(|v| v.as_ptr() as usize - base),
+        );
         let rows = [const { [const { AtomicU32::new(1) }; 9] }; 3];
         replay_dirty(std::array::from_fn(|i| rows[i].as_ptr() as usize));
         replay_for(&[5, 7]);
         let call = |dirty| {
-            let entry = Entry { original: AtomicUsize::new(setter as *const () as usize), dirty };
+            let entry = Entry {
+                original: AtomicUsize::new(setter as *const () as usize),
+                dirty,
+            };
             // SAFETY: invoke and setter have matching signatures, and the
             // entry, TLS and rows remain live until the thunk returns.
-            let result = unsafe { invoke(&entry, entry.thunk(), 2.5, 4, 5, 6, 7, 8, 9, 10, 11, 12) };
+            let result =
+                unsafe { invoke(&entry, entry.thunk(), 2.5, 4, 5, 6, 7, 8, 9, 10, 11, 12) };
             assert_eq!(result, 2.5);
             CALLS.take()
         };
@@ -525,7 +604,10 @@ mod tests {
         FLAG.set(0);
         assert_eq!(call(2), [(0, 3, 0)]);
         for row in &rows {
-            assert_eq!(row.each_ref().map(|v| v.load(Ordering::Relaxed)), [1, 1, 1, 1, 1, 1, 3, 1, 3]);
+            assert_eq!(
+                row.each_ref().map(|v| v.load(Ordering::Relaxed)),
+                [1, 1, 1, 1, 1, 1, 3, 1, 3]
+            );
         }
         assert_eq!(call(0), [(1, 5, 1), (1, 7, 1), (0, 3, 1)]);
         assert_eq!(DEPTH.get(), 0);

@@ -8,9 +8,10 @@ impl<const N: usize> PrepBindings<N> {
     }
 
     pub(super) fn update(&mut self, constants: [u32; N], source: u64) -> (bool, bool) {
-        let changed = self.previous.as_ref().map_or((true, true), |(old, va)| {
-            (*old != constants, *va != source)
-        });
+        let changed = self
+            .previous
+            .as_ref()
+            .map_or((true, true), |(old, va)| (*old != constants, *va != source));
         self.previous = Some((constants, source));
         changed
     }

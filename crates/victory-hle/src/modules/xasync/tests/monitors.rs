@@ -34,7 +34,10 @@ fn immediate_task_can_start_termination_before_monitor_snapshot() {
         let observed = AtomicUsize::new(0);
         let context = std::ptr::from_ref(&observed).cast_mut().cast();
         let mut token = 0;
-        assert_eq!(XTaskQueueRegisterMonitor(handle, context, Some(observe), &mut token), S_OK);
+        assert_eq!(
+            XTaskQueueRegisterMonitor(handle, context, Some(observe), &mut token),
+            S_OK
+        );
         let task = Task::new(handle.cast_mut().cast(), terminate);
         assert_eq!(q.submit(WORK, 0, task), S_OK);
         // The immediate task has returned. Only the monitor keeps termination waiting.
@@ -69,10 +72,19 @@ fn monitor_can_unregister_dispatch_and_retry_termination_without_waiting() {
         let probe = Probe::default();
         let context = std::ptr::from_ref(&probe).cast_mut().cast();
         let mut token = 0;
-        assert_eq!(XTaskQueueRegisterMonitor(q, context, Some(monitor), &mut token), S_OK);
+        assert_eq!(
+            XTaskQueueRegisterMonitor(q, context, Some(monitor), &mut token),
+            S_OK
+        );
         probe.token.store(token, Ordering::Relaxed);
-        assert_eq!(XTaskQueueSubmitDelayedCallback(q, WORK, 0, null_mut(), Some(noop)), S_OK);
-        assert_eq!(*lock(&probe.results), [(true, E_ILLEGAL_METHOD_CALL, false, S_OK)]);
+        assert_eq!(
+            XTaskQueueSubmitDelayedCallback(q, WORK, 0, null_mut(), Some(noop)),
+            S_OK
+        );
+        assert_eq!(
+            *lock(&probe.results),
+            [(true, E_ILLEGAL_METHOD_CALL, false, S_OK)]
+        );
         assert!(lock(&queue(q).unwrap().monitors).is_empty());
         assert_eq!(XTaskQueueTerminate(q, true, null_mut(), None), S_OK);
         XTaskQueueCloseHandle(q);
@@ -113,9 +125,18 @@ fn nested_monitor_cannot_wait_on_outer_queue_but_can_wait_on_unrelated_queue() {
         let inner = Arc::as_ptr(&probe.inner);
         let mut a = 0;
         let mut b = 0;
-        assert_eq!(XTaskQueueRegisterMonitor(outer, context, Some(monitor), &mut a), S_OK);
-        assert_eq!(XTaskQueueRegisterMonitor(inner, context, Some(monitor), &mut b), S_OK);
-        assert_eq!(probe.outer.submit(WORK, 0, Task::new(null_mut(), noop)), S_OK);
+        assert_eq!(
+            XTaskQueueRegisterMonitor(outer, context, Some(monitor), &mut a),
+            S_OK
+        );
+        assert_eq!(
+            XTaskQueueRegisterMonitor(inner, context, Some(monitor), &mut b),
+            S_OK
+        );
+        assert_eq!(
+            probe.outer.submit(WORK, 0, Task::new(null_mut(), noop)),
+            S_OK
+        );
         assert_eq!(*lock(&probe.results), [E_ILLEGAL_METHOD_CALL, S_OK]);
         XTaskQueueUnregisterMonitor(inner, b);
         XTaskQueueUnregisterMonitor(outer, a);

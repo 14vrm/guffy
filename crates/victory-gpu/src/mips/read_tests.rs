@@ -83,7 +83,10 @@ fn cancelled_split_read_closes_only_after_both_halves_land_in_reverse_order() {
     landed(low, false);
     assert!(!reads_pending(handle));
     assert!(memory.upgrade().is_none());
-    assert!(texture.upgrade().is_none(), "no upload or show may retain the texture");
+    assert!(
+        texture.upgrade().is_none(),
+        "no upload or show may retain the texture"
+    );
     with_mips(|m| {
         let r = mip_record(m, handle).unwrap();
         assert!(r.changes.is_empty());

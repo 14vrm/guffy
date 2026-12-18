@@ -108,7 +108,11 @@ impl Eased {
     fn step(&mut self, view: Option<FovView>, wanted: f32, seconds: f32) -> f32 {
         let cut = self.view.is_none() || view.is_none();
         self.view = view;
-        let part = if cut { 1.0 } else { 1.0 - (-seconds / EASE_SECONDS).exp() };
+        let part = if cut {
+            1.0
+        } else {
+            1.0 - (-seconds / EASE_SECONDS).exp()
+        };
         self.factor += (wanted - self.factor) * part;
         if (self.factor - wanted).abs() < 0.001 {
             self.factor = wanted;
@@ -117,7 +121,11 @@ impl Eased {
     }
 }
 
-static EASED: Mutex<Eased> = Mutex::new(Eased { view: None, factor: 1.0, at: None });
+static EASED: Mutex<Eased> = Mutex::new(Eased {
+    view: None,
+    factor: 1.0,
+    at: None,
+});
 
 /// The view the title renders now; `None` for a cutscene or cinematic
 /// camera, or before the first tick in play.
@@ -134,9 +142,14 @@ fn current_view(held: Option<FovView>) -> Option<FovView> {
 fn adjusted(fov: f32) -> f32 {
     let mut eased = EASED.lock().unwrap_or_else(PoisonError::into_inner);
     let view = current_view(eased.view);
-    let wanted = view.map_or(1.0, |v| factor_of(f32::from_bits(CHOSEN[slot(v)].load(Ordering::Acquire))));
+    let wanted = view.map_or(1.0, |v| {
+        factor_of(f32::from_bits(CHOSEN[slot(v)].load(Ordering::Acquire)))
+    });
     let now = Instant::now();
-    let seconds = eased.at.replace(now).map_or(0.0, |was| now.duration_since(was).as_secs_f32());
+    let seconds = eased
+        .at
+        .replace(now)
+        .map_or(0.0, |was| now.duration_since(was).as_secs_f32());
     let factor = eased.step(view, wanted, seconds);
     widened(fov, factor)
 }
@@ -170,13 +183,21 @@ pub unsafe fn install(blake3_hex: &str, base: usize) {
         return;
     }
     // SAFETY: the caller's promise; the bytes are checked to be that call first.
-    match unsafe { callhook::redirect_call(base + VIEWPORT_CALL_SITE, base + VIEWPORT_FROM_FRAME, making_viewport) } {
+    match unsafe {
+        callhook::redirect_call(
+            base + VIEWPORT_CALL_SITE,
+            base + VIEWPORT_FROM_FRAME,
+            making_viewport,
+        )
+    } {
         Ok(()) => {
             // SAFETY: the caller's image, of the build checked above.
             unsafe { vehicle::know_image(base) };
             tracing::info!("field of view: hook installed (F10, the four FOV rows)");
         }
-        Err(e) => tracing::warn!(error = %e, "field of view: not hooked, the FOV options do nothing"),
+        Err(e) => {
+            tracing::warn!(error = %e, "field of view: not hooked, the FOV options do nothing")
+        }
     }
 }
 
@@ -192,7 +213,10 @@ mod tests {
     fn the_titles_normal_view_becomes_the_width_chosen() {
         for chosen in [80.0, 100.0, 120.0] {
             let made = widened(TITLE_VERTICAL, factor_of(chosen));
-            assert!((horizontal_at_16_by_9(made) - chosen).abs() < 0.01, "{chosen}: {made}");
+            assert!(
+                (horizontal_at_16_by_9(made) - chosen).abs() < 0.01,
+                "{chosen}: {made}"
+            );
         }
     }
 
@@ -208,13 +232,20 @@ mod tests {
         assert_eq!(widened(ZOOM_VERTICAL, factor), ZOOM_VERTICAL);
         assert_eq!(widened(8.0, factor), 8.0);
         let aiming = widened(35.0, factor);
-        assert!(aiming > 35.0 && aiming < widened(TITLE_VERTICAL, factor), "{aiming}");
+        assert!(
+            aiming > 35.0 && aiming < widened(TITLE_VERTICAL, factor),
+            "{aiming}"
+        );
         assert!(widened(100.0, factor) <= WIDEST_VERTICAL);
     }
 
     #[test]
     fn the_factor_eases_between_views_and_cuts_to_a_cutscene() {
-        let mut eased = Eased { view: None, factor: 1.0, at: None };
+        let mut eased = Eased {
+            view: None,
+            factor: 1.0,
+            at: None,
+        };
         assert_eq!(eased.step(Some(FovView::ThirdOnFoot), 1.5, 0.0), 1.5);
         let next = eased.step(Some(FovView::ThirdVehicle), 2.0, 0.016);
         assert!(next > 1.5 && next < 2.0, "{next}");
@@ -227,7 +258,13 @@ mod tests {
         assert_eq!(view_of(false, Seat::Passenger), FovView::ThirdVehicle);
         assert_eq!(view_of(true, Seat::None), FovView::FirstOnFoot);
         assert_eq!(view_of(true, Seat::AircraftPilot), FovView::FirstVehicle);
-        let slots = [FovView::ThirdOnFoot, FovView::ThirdVehicle, FovView::FirstOnFoot, FovView::FirstVehicle].map(slot);
+        let slots = [
+            FovView::ThirdOnFoot,
+            FovView::ThirdVehicle,
+            FovView::FirstOnFoot,
+            FovView::FirstVehicle,
+        ]
+        .map(slot);
         assert_eq!(slots, [0, 1, 2, 3]);
     }
 }

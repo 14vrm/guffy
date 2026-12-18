@@ -57,7 +57,15 @@ pub enum PsoKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PsoStage {
-    Ls, Hs, Es, Gs, Vs, Ps, Ms, Cs, Pipeline,
+    Ls,
+    Hs,
+    Es,
+    Gs,
+    Vs,
+    Ps,
+    Ms,
+    Cs,
+    Pipeline,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,12 +82,19 @@ pub struct PsoContext {
 
 impl std::fmt::Display for PsoContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "pso phase={:?} id={:032x} kind={:?} stage={:?}",
-            self.phase, self.id, self.kind, self.stage)?;
+        write!(
+            f,
+            "pso phase={:?} id={:032x} kind={:?} stage={:?}",
+            self.phase, self.id, self.kind, self.stage
+        )?;
         if let Some(input) = self.input {
             write!(f, " input={input:016x}")?;
         }
-        write!(f, " run={:032x} worker={} sequence={}", self.run, self.worker, self.sequence)
+        write!(
+            f,
+            " run={:032x} worker={} sequence={}",
+            self.run, self.worker, self.sequence
+        )
     }
 }
 
@@ -287,7 +302,8 @@ unsafe fn emulate_amd_only(info: *mut EXCEPTION_POINTERS) -> bool {
                     context.Rip += len as u64;
                     return true;
                 }
-                let Some(len) = sse4a(&bytes[..n], &mut context.Anonymous.FltSave.XmmRegisters) else {
+                let Some(len) = sse4a(&bytes[..n], &mut context.Anonymous.FltSave.XmmRegisters)
+                else {
                     return false;
                 };
                 context.Rip += len as u64;
@@ -461,12 +477,20 @@ fn sse4a(code: &[u8], xmm: &mut [M128A; 16]) -> Option<usize> {
         ((b(at + 3)?, b(at + 4)?), at + 5)
     } else {
         // extrq reads its fields from src's low half, insertq from its high.
-        let f = if prefix == 0x66 { xmm[src].Low } else { xmm[src].High as u64 };
+        let f = if prefix == 0x66 {
+            xmm[src].Low
+        } else {
+            xmm[src].High as u64
+        };
         ((f as u8, (f >> 8) as u8), at + 3)
     };
     let (n, at_bit) = (u32::from(fields.0 & 63), u32::from(fields.1 & 63));
     let bits = if n == 0 { 64 } else { n };
-    let mask = if bits == 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    let mask = if bits == 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    };
     if prefix == 0x66 {
         // extrq: register form takes its fields from src, works on dst.
         if immediate && (modrm >> 3) & 7 != 0 {
@@ -1155,7 +1179,9 @@ mod heap_report {
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, EXCEPTION_POINTERS, EXCEPTION_RECORD};
+    use windows_sys::Win32::System::Diagnostics::Debug::{
+        CONTEXT, EXCEPTION_POINTERS, EXCEPTION_RECORD,
+    };
     use windows_sys::Win32::System::Memory::{MEM_IMAGE, MEMORY_BASIC_INFORMATION, VirtualQuery};
     use windows_sys::Win32::System::Threading::{GetCurrentThreadId, GetCurrentThreadStackLimits};
 
@@ -1207,7 +1233,10 @@ mod heap_report {
 
     impl Line {
         pub(super) const fn new() -> Self {
-            Self { bytes: [0; 256], len: 0 }
+            Self {
+                bytes: [0; 256],
+                len: 0,
+            }
         }
 
         /// The line and its newline.
@@ -1286,7 +1315,9 @@ mod heap_report {
                 let units = (usize::from(bytes) / 2).min(name.len());
                 let buffer = word(entry.wrapping_add(0x60))?;
                 // SAFETY: `units` u16 of `name`, viewed as bytes.
-                let out = unsafe { std::slice::from_raw_parts_mut(name.as_mut_ptr().cast::<u8>(), units * 2) };
+                let out = unsafe {
+                    std::slice::from_raw_parts_mut(name.as_mut_ptr().cast::<u8>(), units * 2)
+                };
                 return diagnostic_read(buffer, out).then_some(units);
             }
             entry = word(entry)?;
@@ -1314,7 +1345,12 @@ mod heap_report {
     /// thread's stack `low..high` and reads; else why not. The address is
     /// computed with checked arithmetic, so a damaged `rsp` cannot wrap
     /// around into some other mapping.
-    pub(super) fn stack_word(rsp: usize, index: usize, low: usize, high: usize) -> Result<u64, &'static str> {
+    pub(super) fn stack_word(
+        rsp: usize,
+        index: usize,
+        low: usize,
+        high: usize,
+    ) -> Result<u64, &'static str> {
         let Some(at) = index
             .checked_mul(8)
             .and_then(|offset| rsp.checked_add(offset))
@@ -1322,19 +1358,34 @@ mod heap_report {
         else {
             return Err("off-stack");
         };
-        diagnostic_bytes::<8>(at).map(u64::from_le_bytes).ok_or("unreadable")
+        diagnostic_bytes::<8>(at)
+            .map(u64::from_le_bytes)
+            .ok_or("unreadable")
     }
 
     /// What can be said from the exception record and context alone, with
     /// checked reads of the stack: everything but the frames, whose unwind
     /// may fault on a damaged stack.
-    fn write_core(handle: HANDLE, record: &EXCEPTION_RECORD, context: &CONTEXT, low: usize, high: usize) {
+    fn write_core(
+        handle: HANDLE,
+        record: &EXCEPTION_RECORD,
+        context: &CONTEXT,
+        low: usize,
+        high: usize,
+    ) {
         let emit = |line: &mut Line| write_all(handle, line.finish());
 
         let mut line = Line::new();
-        let _ = write!(line, "larp: unhandled exception {:#010x} at ", record.ExceptionCode as u32);
+        let _ = write!(
+            line,
+            "larp: unhandled exception {:#010x} at ",
+            record.ExceptionCode as u32
+        );
         locate(&mut line, record.ExceptionAddress as usize);
-        let _ = write!(line, " (heap corruption: reported before the process ends, without using the heap)");
+        let _ = write!(
+            line,
+            " (heap corruption: reported before the process ends, without using the heap)"
+        );
         emit(&mut line);
 
         let count = (record.NumberParameters as usize).min(record.ExceptionInformation.len());
@@ -1351,14 +1402,28 @@ mod heap_report {
         let _ = write!(
             line,
             "  rax {:#x} rbx {:#x} rcx {:#x} rdx {:#x} rsi {:#x} rdi {:#x} rsp {:#x} rbp {:#x}",
-            context.Rax, context.Rbx, context.Rcx, context.Rdx, context.Rsi, context.Rdi, context.Rsp, context.Rbp
+            context.Rax,
+            context.Rbx,
+            context.Rcx,
+            context.Rdx,
+            context.Rsi,
+            context.Rdi,
+            context.Rsp,
+            context.Rbp
         );
         emit(&mut line);
         let mut line = Line::new();
         let _ = write!(
             line,
             "  r8 {:#x} r9 {:#x} r10 {:#x} r11 {:#x} r12 {:#x} r13 {:#x} r14 {:#x} r15 {:#x}",
-            context.R8, context.R9, context.R10, context.R11, context.R12, context.R13, context.R14, context.R15
+            context.R8,
+            context.R9,
+            context.R10,
+            context.R11,
+            context.R12,
+            context.R13,
+            context.R14,
+            context.R15
         );
         emit(&mut line);
 
@@ -1407,7 +1472,9 @@ mod heap_report {
         let (record, context) = unsafe { (&*(*info).ExceptionRecord, &*(*info).ContextRecord) };
         // SAFETY: no arguments beyond the constant.
         let stderr = unsafe { GetStdHandle(STD_ERROR_HANDLE) };
-        let log = SEH_LOG.get().map_or(std::ptr::null_mut(), |file| file.as_raw_handle());
+        let log = SEH_LOG
+            .get()
+            .map_or(std::ptr::null_mut(), |file| file.as_raw_handle());
         let has_log = !log.is_null() && log != INVALID_HANDLE_VALUE;
         let (mut low, mut high) = (0, 0);
         // SAFETY: writes the current thread's stack bounds (this handler
@@ -1537,13 +1604,17 @@ mod clwb_loop_tests {
     /// bytes stepped over. A read past the page would fault here.
     fn at_page_end(code: &[u8]) -> (bool, u64) {
         use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc, VirtualFree,
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree,
         };
         // SAFETY: two pages reserved, the first committed; released below.
-        let pages = unsafe { VirtualAlloc(std::ptr::null(), 0x2000, MEM_RESERVE, PAGE_NOACCESS) } as *mut u8;
+        let pages = unsafe { VirtualAlloc(std::ptr::null(), 0x2000, MEM_RESERVE, PAGE_NOACCESS) }
+            as *mut u8;
         assert!(!pages.is_null());
         // SAFETY: the first page of the reservation.
-        assert!(!unsafe { VirtualAlloc(pages.cast(), 0x1000, MEM_COMMIT, PAGE_READWRITE) }.is_null());
+        assert!(
+            !unsafe { VirtualAlloc(pages.cast(), 0x1000, MEM_COMMIT, PAGE_READWRITE) }.is_null()
+        );
         // SAFETY: inside the committed page.
         let start = unsafe { pages.add(0x1000 - code.len()) };
         // SAFETY: as above, `code.len()` bytes to the page's end.
@@ -1583,7 +1654,15 @@ mod clwb_loop_tests {
     /// of the handler's own, and nothing emulated.
     #[test]
     fn a_short_refused_instruction_at_the_end_of_a_page_is_not_read_past() {
-        for code in [&[0x06][..], &[0x66], &[0x0f], &[0xf2], &[0x0f, 0x01], &[0x66, 0x0f], &[0x66, 0x41, 0x0f, 0x78]] {
+        for code in [
+            &[0x06][..],
+            &[0x66],
+            &[0x0f],
+            &[0xf2],
+            &[0x0f, 0x01],
+            &[0x66, 0x0f],
+            &[0x66, 0x41, 0x0f, 0x78],
+        ] {
             assert_eq!(at_page_end(code), (false, 0), "{code:02x?}");
         }
     }
@@ -1605,7 +1684,10 @@ mod clwb_loop_tests {
         assert_eq!(clwb_loop_end(0, u64::MAX - 10), None);
         assert_eq!(clwb_loop_end(u64::MAX - 16, 0x100), None);
         assert_eq!(clwb_loop_end(u64::MAX - 63, u64::MAX), None);
-        assert_eq!(clwb_loop_end(u64::MAX - 127, u64::MAX - 64), Some(u64::MAX - 63));
+        assert_eq!(
+            clwb_loop_end(u64::MAX - 127, u64::MAX - 64),
+            Some(u64::MAX - 63)
+        );
     }
 
     #[test]
@@ -1655,8 +1737,14 @@ mod report_tests {
 
     fn sample_pso() -> PsoContext {
         PsoContext {
-            phase: PsoPhase::Validation, id: 3, kind: PsoKind::Compute,
-            stage: PsoStage::Cs, input: Some(4), run: 5, worker: 6, sequence: 7,
+            phase: PsoPhase::Validation,
+            id: 3,
+            kind: PsoKind::Compute,
+            stage: PsoStage::Cs,
+            input: Some(4),
+            run: 5,
+            worker: 6,
+            sequence: 7,
         }
     }
 
@@ -1664,12 +1752,16 @@ mod report_tests {
     fn pso_scope_is_thread_local_and_restored_on_unwind() {
         let outer = sample_pso();
         with_pso_context(outer, || {
-            std::thread::spawn(|| assert_eq!(PSO.get(), None)).join().unwrap();
+            std::thread::spawn(|| assert_eq!(PSO.get(), None))
+                .join()
+                .unwrap();
             let inner = PsoContext { id: 8, ..outer };
-            let result = std::panic::catch_unwind(|| with_pso_context(inner, || {
-                assert_eq!(PSO.get(), Some(inner));
-                panic!("test");
-            }));
+            let result = std::panic::catch_unwind(|| {
+                with_pso_context(inner, || {
+                    assert_eq!(PSO.get(), Some(inner));
+                    panic!("test");
+                })
+            });
             assert!(result.is_err());
             assert_eq!(PSO.get(), Some(outer));
         });
@@ -1891,7 +1983,10 @@ mod report_tests {
         let image = throw_image(&[(".?AVruntime_error@std@@", 0), (".?AVexception@std@@", 0)]);
         let object: [usize; 3] = [0, c"invalid value".as_ptr() as usize, 0];
         let p = parameters(&image, object.as_ptr() as usize);
-        assert_eq!(thrown(&p).as_str(), ".?AVruntime_error@std@@: invalid value");
+        assert_eq!(
+            thrown(&p).as_str(),
+            ".?AVruntime_error@std@@: invalid value"
+        );
     }
 
     /// A class whose `std::exception` base is not its first (Boost's
@@ -1930,7 +2025,10 @@ mod report_tests {
         assert_eq!(thrown(&[CPP_MAGIC, 0, 0, 0]).as_str(), "rethrow");
         assert_eq!(thrown(&[CPP_MAGIC, 0, 1, 0]).as_str(), "unknown type");
         assert_eq!(thrown(&[CPP_MAGIC, 0, 1, 1]).as_str(), "unknown type");
-        assert_eq!(thrown(&[CPP_MAGIC, 0, usize::MAX, 1]).as_str(), "unknown type");
+        assert_eq!(
+            thrown(&[CPP_MAGIC, 0, usize::MAX, 1]).as_str(),
+            "unknown type"
+        );
         assert_eq!(thrown(&[]).as_str(), "unknown type");
 
         let mut image = throw_image(&[(".H", 0)]);
@@ -1947,7 +2045,10 @@ mod report_tests {
         let image = throw_image(&[(".?AVexception@std@@", 0)]);
         let object: [usize; 3] = [0, 1, 0];
         for address in [0, 1, usize::MAX, object.as_ptr() as usize] {
-            assert_eq!(thrown(&parameters(&image, address)).as_str(), ".?AVexception@std@@");
+            assert_eq!(
+                thrown(&parameters(&image, address)).as_str(),
+                ".?AVexception@std@@"
+            );
         }
         let message = [b'x'; 1025];
         assert!(diagnostic_string(message.as_ptr() as usize).is_none());
@@ -1956,8 +2057,8 @@ mod report_tests {
     #[test]
     fn diagnostic_reads_respect_the_last_accessible_byte() {
         use windows_sys::Win32::System::Memory::{
-            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE,
-            VirtualAlloc, VirtualFree,
+            MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_NOACCESS, PAGE_READWRITE, VirtualAlloc,
+            VirtualFree,
         };
 
         // SAFETY: reserve two pages, commit just the first, and initialize its last bytes.
@@ -1970,7 +2071,10 @@ mod report_tests {
         unsafe { (pages.cast::<u8>().add(4092).cast::<[u8; 4]>()).write([b'x', 0, 0x0f, 0x01]) };
         assert_eq!(instruction_bytes(end - 2).as_str(), "0f 01");
         assert_eq!(instruction_bytes(end).as_str(), "unreadable");
-        assert_eq!(diagnostic_string(end - 4).as_ref().map(Text::as_str), Some("x"));
+        assert_eq!(
+            diagnostic_string(end - 4).as_ref().map(Text::as_str),
+            Some("x")
+        );
         assert!(diagnostic_string(end - 2).is_none());
         assert!(diagnostic_bytes::<4>(end - 2).is_none());
 
@@ -1980,7 +2084,9 @@ mod report_tests {
         assert_eq!(leaf_frames(end - 8, end - 8, end + 4096), [0x1000, 0x2000]);
         let slot = end - 0x188;
         let mut lines = Vec::new();
-        report_tls(&raw const slot as usize, 0, |line| lines.push(line.to_owned()));
+        report_tls(&raw const slot as usize, 0, |line| {
+            lines.push(line.to_owned())
+        });
         assert!(lines[0].ends_with(&format!(" 0x2000{}", " unreadable".repeat(9))));
         // SAFETY: release the entire reservation.
         assert_ne!(unsafe { VirtualFree(pages, 0, MEM_RELEASE) }, 0);
@@ -2004,9 +2110,9 @@ mod heap_tests {
             (EXCEPTION_BREAKPOINT, true),
             (0xC000_0374_u32 as i32, true),
             (CPP_EXCEPTION, false),
-            (0x4001_0006, false),              // DBG_PRINTEXCEPTION_C
-            (0x406D_1388, false),              // a thread name for a debugger
-            (0xC000_0409_u32 as i32, false),   // a fail-fast, which skips the handlers
+            (0x4001_0006, false),            // DBG_PRINTEXCEPTION_C
+            (0x406D_1388, false),            // a thread name for a debugger
+            (0xC000_0409_u32 as i32, false), // a fail-fast, which skips the handlers
             (0, false),
         ] {
             assert_eq!(is_fatal(code), fatal, "{:#010x}", code as u32);
@@ -2034,13 +2140,28 @@ mod heap_tests {
         assert_eq!(heap_report::stack_word(base, 0, low, high), Ok(0x11));
         assert_eq!(heap_report::stack_word(base, 3, low, high), Ok(0x44));
         // Readable, but past the top of the stack or below its bottom.
-        assert_eq!(heap_report::stack_word(base, 4, low, high), Err("off-stack"));
-        assert_eq!(heap_report::stack_word(base - 8, 0, low, high), Err("off-stack"));
+        assert_eq!(
+            heap_report::stack_word(base, 4, low, high),
+            Err("off-stack")
+        );
+        assert_eq!(
+            heap_report::stack_word(base - 8, 0, low, high),
+            Err("off-stack")
+        );
         // An address that would wrap around the address space.
-        assert_eq!(heap_report::stack_word(usize::MAX - 7, 1, 0, usize::MAX), Err("off-stack"));
-        assert_eq!(heap_report::stack_word(8, usize::MAX, 0, usize::MAX), Err("off-stack"));
+        assert_eq!(
+            heap_report::stack_word(usize::MAX - 7, 1, 0, usize::MAX),
+            Err("off-stack")
+        );
+        assert_eq!(
+            heap_report::stack_word(8, usize::MAX, 0, usize::MAX),
+            Err("off-stack")
+        );
         // Inside the bounds given, but not mapped.
-        assert_eq!(heap_report::stack_word(0x10, 0, 0, 0x1000), Err("unreadable"));
+        assert_eq!(
+            heap_report::stack_word(0x10, 0, 0, 0x1000),
+            Err("unreadable")
+        );
     }
 
     /// 0 until the other thread tried the lock, then 1 if it holds it.
@@ -2132,7 +2253,10 @@ mod heap_tests {
         let mut record: EXCEPTION_RECORD = unsafe { std::mem::zeroed() };
         record.ExceptionCode = HEAP_CORRUPTION;
         record.ExceptionAddress = context.0.Rip as *mut _;
-        let mut info = EXCEPTION_POINTERS { ExceptionRecord: &mut record, ContextRecord: &mut context.0 };
+        let mut info = EXCEPTION_POINTERS {
+            ExceptionRecord: &mut record,
+            ContextRecord: &mut context.0,
+        };
         // SAFETY: valid pointers for the duration of each call.
         unsafe { handler(&mut info) };
 
@@ -2161,10 +2285,19 @@ mod heap_tests {
         use std::io::Read as _;
 
         let exe = std::env::current_exe().unwrap();
-        let log = exe.with_file_name(format!("{}-{}.log", var.to_ascii_lowercase(), std::process::id()));
+        let log = exe.with_file_name(format!(
+            "{}-{}.log",
+            var.to_ascii_lowercase(),
+            std::process::id()
+        ));
         let _ = std::fs::remove_file(&log);
         let mut child = std::process::Command::new(&exe)
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture", "--test-threads=1"])
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env(var, &log)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -2209,21 +2342,32 @@ mod heap_tests {
         assert_eq!(code, Some(HEAP_CORRUPTION), "{stderr}");
 
         let exe = std::env::current_exe().unwrap();
-        let binary = exe.file_name().unwrap().to_string_lossy().to_ascii_lowercase();
+        let binary = exe
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_ascii_lowercase();
         for report in [&stderr, &file] {
             let lower = report.to_ascii_lowercase();
-            assert_eq!(lower.matches("larp: unhandled exception 0xc0000374 at ").count(), 1, "{report}");
-            assert!(
+            assert_eq!(
                 lower
-                    .lines()
-                    .any(|line| line.trim_start().starts_with('#') && line.contains(&format!(" {binary}+0x"))),
+                    .matches("larp: unhandled exception 0xc0000374 at ")
+                    .count(),
+                1,
+                "{report}"
+            );
+            assert!(
+                lower.lines().any(|line| line.trim_start().starts_with('#')
+                    && line.contains(&format!(" {binary}+0x"))),
                 "no frame in {binary}:\n{report}"
             );
             assert!(lower.contains("\n  stack rsp+0x00: 0x"), "{report}");
         }
         assert!(file.starts_with("unix time "), "{file}");
         // What needs no unwind is on disk before the unwind starts.
-        let core = file.find("\n  stack rsp+0xe0:").expect("the last stack line");
+        let core = file
+            .find("\n  stack rsp+0xe0:")
+            .expect("the last stack line");
         let frame = file.find("\n  #0 ").expect("the first frame");
         assert!(core < frame, "{file}");
     }
@@ -2239,7 +2383,13 @@ mod heap_tests {
         assert_eq!(code, Some(PASSED_ON as i32), "{stderr}");
         for report in [&stderr, &file] {
             let lower = report.to_ascii_lowercase();
-            assert_eq!(lower.matches("larp: unhandled exception 0xc0000374 at ").count(), 1, "{report}");
+            assert_eq!(
+                lower
+                    .matches("larp: unhandled exception 0xc0000374 at ")
+                    .count(),
+                1,
+                "{report}"
+            );
             assert!(!lower.contains("0xc0000005"), "{report}");
         }
     }

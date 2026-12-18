@@ -215,7 +215,11 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         put!("VICTORY_LOOP_EXIT", "1");
         put!("VICTORY_JOIN_EDGES", "1");
         put!("VICTORY_LAZY_PIPELINES", "1");
-        put!("VICTORY_LAZY_COMPUTE", "1");
+        // First-use compute dispatches block command recording. On Navi 10
+        // two of those waits exhausted the ten-second budget in one frame.
+        // Prepare the title's compute batches while loading, keeping graphics
+        // selective and the usual memory/worker admission limits intact.
+        put!("VICTORY_LAZY_COMPUTE", "0");
         put!("VICTORY_ASYNC_COMPUTE", "0");
     }
 
@@ -427,10 +431,13 @@ mod tests {
                 "VICTORY_LOOP_EXIT",
                 "VICTORY_JOIN_EDGES",
                 "VICTORY_LAZY_PIPELINES",
-                "VICTORY_LAZY_COMPUTE",
             ] {
                 assert_eq!(get(key), (device == 0x731f).then_some("1"));
             }
+            assert_eq!(
+                get("VICTORY_LAZY_COMPUTE"),
+                (device == 0x731f).then_some("0")
+            );
             assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
             assert_eq!(get("MESA_SHADER_CACHE_MAX_SIZE"), Some("12G"));
             assert_eq!(get("AMD_VULKAN_ICD"), Some("RADV"));

@@ -21,6 +21,22 @@ class FrameStats(unittest.TestCase):
         self.assertEqual(result["p99_ms"], 10)
         self.assertEqual(result["local_used_peak_gib"], 1)
 
+    def test_concurrent_pipeline_waits_and_missing_samples(self):
+        rows = list(frames())
+        rows[0]["pso_wait_us"] = "9000000"  # excluded startup interval
+        rows[1].update(pso_wait_us="1988015", frame_us=1064788)
+        rows[2]["pso_wait_us"] = 0
+        rows[3].update(pso_wait_us="", frame_us=2000000)
+        rows[4]["pso_wait_us"] = "0"
+        result = summarize(rows, 0, 10)
+        self.assertEqual(result["pso_samples"], 3)
+        self.assertEqual(result["pso_wait_frames"], 1)
+        self.assertEqual(result["pso_wait_peak_aggregate_ms"], 1988.015)
+        self.assertEqual(result["worst_frame_with_pso_wait_ms"], 1064.788)
+        self.assertEqual(result["worst_frame_without_pso_wait_ms"], 10)
+        self.assertEqual(result["worst_ms"], 2000)
+        self.assertNotIn("pso_samples", summarize(frames(), 0, 10))
+
     def test_bounds(self):
         self.assertEqual(summarize(frames(), 1, 2)["frames"], 100)
         with self.assertRaises(ValueError):

@@ -49,11 +49,23 @@ def summarize(rows, start, end):
                   worst_ms=times[-1])
     for key in ("submission_prepare_us", "submission_wait_us", "pso_wait_us",
                 "present_call_us", "pacer_wait_us"):
-        values = [int(r[key]) for r in samples if r.get(key)]
+        values = [int(r[key]) for r in samples if r.get(key) not in (None, "")]
         if values:
             result[key[:-3] + "_mean_ms"] = statistics.mean(values) / 1000
+    # Several recorders can wait for the same pipeline concurrently.
+    # Count affected presents and measure their observed duration directly.
+    waits = [(int(r["pso_wait_us"]), int(r["frame_us"])) for r in samples
+             if r.get("pso_wait_us") not in (None, "")]
+    if waits:
+        result["pso_samples"] = len(waits)
+        result["pso_wait_frames"] = sum(wait > 0 for wait, _ in waits)
+        result["pso_wait_peak_aggregate_ms"] = max(wait for wait, _ in waits) / 1000
+        for waiting, label in ((True, "with"), (False, "without")):
+            durations = [frame for wait, frame in waits if (wait > 0) == waiting]
+            if durations:
+                result[f"worst_frame_{label}_pso_wait_ms"] = max(durations) / 1000
     for key in ("local_used_bytes", "shared_used_bytes"):
-        values = [int(r[key]) for r in samples if r.get(key)]
+        values = [int(r[key]) for r in samples if r.get(key) not in (None, "")]
         if values:
             result[key[:-6] + "_peak_gib"] = max(values) / 2**30
     return {k: round(v, 4) for k, v in result.items()}

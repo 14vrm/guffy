@@ -1298,9 +1298,15 @@ impl Module {
         let mut live_out = vec![0u64; nb * words];
         if words > 0 {
             let mut new_out = vec![0u64; words];
+            // Only a changed successor live-in can affect this block.
+            // Preserve the reverse sweep order and the existing iteration cap.
+            let mut dirty = vec![true; nb];
             for _ in 0..16 {
                 let mut changed = false;
                 for &b in tree.order.iter().rev() {
+                    if !std::mem::take(&mut dirty[b]) {
+                        continue;
+                    }
                     new_out.fill(0);
                     let mut succ_buf = [0usize; 2];
                     let n_succ = match self.blocks[b].term {
@@ -1327,13 +1333,20 @@ impl Module {
                         }
                     }
                     let bb = b * words;
+                    let mut input_changed = false;
                     for w in 0..words {
                         let o = new_out[w];
                         let i_val = blk_use[bb + w] | (o & !blk_def[bb + w]) | blk_phi_def[bb + w];
+                        input_changed |= i_val != live_in[bb + w];
                         if o != live_out[bb + w] || i_val != live_in[bb + w] {
                             live_out[bb + w] = o;
                             live_in[bb + w] = i_val;
                             changed = true;
+                        }
+                    }
+                    if input_changed {
+                        for &pred in &tree.preds[b] {
+                            dirty[pred] = true;
                         }
                     }
                 }

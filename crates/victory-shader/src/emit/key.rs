@@ -38,6 +38,7 @@ pub const LATER_SWITCHES: &[&str] = &[
     "VICTORY_SHADER_PROFILES",
     "VICTORY_SUN_TILE_PACK",
     "VICTORY_WATER_TAPS",
+    "VICTORY_TRIM_GUARDS",
 ];
 pub const EMULATION: &[&str] = &[
     "VICTORY_VIEW_LIMIT",

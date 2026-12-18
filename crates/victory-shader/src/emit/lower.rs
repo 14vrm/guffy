@@ -1734,6 +1734,8 @@ struct Lower<'a> {
     /// Per IR block: the way a wave with no lane left takes at its branch
     /// ([`crate::ir::ways`]).
     ways: Vec<Option<crate::ir::Way>>,
+    /// Writes whose inactive lanes never need their old register.
+    unseen_old: HashSet<Value>,
     /// Per branch of `left` asked so far: [`Gone`].
     gone: HashMap<usize, Gone>,
     /// The branches of `left` (by block) where the whole thread group answers together.
@@ -5055,6 +5057,7 @@ impl<'a> Lower<'a> {
             },
             inner: vec![None; p.blocks.len()],
             ways: Vec::new(),
+            unseen_old: HashSet::new(),
             gone: HashMap::new(),
             ask,
             together,
@@ -5802,6 +5805,14 @@ impl<'a> Lower<'a> {
                 }
             }
             self.ways = crate::ir::ways(p);
+        }
+        if super::unseen_old::trim_guards()
+            && self.exchange.is_none()
+            && !self.split_lds
+            && self.halves.is_none()
+        {
+            let gone: Vec<bool> = self.inner.iter().map(Option::is_some).collect();
+            self.unseen_old = super::unseen_old::unseen_old(p, self.x.st, &self.x.res, &gone);
         }
         self.cur = self.s.entry;
         self.find_sections();
@@ -9061,6 +9072,7 @@ impl<'a> Lower<'a> {
         if free && matches!(reg, Reg::V(_)) {
             self.free.insert(new, x);
         }
+        let guard = guard.filter(|_| !self.unseen_old.contains(&new));
         let x = match (guard, reg) {
             (Some(g), Reg::V(_)) => {
                 let old = self.kept(inst, reg, false);
@@ -9156,6 +9168,10 @@ impl<'a> Lower<'a> {
             return Err("a float result outside a VGPR");
         };
         let reg = Reg::V(reg);
+        let guard = guard.filter(|_| {
+            inst.write(reg)
+                .is_none_or(|new| !self.unseen_old.contains(&new))
+        });
         match (guard, Self::sdwa_dst(inst), inst.write(reg)) {
             // The register's new value as a float too, which its float reads take as it is.
             (None, None, Some(new)) => {

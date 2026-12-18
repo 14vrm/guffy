@@ -647,6 +647,12 @@ const GLOBALS: &[(&str, &str, &str, Class)] = &[
         "ON",
         EnvCache("VICTORY_WATER_TAPS"),
     ),
+    (
+        "emit/unseen_old.rs",
+        "trim_guards",
+        "ON",
+        EnvCache("VICTORY_TRIM_GUARDS"),
+    ),
     ("emit/by_hash.rs", "tls", "CURRENT", ThreadScope),
     ("emit/by_hash.rs", "tls", "HASH", ThreadScope),
     (

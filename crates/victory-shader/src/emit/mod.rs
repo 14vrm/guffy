@@ -139,6 +139,7 @@ mod rect;
 mod sampler;
 mod shader;
 mod threading;
+mod unseen_old;
 pub mod validator;
 mod wave;
 

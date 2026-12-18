@@ -623,3 +623,8 @@ its existing shader translator.
 Per-heap texture remap delivery follows [Vice-Tay PR #371](https://github.com/TaynanGT/Vice-Tay/commit/bc44a9fc22c437d64e72f3e68e956e9c5cebe26d)
 at `bc44a9fc22c437d64e72f3e68e956e9c5cebe26d`. Bittersweet uses a bounded
 shared history with an independent cursor for each heap.
+
+The optional inactive-lane register analysis is adapted from SonicRaT's
+[LumeGX-RDNA1 translator](https://github.com/gabztoo/LumeGX-RDNA1/commit/6548792377643992ffc11137d0af73d24f44a40f)
+at `6548792377643992ffc11137d0af73d24f44a40f` (GPL-3.0-or-later).
+Bittersweet also excludes first-lane reads from the optimization.

@@ -1,3 +1,5 @@
+#![cfg(windows)]
+
 //! Ultrawide and any-resolution support, built into VODKA.
 //!
 //! This is VI-Ultrawide v0.1.9 by outcome (<https://github.com/outcome/VI-Ultrawide>,

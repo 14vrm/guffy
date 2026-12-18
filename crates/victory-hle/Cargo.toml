@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
+[target.'cfg(windows)'.dependencies]
 victory-core.workspace = true
 victory-gpu.workspace = true
 victory-loader.workspace = true

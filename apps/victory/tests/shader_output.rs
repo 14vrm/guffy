@@ -1,5 +1,7 @@
 use std::fs;
+#[cfg(windows)]
 use std::path::Path;
+#[cfg(windows)]
 use std::process::Command;
 
 #[path = "../build_support/shader_output.rs"]
@@ -29,8 +31,9 @@ fn staging_refreshes_its_own_files_but_preserves_custom_packs() {
 }
 
 #[test]
+#[cfg(windows)]
 fn cargo_binary_finds_compiled_replacements_without_an_override() {
-    let exe = Path::new(env!("CARGO_BIN_EXE_vodka"));
+    let exe = Path::new(env!("CARGO_BIN_EXE_victory"));
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let result = Command::new(exe)
         .env_remove("VICTORY_SHADER_REPLACE")
@@ -51,7 +54,7 @@ fn cargo_binary_finds_compiled_replacements_without_an_override() {
     if !staged.join(".vodka-build").is_dir() {
         return;
     }
-    for entry in fs::read_dir(repo.join("shaders/replace")).unwrap() {
+    for entry in fs::read_dir(repo.join("target/vodka-inputs/shaders/replace")).unwrap() {
         let path = entry.unwrap().path();
         let name = match path.extension().and_then(|ext| ext.to_str()) {
             Some("hlsl") => path.with_extension("dxil"),
@@ -66,6 +69,7 @@ fn cargo_binary_finds_compiled_replacements_without_an_override() {
 }
 
 #[test]
+#[cfg(windows)]
 fn incomplete_promoted_replacement_falls_back_to_translation() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("../../target/shader-replace");
@@ -78,7 +82,7 @@ fn incomplete_promoted_replacement_falls_back_to_translation() {
     // The loader reads its folder once per process. Exercise the same compiled
     // shader with an old updater's file set, then each partial and complete set.
     let check = |complete: bool| {
-        let result = Command::new(env!("CARGO_BIN_EXE_vodka"))
+        let result = Command::new(env!("CARGO_BIN_EXE_victory"))
             .env("VICTORY_SHADER_REPLACE", &dir)
             .env("VICTORY_LOG", "info")
             .env("NO_COLOR", "1")

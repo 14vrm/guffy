@@ -523,6 +523,13 @@ fn own_scale_waits(upscaler: u32, scale: u64, taken: u64) -> bool {
     upscaler == OWN && scale != taken
 }
 
+/// Before the title starts, the first size query needs no frame reset.
+/// Live changes still wait for the reset to resize both targets together.
+pub fn initial_own_scale(ratio: Option<(u32, u32)>) {
+    ask_own_scale(ratio);
+    OWN_TAKEN.store(OWN_SCALE.load(Relaxed), Relaxed);
+}
+
 pub fn ask_own_scale(ratio: Option<(u32, u32)>) {
     let packed = match ratio {
         Some((n, d)) if n > 0 && d > 0 && n <= d && u64::from(n) * 5 >= u64::from(d) => {

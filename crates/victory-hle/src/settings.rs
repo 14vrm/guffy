@@ -681,6 +681,10 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
 }
 
 fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
+    // The title can size its render targets before the first settings apply.
+    if let Some(o) = opts.iter().find(|o| o.def.key == "scaling_mode") {
+        victory_gpu::dlss::initial_own_scale(requested_render_scale(o));
+    }
     let set: Vec<String> = opts
         .iter()
         .filter(|o| o.wanted.is_some())
@@ -1089,10 +1093,12 @@ fn gcd(mut a: u32, mut b: u32) -> u32 {
     a.max(1)
 }
 
+fn requested_render_scale(o: &Opt) -> Option<(u32, u32)> {
+    env_render_scale().or_else(|| render_scale(o.def, o.written()))
+}
+
 fn ask_render_scale(o: &Opt) {
-    victory_gpu::dlss::ask_own_scale(
-        env_render_scale().or_else(|| render_scale(o.def, o.written())),
-    );
+    victory_gpu::dlss::ask_own_scale(requested_render_scale(o));
 }
 
 /// At the entry of `frame_settings_mgr_apply(manager, block, flag)`: our
@@ -1720,6 +1726,36 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_scale_is_ready_before_first_settings_apply() {
+        // The GPU selection and active dimensions are process-wide.
+        const CHILD: &str = "VICTORY_TEST_INITIAL_SCALE";
+        if std::env::var_os(CHILD).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .env(CHILD, "1")
+                .env("VICTORY_RENDER_SCALE", "1/2")
+                .env("VICTORY_UPSCALER", "off")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{out:?}");
+            return;
+        }
+        let path = PathBuf::from("settings.ini");
+        let file = file::File::parse("[picture]\nscaling_mode = 2/3\n");
+        let opts = options(&path, &file);
+        install(path, file, opts);
+        use victory_gpu::dlss;
+        let initial = Some(((960, 540), (1920, 1080)));
+        assert_eq!(dlss::own_sizes(1920, 1080), initial);
+        dlss::ask_own_scale(Some((2, 3)));
+        assert_eq!(dlss::own_sizes(1920, 1080), initial);
+    }
 
     #[test]
     fn upscaler_mode_keeps_auto_distinct_from_every_explicit_choice() {

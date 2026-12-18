@@ -1,5 +1,5 @@
 """Prepare pinned build inputs under target without installing a launcher."""
-import fcntl
+import os
 import hashlib
 import gzip
 from pathlib import Path
@@ -89,6 +89,17 @@ def prepare(tmp):
 if __name__ == "__main__":
     TARGET.mkdir(exist_ok=True)
     with (TARGET / "vodka-inputs.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.name == "nt":
+            import msvcrt
+            import time
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except PermissionError:
+                    time.sleep(1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
         with tempfile.TemporaryDirectory(dir=TARGET) as tmp:
             prepare(Path(tmp))

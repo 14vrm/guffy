@@ -34,6 +34,9 @@ mod dxc_path;
 #[path = "build_support/shader_output.rs"]
 mod shader_output;
 
+#[path = "../../tasks/vodka-inputs.rs"]
+mod inputs;
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/dxc_path.rs");
@@ -44,6 +47,7 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=/EXPORT:D3D12SDKPath,DATA");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        inputs::ensure();
         replacements();
     }
     build_id();

@@ -7,11 +7,15 @@ use std::process::Command;
 #[path = "build/patch.rs"]
 mod patch;
 
+#[path = "../../tasks/vodka-inputs.rs"]
+mod inputs;
+
 fn main() {
     println!("cargo:rerun-if-changed=d3d12ma");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    inputs::ensure();
     passes();
     let mut build = cc::Build::new();
     build

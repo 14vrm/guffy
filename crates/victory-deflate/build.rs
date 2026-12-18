@@ -5,7 +5,11 @@
 
 use std::path::PathBuf;
 
+#[path = "../../tasks/vodka-inputs.rs"]
+mod inputs;
+
 fn main() {
+    inputs::ensure();
     let root = std::env::var_os("VICTORY_DEFLATE_SRC")
         .map(PathBuf::from)
         .unwrap_or_else(|| {

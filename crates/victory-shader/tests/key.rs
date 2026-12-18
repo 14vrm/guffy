@@ -332,6 +332,7 @@ fn output_digest_is_deterministic_and_sensitive() {
 enum Class {
     Setting(&'static str),
     EnvCache(&'static str),
+    LegacyKey(&'static str),
     Memo,
     Diagnostics,
     ThreadScope,
@@ -341,6 +342,27 @@ use Class::*;
 // Count each declaration, including function-local caches and thread locals.
 // Classify by use, independently of whether a setting happens to be on today.
 const GLOBALS: &[(&str, &str, &str, Class)] = &[
+    ("emit/lower.rs", "module", "EMULATE_BARYCENTRICS", LegacyKey("no_barycentrics()")),
+    ("emit/lower.rs", "module", "HOST_MIN_WAVE", LegacyKey("wave64_only")),
+    ("emit/lower.rs", "module", "PS_KEEP_WATERFALL_DEFAULT", LegacyKey("ps_keep_waterfall_enabled()")),
+    ("emit/lower.rs", "ps_color_scale", "SET", EnvCache("VICTORY_PS_COLOR_SCALE")),
+    ("emit/lower.rs", "tls", "MESH_DEPTH_PACK", ThreadScope),
+    ("emit/lower.rs", "tls", "MESH_FUSED_INDEX", ThreadScope),
+    ("emit/lower.rs", "tls", "MESH_INDEX_ONLY", ThreadScope),
+    ("emit/lower.rs", "tls", "MESH_OUTPUT_MASK", ThreadScope),
+    ("emit/lower.rs", "tls", "MESH_VS", ThreadScope),
+    ("emit/lower.rs", "tls", "MESH_VS_INDEXED", ThreadScope),
+    ("emit/mod.rs", "global_mesh_emulation", "ENV", EnvCache("VICTORY_MESH_EMULATION")),
+    ("emit/mod.rs", "join_edges", "ON", EnvCache("VICTORY_JOIN_EDGES")),
+    ("emit/mod.rs", "loop_exit", "ON", EnvCache("VICTORY_LOOP_EXIT")),
+    ("emit/mod.rs", "module", "AMD_NO_MESH", LegacyKey("no_live_quads")),
+    ("emit/mod.rs", "module", "MESH_EMULATION", LegacyKey("global_mesh_emulation()")),
+    ("emit/mod.rs", "module", "NO_BARYCENTRICS", LegacyKey("no_barycentrics()")),
+    ("emit/mod.rs", "no_barycentrics", "ENV", EnvCache("VICTORY_NO_BARYCENTRICS")),
+    ("emit/mod.rs", "no_live_quads_read", "ASKED", EnvCache("VICTORY_NO_LIVE_QUADS")),
+    ("emit/mod.rs", "on_wine", "WINE", Setting("wine")),
+    ("emit/mod.rs", "shore_mul_enabled", "ASKED", EnvCache("VICTORY_SHORE_MUL")),
+    ("emit/sites.rs", "module", "HOST_NO_RT", LegacyKey("sites::missed()")),
     ("emit/abi.rs", "unified", "ON", EnvCache("VICTORY_UNIFIED_ABI_PLANNER")),
     (
         "emit/abi.rs",
@@ -690,6 +712,7 @@ fn classified(path: &str, name: &str) -> bool {
 fn literal_switches_are_classified() {
     assert!(victory_shader::SWITCHES.windows(2).all(|w| w[0] < w[1]));
     let mut reads = vec![
+        ("emit/mod.rs", "std::env::var(name)"),
         ("emit/validator.rs", "std::fs::read_dir(&kits)"),
         ("emit/by_hash.rs", "std::fs::read_to_string(path)"),
         ("emit/lower.rs", "std::env::var(name)"),
@@ -747,6 +770,13 @@ fn literal_switches_are_classified() {
 fn globals_are_registered() {
     let mut registered = GLOBALS.to_vec();
     let mut setters = vec![
+        "set_emulate_barycentrics",
+        "set_host_wave_range",
+        "set_ps_keep_waterfall_default",
+        "set_amd_no_mesh",
+        "set_mesh_emulation",
+        "set_no_barycentrics",
+        "set_host_no_rt",
         "set_host_nvidia",
         "set_host_amd",
         "set_host_rdna2",
@@ -802,6 +832,10 @@ fn globals_are_registered() {
                     "{path} {name} {switch}"
                 ),
                 ThreadScope => assert_eq!(item, "tls"),
+                LegacyKey(input) => assert!(
+                    include_str!("../../victory-gpu/src/shader_cache.rs").contains(input),
+                    "missing Legacy cache input {input}"
+                ),
                 Memo | Diagnostics => {}
             }
         }

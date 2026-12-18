@@ -314,3 +314,45 @@ No pipeline wait was recorded in the stationary sample. The camera
 and draw count varied from the earlier control. Windows remained
 bright and the host reported eight dropped indirect executions per
 frame. This is a single short sample below the 30 FPS target.
+
+### Descriptor lookup and repeat visits to Key Lento
+
+The translator now builds a per-program index on the first descriptor
+size query. Later queries, including those for equivalent loads, reuse
+the first matching image or buffer instruction, with scalar reads as
+a fallback. The index expires with the program.
+
+Two native Linux release trials compared `5f3bb61` with `af5da12` on the
+seven largest recorded shaders, swapping CPU cores between trials.
+With guard trimming disabled, translation took 22.34 versus 20.24 seconds
+and 22.74 versus 20.22 seconds. With trimming enabled, two more trials took
+22.20 versus 20.33 and 21.99 versus 19.81 seconds. The DXIL lengths and
+hashes matched for all seven programs within each pair. These timings
+exclude pipeline creation.
+
+The following gameplay samples used the **existing guard-trimming build**
+from the earlier Key Lento test. They do not measure the new translator.
+Each run started from a separate copy of the same save, with a shared
+benchmark cache, 1080p output, 64×36 probes and selective compute preparation.
+Each sample covers 30 seconds standing in the bedroom.
+
+| Trial | View | FPS | 1% low | P99 ms | GPU busy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Repeat | Adjoining room | 19.48 | 15.82 | 56.35 | 98.5% |
+| Mesh compaction | Window | 21.28 | 17.93 | 51.76 | 97.9% |
+| Medium settings | Window | 22.72 | 16.76 | 49.48 | 98.1% |
+| Same settings, warm restart | Window | 22.50 | 19.33 | 50.67 | 95.9% |
+
+The medium trials requested medium sun, local and grass shadows, global
+illumination, mirrors, reflections, tessellation and volumetrics. Those
+settings are experimental. Camera and draw counts varied, especially
+in the adjoining-room view. Neither experiment justified a default change.
+
+On first entry with the medium settings, six waits across four pipeline
+keys coincided with a 497 ms frame. Worker waits overlap and cannot be
+added to estimate frame duration. All four keys appeared in the recorded
+draw and compute histories. On restart, no pipeline wait was recorded
+through the end of the sample. A separate 2.04 s hitch in the first run
+and a 282 ms frame during repeat entry both had zero recorded pipeline
+wait. Neither stationary sample showed any pipeline waits.
+Bright windows and dropped indirect draws remain unresolved.

@@ -356,3 +356,43 @@ through the end of the sample. A separate 2.04 s hitch in the first run
 and a 282 ms frame during repeat entry both had zero recorded pipeline
 wait. Neither stationary sample showed any pipeline waits.
 Bright windows and dropped indirect draws remain unresolved.
+
+### GPU cost at half internal scale
+
+A diagnostic run with the same guard-trimming executable rendered at
+960×540 for 1920×1080 output. The test kept 64×36 probes, disabled async
+compute and frame generation, and used separate save copies. The copied
+settings requested low sun, local, soft and grass shadows, low volumetrics
+and volumetric lighting, two screen-space samples, and medium reflections,
+mirrors, global illumination and tessellation. The bedroom windows still
+appeared bright. The normal internal resolution remains 1280×720.
+
+| Change from that configuration | View | FPS | 1% low | P99 ms |
+| --- | --- | ---: | ---: | ---: |
+| None | Window | 24.38 | 19.68 | 46.62 |
+| Mesh output pruning requested, zero pruned draws | Window | 23.80 | 20.86 | 46.73 |
+| VKD3D `no_staggered_submit` | Adjoining room | 20.52 | 17.28 | 53.93 |
+| Object detail distance `lod_scale = 0.5` | Adjoining room | 20.82 | 15.36 | 57.19 |
+
+The adjoining room required around 8,000 draws per frame versus 6,000
+facing the window. These samples cannot isolate the effects of submission
+scheduling or detail distance. None reached 30 FPS. In a separate window
+run with GPU timestamps and per-pipeline mesh labels, the last five
+reports showed 4.30–4.76 ms per frame between lists behind copy-queue
+waits. Instrumentation reduced throughput to 19.39 FPS. That interval
+does not establish how much time a queue change could save.
+
+To check the same intervals on a captured frame CSV, run the following
+from the repository root. Times are seconds since the first recorded frame.
+Check that the scene actually matches before reusing these intervals.
+
+```bash
+python3 tasks/frame_stats.py frames.csv 50 72
+python3 tasks/frame_stats.py frames.csv 72 102
+```
+
+The scheduling trial logged a 1,064.8 ms entry frame with 1,988.0 ms of
+aggregate pipeline wait across workers. The affected key was present in
+the draw history afterwards. All five stationary samples reported zero
+frames with pipeline waits. The tool excludes missing wait samples from
+both groups. `pso_samples` counts frames with a recorded wait value.

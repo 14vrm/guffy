@@ -11,8 +11,8 @@ mod pieces;
 mod rain;
 mod run;
 mod shader;
-mod subrender;
 mod shader_manifest;
+mod subrender;
 mod translate;
 mod weather;
 
@@ -76,7 +76,7 @@ static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 #[command(
     name = "victory",
     version,
-    about = "VODKA — Run an Xbox Series title natively on Windows"
+    about = "Bittersweet with Vodka for Windows and Linux via Proton"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -158,6 +158,12 @@ enum Command {
     /// Run every shader found (containers, SGD5 files) through the
     /// translator and report what it cannot handle yet.
     Translate {
+        /// Populate the runtime cache with Vodka shader preparation.
+        #[arg(long, requires = "pipelines", conflicts_with_all = ["validate", "list", "digests"])]
+        cache: bool,
+        /// Restrict preparation to shaders used in prior draws or dispatches.
+        #[arg(long, requires = "cache")]
+        early_only: bool,
         paths: Vec<PathBuf>,
         /// Measure original translations without loading replacements or a device.
         #[arg(long, requires = "profile", conflicts_with_all = ["pipelines", "list"])]
@@ -199,7 +205,7 @@ enum Command {
         require_equal: bool,
     },
     /// Pre-warm the gameplay disk shader cache (`VICTORY_CACHE_DIR/shaders`)
-    /// using the exact same host device limits and cache key as `larp run`.
+    /// using the exact same host device limits and cache key as `victory run`.
     PrepareShaders {
         paths: Vec<PathBuf>,
         /// Also warm host D3D12 pipelines for each translated shader (alias for full).
@@ -311,15 +317,21 @@ fn main() -> Result<()> {
     });
     match cli.command {
         #[cfg(feature = "replay")]
-        Command::ReplayTables { capture, out, iterations, workers } => {
-            victory_gpu::tablefill::replay::run(&capture, &out, iterations, workers)
-                .map_err(anyhow::Error::msg)
-        }
+        Command::ReplayTables {
+            capture,
+            out,
+            iterations,
+            workers,
+        } => victory_gpu::tablefill::replay::run(&capture, &out, iterations, workers)
+            .map_err(anyhow::Error::msg),
         #[cfg(feature = "replay")]
-        Command::Replay { capture, out, candidate, blocks } => {
-            victory_gpu::sharpen::replay::run(&capture, &out, candidate.as_deref(), blocks)
-                .map_err(anyhow::Error::msg)
-        }
+        Command::Replay {
+            capture,
+            out,
+            candidate,
+            blocks,
+        } => victory_gpu::sharpen::replay::run(&capture, &out, candidate.as_deref(), blocks)
+            .map_err(anyhow::Error::msg),
         Command::Inspect {
             file,
             imports,
@@ -337,6 +349,8 @@ fn main() -> Result<()> {
             disasm,
         } => shader::run(paths, verbose || disasm, disasm),
         Command::Translate {
+            cache,
+            early_only,
             paths,
             digests,
             profile,
@@ -350,22 +364,43 @@ fn main() -> Result<()> {
             }
             // `VICTORY_VIEW_LIMIT=<null slot>`: translate as on a host whose view heap is capped
             // there, with the end of the title's slots that follows from it.
-            if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT").ok().and_then(|v| v.parse().ok()) {
+            if let Some(n) = std::env::var("VICTORY_VIEW_LIMIT")
+                .ok()
+                .and_then(|v| v.parse().ok())
+            {
                 victory_hle::translate_as_host(n);
             }
             if pipelines {
                 victory_loader::report_unhandled_crashes();
             }
+            if cache {
+                let mode = if early_only {
+                    translate::PrepareMode::Early
+                } else {
+                    translate::PrepareMode::Full
+                };
+                return translate::prepare_shaders(paths, mode, jobs);
+            }
             translate::run(paths, validate, pipelines, list, jobs)
         }
-        Command::ShaderManifest { paths, out, check, jobs, worker } => {
+        Command::ShaderManifest {
+            paths,
+            out,
+            check,
+            jobs,
+            worker,
+        } => {
             if let Some(profile) = worker {
                 anyhow::ensure!(check, "worker requires --check");
-                return shader_manifest::check_profile(&paths, &profile, jobs.unwrap_or(2), &out).map(|_| ());
+                return shader_manifest::check_profile(&paths, &profile, jobs.unwrap_or(2), &out)
+                    .map(|_| ());
             }
             shader_manifest::run(paths, out, check, jobs)
         }
-        Command::ShaderKey { diff, require_equal } => shader_manifest::key(diff, require_equal),
+        Command::ShaderKey {
+            diff,
+            require_equal,
+        } => shader_manifest::key(diff, require_equal),
         Command::PrepareShaders {
             paths,
             pipelines,
@@ -375,7 +410,11 @@ fn main() -> Result<()> {
             use translate::PrepareMode;
             // Include the faulting module in the launcher's current-run diagnostics.
             victory_loader::report_unhandled_crashes();
-            let mode = prepare_mode.unwrap_or(if pipelines { PrepareMode::Full } else { PrepareMode::Fast });
+            let mode = prepare_mode.unwrap_or(if pipelines {
+                PrepareMode::Full
+            } else {
+                PrepareMode::Fast
+            });
             translate::prepare_shaders(paths, mode, jobs)
         }
         Command::Run {
@@ -393,7 +432,16 @@ fn main() -> Result<()> {
                 mods::start_ultrawide(exe.parent());
                 mods::load_mods();
             }
-            run::run(&exe, unimplemented, strict, execute, console, stream_budget, card_budget, &title_args)
+            run::run(
+                &exe,
+                unimplemented,
+                strict,
+                execute,
+                console,
+                stream_budget,
+                card_budget,
+                &title_args,
+            )
         }
         Command::Config => show_config(),
         Command::Nvprofile { shader_heap_mib } => {
@@ -406,15 +454,29 @@ fn main() -> Result<()> {
 
 fn show_config() -> Result<()> {
     let cfg = victory_core::Config::load()?;
-    let game = match &cfg.game_dir {
+    let status = |p: &Option<PathBuf>| match p {
         Some(p) if p.exists() => format!("{}", p.display()),
         Some(p) => format!("{}  (does not exist)", p.display()),
         None => "(not set)".to_owned(),
     };
-    println!("game_dir    : {game}");
+    println!(
+        "config file : {}",
+        cfg.source
+            .as_ref()
+            .map_or("(none)".into(), |p| p.display().to_string())
+    );
+    println!("game_dir    : {}", status(&cfg.game_dir));
     println!("cache_dir   : {}", cfg.cache_dir.display());
     println!("data_dir    : {}", cfg.data_dir.display());
-    for p in cfg.game_dir.iter().chain([&cfg.cache_dir, &cfg.data_dir]) {
+    for t in &cfg.test_titles {
+        println!("test_title  : {}", status(&Some(t.clone())));
+    }
+    for p in cfg
+        .game_dir
+        .iter()
+        .chain(&cfg.test_titles)
+        .chain([&cfg.cache_dir, &cfg.data_dir])
+    {
         if let Err(e) = victory_core::ensure_outside_repo(p) {
             println!("POLICY VIOLATION: {e}");
         }
@@ -422,14 +484,18 @@ fn show_config() -> Result<()> {
     Ok(())
 }
 
-/// Paths given on the command line, or the game directory (`VICTORY_GAME_DIR`).
+/// Paths given on the command line, or the configured game + test titles.
 pub(crate) fn default_paths(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     if !paths.is_empty() {
         return Ok(paths);
     }
-    let game = victory_core::Config::load()?.game_dir;
-    anyhow::ensure!(game.is_some(), "no paths given and VICTORY_GAME_DIR is not set");
-    Ok(game.into_iter().collect())
+    let cfg = victory_core::Config::load()?;
+    let all: Vec<PathBuf> = cfg.game_dir.into_iter().chain(cfg.test_titles).collect();
+    anyhow::ensure!(
+        !all.is_empty(),
+        "no paths given and none configured (see victory.example.toml)"
+    );
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -442,29 +508,92 @@ mod tests {
         for args in [
             vec!["vodka", "translate", "--profile", "amd"],
             vec!["vodka", "translate", "--digests", "out"],
-            vec!["vodka", "translate", "--digests", "out", "--profile", "amd", "--list"],
-            vec!["vodka", "translate", "--digests", "out", "--profile", "amd", "--pipelines"],
+            vec![
+                "vodka",
+                "translate",
+                "--digests",
+                "out",
+                "--profile",
+                "amd",
+                "--list",
+            ],
+            vec![
+                "vodka",
+                "translate",
+                "--digests",
+                "out",
+                "--profile",
+                "amd",
+                "--pipelines",
+            ],
             vec!["vodka", "shader-key", "--require-equal"],
         ] {
             assert!(Cli::try_parse_from(args).is_err());
         }
-        assert!(Cli::try_parse_from(["vodka", "translate", "--digests", "out", "--profile", "amd"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["vodka", "translate", "--digests", "out", "--profile", "amd"])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn cache_preparation_accepts_bittersweet_arguments() {
+        let cli = Cli::try_parse_from([
+            "victory",
+            "translate",
+            "--pipelines",
+            "--cache",
+            "--early-only",
+            "--jobs",
+            "1",
+            "shaders.rpf",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Translate {
+                cache: true,
+                early_only: true,
+                jobs: Some(1),
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["victory", "translate", "--early-only"]).is_err());
+        assert!(Cli::try_parse_from(["victory", "translate", "--cache"]).is_err());
     }
 
     #[test]
     fn legacy_translate_dispatch_is_unchanged() {
         let cli = Cli::try_parse_from(["vodka", "translate", "--list", "--pipelines"]).unwrap();
-        assert!(matches!(cli.command, Command::Translate {
-            digests: None, profile: None, list: true, pipelines: true, ..
-        }));
+        assert!(matches!(
+            cli.command,
+            Command::Translate {
+                digests: None,
+                profile: None,
+                list: true,
+                pipelines: true,
+                ..
+            }
+        ));
     }
 
     #[test]
     fn nvprofile_answers_to_nv_profile_too() {
         for name in ["nvprofile", "nv-profile"] {
-            let cli = Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(matches!(cli.command, Command::Nvprofile { shader_heap_mib: None }), "{name}");
-            let help = Cli::try_parse_from(["vodka", name, "--help"]).err().expect("subcommand help");
+            let cli =
+                Cli::try_parse_from(["vodka", name]).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(
+                matches!(
+                    cli.command,
+                    Command::Nvprofile {
+                        shader_heap_mib: None
+                    }
+                ),
+                "{name}"
+            );
+            let help = Cli::try_parse_from(["vodka", name, "--help"])
+                .err()
+                .expect("subcommand help");
             assert_eq!(help.kind(), ErrorKind::DisplayHelp, "{name}");
         }
         assert!(Cli::try_parse_from(["vodka", "nv_profile"]).is_err());
@@ -473,18 +602,26 @@ mod tests {
     #[test]
     fn nvprofile_accepts_exact_heap_mib_values() {
         for mib in ["1024", "2048"] {
-            let cli = Cli::try_parse_from(["vodka", "nvprofile", "--shader-heap-mib", mib]).unwrap();
-            assert!(matches!(cli.command, Command::Nvprofile { shader_heap_mib: Some(value) } if value == mib));
+            let cli =
+                Cli::try_parse_from(["vodka", "nvprofile", "--shader-heap-mib", mib]).unwrap();
+            assert!(
+                matches!(cli.command, Command::Nvprofile { shader_heap_mib: Some(value) } if value == mib)
+            );
         }
         assert!(Cli::try_parse_from(["vodka", "nvprofile", "--shader-heap-mib", "4096"]).is_err());
     }
 
     #[test]
     fn nvprofile_alias_is_visible_in_help() {
-        let help = Cli::try_parse_from(["vodka", "--help"]).err().expect("top-level help");
+        let help = Cli::try_parse_from(["vodka", "--help"])
+            .err()
+            .expect("top-level help");
         assert_eq!(help.kind(), ErrorKind::DisplayHelp);
         let text = help.to_string();
-        assert!(text.split_whitespace().any(|word| word == "nvprofile"), "{text}");
+        assert!(
+            text.split_whitespace().any(|word| word == "nvprofile"),
+            "{text}"
+        );
         assert!(text.contains("nv-profile"), "{text}");
     }
 }

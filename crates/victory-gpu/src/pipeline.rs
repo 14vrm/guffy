@@ -1758,7 +1758,15 @@ fn offline_limit_only_reports_reduced_parallelism() {
 /// preparation. No history is normal on the first run. Shader translation
 /// and the actual in-game pipeline cache are independent of this hint.
 pub fn drawn_shaders_to_prepare() -> std::collections::HashSet<String> {
-    let drawn = created::drawn();
+    history_shaders(false)
+}
+
+/// Include the compute pipelines actually dispatched on earlier runs.
+pub fn history_shaders(include_compute: bool) -> std::collections::HashSet<String> {
+    let mut drawn = created::drawn();
+    if include_compute {
+        drawn.extend(created::dispatched());
+    }
     if drawn.is_empty() {
         return Default::default();
     }

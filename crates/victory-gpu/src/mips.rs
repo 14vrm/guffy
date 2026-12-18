@@ -2648,7 +2648,7 @@ impl Store {
             self.trim_to_limit(frame);
             return;
         };
-        self.limit = kept_limit(f.target(), kept_cap());
+        self.limit = headroom::retention(kept_limit(f.target(), kept_cap()), self.kept_bytes);
         self.trim_to_limit(frame);
         let going: u64 = self.going.iter().map(|g| g.2).sum();
         let asked = f.used.saturating_add(f.reserve()).saturating_sub(f.target());
@@ -2725,7 +2725,7 @@ fn kept_cap() -> Option<u64> {
         std::env::var("VICTORY_KEPT_MIPS_MB")
             .ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .and_then(|mb| mb.checked_shl(20))
+            .and_then(|mb| mb.checked_mul(1 << 20))
     })
 }
 
@@ -2752,6 +2752,7 @@ pub(crate) fn submission() {
     maintenance::submit(crate::frame::current());
 }
 
+mod headroom;
 mod maintenance;
 
 /// Never queue the submission behind a storage worker just to trim the

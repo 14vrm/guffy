@@ -240,3 +240,73 @@ sustained waits close to the local budget. [Vodka RDNA shader replay](https://gi
 shares stored shaders, which the current replay path already does.
 Retaining more pipelines as in Tequila would add memory pressure on
 this 16 GiB system.
+
+### Shader compilation and Key Lento trials
+
+The DXIL optimizer revisits a block when a successor's live-in set
+changes. It retains the original traversal order and 16-sweep limit.
+A native Linux release test translated the seven largest shader
+containers in the local creation history on two cores, swapping the
+cores between trials. The old and new compilers ran concurrently.
+With guard trimming off, elapsed translation time went from 28.40 to
+27.08 seconds and from 27.22 to 26.83 seconds. Output sizes agreed.
+These figures measure compiler work only. They exclude driver pipeline
+creation, game loading and rendering.
+
+`VICTORY_TRIM_GUARDS=1` enables the optional inactive-lane analysis
+adapted from [SonicRaT's translator](https://github.com/gabztoo/LumeGX-RDNA1/commit/6548792377643992ffc11137d0af73d24f44a40f).
+It removes the selection of a register's prior contents only when
+inactive lanes cannot observe them. Resource and cross-lane reads
+require conservative handling. The analysis skips large programs,
+complex joins and split-wave paths. An unbounded experiment made a
+single 79 KB shader take 34.3 seconds versus 7.7 seconds on the
+original compiler. With limits, the revised compiler took 26.1 seconds
+for the seven largest shaders with the switch on and 26.2 with it off.
+The switch participates in translation cache identity. Changing it or
+rebuilding translator sources can trigger substantial preparation work.
+
+At 1080p output, grid 64 and async compute off, two 26-second bedroom
+window samples on the prior runtime gave the following results.
+
+| Upload path | FPS | 1% low | P99 ms | Worst ms |
+| --- | ---: | ---: | ---: | ---: |
+| Default | 21.12 | 18.45 | 52.33 | 61.51 |
+| Graphics scatter | 20.86 | 19.08 | 51.42 | 53.62 |
+
+Keep graphics scatter off by default. Neither sample recorded a pipeline
+wait. A separate depth packing trial recorded no packed pipelines, so
+its 21.66 FPS from a different camera cannot be attributed to packing.
+
+A second compiler change reuses loop edge counts during wave uniformity
+analysis and uses integer hash tables for internal value lookups. Paired
+CPU trials against the preceding optimizer measured 29.21 to 25.97
+seconds and 30.36 to 27.65 seconds on the same seven large shaders.
+The benchmark preceded removal of an unused loop header field. The
+final source passed the shader tests. Gameplay below predates this
+second compiler change.
+
+### Key Lento validation at revision 693fa5c
+
+The `guard64b` trial enabled guard trimming and selective compute
+preparation (`VICTORY_LAZY_COMPUTE=1`) with an isolated translation
+cache, saved pipeline history and some existing driver blobs. Keep
+both experiments off by default. Initial preparation took about five
+minutes for 2,334 pipelines with 3,262 shader misses. Another queue
+of 1,822 appeared during loading. The warm restart reused 3,268 shader
+lookups with zero misses and drained the startup queue in about 11
+seconds. That restart ended at account selection.
+
+The 496 to 526 second window sample measured 23.32 FPS, 19.55 FPS
+1% low, 42.71 ms median and 47.61 ms P99. Peak process RSS was
+7.06 GiB and device usage peaked at 6.38 GiB. The GPU averaged 97%
+busy. A graphics pipeline stall of 84 ms occurred during world entry.
+No pipeline wait was recorded in the stationary sample. The camera
+and draw count varied from the earlier control. Windows remained
+bright and the host reported eight dropped indirect executions per
+frame. This is a single short sample below the 30 FPS target.
+
+The local main branch contains the Vodka integration. The upstream
+repository is unchanged. Local logs, captures and frame data are under
+`/mnt/D/bittersweet-test-results/vodka/benchmark/` in `grid64-clean`,
+`scatter64b`, `packed64`, `guard64b` and `guard64warm`. Keep the
+live save folder `plane-off/data` separate from those test copies.

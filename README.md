@@ -1,7 +1,7 @@
 # bittersweet
 
 An experimental Linux/Proton compatibility layer for Xbox Series X|S titles,
-with a new [Vodka-based runtime](docs/vodka.md) on the local `vodka` branch.
+with a new [Vodka-based runtime](docs/vodka.md) on the local `main` branch.
 Bittersweet still handles Linux setup, Proton, configuration and launching.
 The runtime translates console graphics to D3D12 and VKD3D-Proton translates
 D3D12 to Vulkan. No game files are included.
@@ -18,9 +18,9 @@ driver. AMD testing uses RADV. Cross-compilation uses
 Keep your game files outside this repository.
 
 ```bash
-# From the existing local checkout with the vodka branch
+# Use the local checkout containing the Vodka runtime
 cd /mnt/D/bittersweet
-git switch vodka
+git switch main
 cargo install --locked cargo-xwin
 cargo xwin build --target x86_64-pc-windows-msvc \
   -p victory --release --locked -j2

@@ -197,3 +197,40 @@ With async off and default lighting, a 15-second stationary bedroom
 sample (80–95 seconds in frames.csv) measured 19.07 FPS, 13.36 FPS
 1% low and 57.93 ms P99. The diagnostic run had a different camera
 angle and draw count. Do not infer a speedup from this comparison.
+
+### RX 5700 performance follow-up
+
+The Key Lento bedroom recording averaged 96.4% device busy across eight
+two-second samples, with zero mean pipeline wait in the measured interval.
+The CPU trace showed about 7,009 mesh batch recordings per second.
+Ordinary builds now omit shared atomic updates used only by the mesh
+statistics report. Diagnostic builds print those totals with the FPS
+report. GPU commands, barriers and frame CSV counters are unchanged.
+
+The Wine build precompiles 12 more DXIL shaders for the existing non-RT,
+non-hybrid probe options from Legacy
+[437b3c7](https://github.com/cgz12345/vodka-legacy/commit/437b3c7163bce970e115edd39ec970958bee0fa0)
+and [984b886](https://github.com/cgz12345/vodka-legacy/commit/984b886a82bdc27ff72fc678d35bb697c55002a2).
+All eleven original shaders matched the prior bytecode. The extra shaders
+passed root signature checks and separate offline SPIR-V validation.
+Runtime speed and appearance with the new options are unverified.
+
+For a future controlled comparison, keep async compute off, ambient
+lighting on and the default 12 occlusion samples. Change only
+`VICTORY_AMBIENT_PROBE_GRID` from 80 to 64. This changes the diffuse
+gather from 3,600 to 2,304 probes per dispatch, a 36% reduction. Check
+edges, light leakage and moving shadows. A width of 48 is more aggressive.
+Test `VICTORY_AMBIENT_FAST_RESOLVE=1` separately for depth reuse. Leave
+`VICTORY_AMBIENT_AO_TAPS` unset unless explicitly evaluating the 8 or 6
+sample variants. Custom hold, floor or coherent gather settings can still
+require runtime compilation. Legacy's [software renderer measurements](https://github.com/cgz12345/vodka-legacy/blob/89e7e3bd9da594239dbc4f1847b14e68c8edd8ed/docs/frame-pipeline-benchmark.md)
+do not predict Navi 10 frame rates.
+
+Other approaches reviewed include [LumeGX 1.0.8](https://github.com/gabztoo/LumeGX-RDNA1/tree/d9b9e5e787613f529fd77745aad0505a9972d2c5).
+Its alternating mesh record buffers and 128-command batches use a
+different allocation layout. Copying that limit would exceed this
+engine's 64-bit slot masks. The existing memory manager already tracks
+sustained waits close to the local budget. [Vodka RDNA shader replay](https://github.com/VGLALALA/vodka-rdna/commit/4e8aece66f123058644e9f98e3519a21d65f2b95)
+shares stored shaders, which the current replay path already does.
+Retaining more pipelines as in Tequila would add memory pressure on
+this 16 GiB system.

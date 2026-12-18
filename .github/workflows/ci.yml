@@ -17,16 +17,25 @@ env:
 
 jobs:
   check:
-    runs-on: windows-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      # The version and components pinned in rust-toolchain.toml.
-      - run: rustup toolchain install
+      - name: Install the pinned native toolchain
+        run: |
+          channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
+          echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
-      - name: Clippy, runtime
+      - name: Formatting
+        run: cargo fmt --all -- --check
+      - name: Linux setup and frame statistics
+        run: |
+          bash tests/setup-ge.sh
+          python3 -B -m unittest discover -s tests
+      - name: Clippy, default features
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Clippy, runtime diagnostics build
+      - name: Clippy, all features
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Includes xtask's repository_passes_policy, the asset-policy check.
       - name: Tests

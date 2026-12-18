@@ -86,6 +86,24 @@ compute. The runtime checks mesh shader support automatically.
 [Configuration and troubleshooting](docs/GUIDE.md) covers memory settings,
 logs and pipeline preparation.
 
+## Run the Linux checks
+
+GitHub Actions runs these checks on Ubuntu for pull requests and pushes to
+`main`. Run them from the repository root with the pinned Rust toolchain.
+The setup test uses local Proton fixtures. No game files or GPU are required.
+
+```bash
+cargo fmt --all -- --check
+bash tests/setup-ge.sh
+python3 -B -m unittest discover -s tests
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+These checks cover the Linux host and portable runtime code, including shader
+translation. They do not build the Windows executable or verify rendering under Proton.
+
 ## Further reading
 
 - [Hardware, measured performance and known issues](docs/STATUS.md)

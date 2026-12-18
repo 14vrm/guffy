@@ -6,8 +6,8 @@ Bittersweet still handles Linux setup, Proton, configuration and launching.
 The runtime translates console graphics to D3D12 and VKD3D-Proton translates
 D3D12 to Vulkan. No game files are included.
 
-**RX 5700 testing reached a 3D Prologue scene. The first capture has a dark
-foreground. Sustained gameplay and rendering quality remain unverified.** See [validation notes](docs/vodka.md).
+**RX 5700 testing reached the end of the first mission and reloaded a
+Key Lento save. Interior exposure, reflections and frame pacing remain open.** See [validation notes](docs/vodka.md).
 
 ## Build and run on Linux
 
@@ -23,7 +23,7 @@ cd /mnt/D/bittersweet
 git switch vodka
 cargo install --locked cargo-xwin
 cargo xwin build --target x86_64-pc-windows-msvc \
-  -p victory --release --features diagnostics --locked -j2
+  -p victory --release --locked -j2
 ```
 
 Prepare Proton and the host environment. Replace the Proton path with your

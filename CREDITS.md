@@ -10,6 +10,8 @@ repository and pull request number are named there too.
 
 ## Vodka branch
 
+The streaming pool change uses the diagnosis in [Vodka issue 2950](https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730) with Bittersweet’s call redirection helper.
+
 The runtime derives from [Vodka](https://github.com/skuza-oss/vodka)
 and [Vodka Legacy](https://github.com/cgz12345/vodka-legacy), GPL-3.0-or-later.
 See [revisions and PRs](docs/vodka.md), [Legacy contributor credits](https://github.com/cgz12345/vodka-legacy/blob/89e7e3bd9da594239dbc4f1847b14e68c8edd8ed/README.md#license--credits)

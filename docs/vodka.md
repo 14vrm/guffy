@@ -47,7 +47,7 @@ and presentation. The runtime queries D3D12 options on that device.
 
 Use RADV, GE-Proton11-19 x86_64 with VKD3D-Proton 3.2, Series S and
 a 1080p display. Start with asynchronous compute off, lazy graphics and
-compute pipelines, VSync off for measurements and no frame generation.
+eager compute pipelines, VSync off for measurements and no frame generation.
 Leave pipeline workers automatic. The one-worker diagnostic run has long
 cold compilation times. FSR Balanced and exact internal resolution have
 not been confirmed. Setup selects structured loop exits and joined control
@@ -85,7 +85,7 @@ terrain, faces, lighting, shadows, water or steady-state performance.
 
 Use separate test prefixes and save copies. Measure cold and warm caches
 separately. Record the same save, route, weather, camera and output size
-twice per setting, then toggle VICTORY_ASYNC_COMPUTE and repeat. Use
+twice per setting, where safe. Leave async compute off on Navi 10 after the GPU reset below. Use
 VICTORY_BENCH_CSV with a writable Wine path, record presented frame
 intervals excluding loading and generated frames, and report total frames
 over elapsed time, median, p95, p99, maximum and reciprocal mean of the
@@ -128,3 +128,72 @@ check visual correctness. The clean release, isolated host launch
 environment, 62 selected Windows GPU tests and the Windows cache CLI
 parser test passed. Native workspace tests recorded 664 passes and 10
 ignored tests. Clippy completed with warnings.
+
+### First mission and Key Lento follow-up
+
+The plane mission hit a breakpoint in the streaming pool exhaustion path.
+The guarded constructor redirect checks the game build and call target,
+limits growth to 32 MiB extra and preserves assertions. Series S went from
+three slots to nine (+230,976 bytes). Set `VICTORY_STREAMING_POOL_GROWTH=0`
+to diagnose with the original capacity. The player subsequently completed
+the mission and landed the Dodo. A copy of the final save directory with
+two game slots loaded at the house. This does not establish recovery of
+the earlier failed save or identify which slot auto-load chose.
+
+Use a regular release for timing. Refresh setup after updating the
+planner. On Navi 10 it sets `VICTORY_LAZY_COMPUTE=0` to move compute
+compilation into loading. Incomplete caches can still cause a long wait.
+The mission session waited 282 seconds at the pipeline gate. A subsequent
+warm house load waited 2.76 seconds there. These times exclude other
+startup work. A restart still creates pipeline objects.
+
+| 3D sample including menus and cinematics | Mean FPS | 1% low | Median ms | P99 ms | Worst ms | Mean PSO wait ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Earlier release, 30m36s until crash | 21.91 | 2.97 | 40.01 | 74.01 | 20059 | 12.45 |
+| Mission retry, first hour | 13.24 | 3.80 | 80.23 | 130.37 | 12714 | 0.63 |
+
+Full logs contained 302 and 3 compute stalls respectively, plus 70 and
+55 no-depth graphics stalls. The sessions differed in duration, scenes,
+window changes and cache state. Average performance fell despite fewer
+pipeline waits. These runs cannot isolate a single cause.
+
+| Retry minute from launch | RSS GiB | Device VRAM GiB | Available RAM GiB | Free swap GiB |
+| --- | ---: | ---: | ---: | ---: |
+| 10 | 4.21 | 6.44 | 4.55 | 1.72 |
+| 30 | 3.77 | 5.86 | 4.04 | 0.81 |
+| 60 | 4.07 | 6.15 | 3.04 | 0.83 |
+| 70 | 4.14 | 6.21 | 3.11 | 0.55 |
+
+Device samples include the desktop. Driver-reported local usage peaked
+at 9.46 GiB during the first hour, above physical capacity. Host memory
+pressure remains a concern. Monitoring has a gap near the start of play.
+
+### Non-RT lighting on Wine
+
+During the mission the fallback failed initialization with 0x80004005.
+Radiance and diffuse counters stayed at zero. The Windows build now
+compiles eleven default ambient compute variants with DXC. Wine uses
+embedded DXIL when the pass, entry point and tuning match. Custom shader
+constants may still require the failing runtime compiler. Three GPU tests
+passed under Proton. Check for `ready=true` and continuing nonzero
+radiance and diffuse counters during gameplay. Some render views were
+unavailable at startup.
+
+Reloading separate copies of the same two-slot save at 1920×1080
+reproduced a black silhouette and colored glare with a diagnostic
+`VICTORY_AMBIENT=0 VICTORY_AMBIENT_SPECULAR=0` override. With defaults
+the character, walls and floor were visible. Windows were still bright.
+The reflection stand-in lacks scene depth. The barn and post-flight
+reflections need a repeat test. Some indirect executions were dropped
+even with the pipeline queue empty. Their visual impact remains unknown.
+
+Keep `VICTORY_ASYNC_COMPUTE=0` on this RX 5700. The async-on trial
+logged an AMDGPU page fault on the game's vkd3d_queue thread at
+19:23:57 local time. The GPU reset succeeded at 19:24:03 but the display
+connection was lost. No valid async-on comparison was possible. The
+faulting resource and cause are unknown. Avoid repeating on a live desktop.
+
+With async off and default lighting, a 15-second stationary bedroom
+sample (80–95 seconds in frames.csv) measured 19.07 FPS, 13.36 FPS
+1% low and 57.93 ms P99. The diagnostic run had a different camera
+angle and draw count. Do not infer a speedup from this comparison.

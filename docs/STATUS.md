@@ -1,6 +1,6 @@
 # Linux status and roadmap
 
-On 2026-12-18 the Vodka port reached the 3D Prologue and drained the shader queue on RX 5700 with GE-Proton11-19. See [test coverage and limits](vodka.md).
+On 2026-12-18 the Vodka port reached the end of the first mission and loaded a copy of the subsequent save on RX 5700 with GE-Proton11-19. See [test coverage and limits](vodka.md).
 
 ## Historical Bittersweet implementation before the Vodka port
 

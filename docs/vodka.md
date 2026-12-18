@@ -315,6 +315,24 @@ and draw count varied from the earlier control. Windows remained
 bright and the host reported eight dropped indirect executions per
 frame. This is a single short sample below the 30 FPS target.
 
+### RX 5700 queue and wave size experiments
+
+Two more 30-second window samples used the same starting save, 1280×720
+rendering, 1920×1080 output and a 64×36 lighting grid. Frame generation
+and runtime async compute stayed off. Each row is a single run.
+
+| Per-process RADV setting | FPS | 1% low FPS | P99 ms | Graphics engine ms/frame |
+| --- | ---: | ---: | ---: | ---: |
+| `RADV_PERFTEST=cswave32,gewave32` | 22.95 | 20.53 | 47.58 | 38.09 |
+| `RADV_EXPERIMENTAL=transfer_queue` | 22.60 | 18.67 | 48.66 | 40.58 |
+
+Linux DRM process counters showed 4.45 ms/frame on the compute engine
+in the wave-size trial. With the transfer queue exposed, DMA accounted
+for 4.05 ms/frame and compute fell to 0.002 ms/frame. Engines can overlap,
+so these times cannot be added to predict frame time. Graphics alone
+exceeded the 33.33 ms budget in both runs. Neither setting improved
+average FPS over the earlier window sample. Both remain unset by default.
+
 ### Descriptor lookup and repeat visits to Key Lento
 
 The translator now builds a per-program index on the first descriptor
@@ -347,6 +365,24 @@ The medium trials requested medium sun, local and grass shadows, global
 illumination, mirrors, reflections, tessellation and volumetrics. Those
 settings are experimental. Camera and draw counts varied, especially
 in the adjoining-room view. Neither experiment justified a default change.
+
+#### SATA SSD and DirectStorage workers
+
+The adjoining-room repeat used four workers. A second run with
+`VICTORY_DSTORAGE_WORKERS=1` averaged 19.49 FPS with a 16.41 FPS 1% low
+and 56.63 ms P99. All 584 frames in the 30-second sample reported zero
+pipeline wait. GPU utilization averaged 98.6% across 16 readings from
+part of that interval after a monitor interruption. The room darkened
+during the run. Lighting and draw counts varied between samples.
+
+The first log report above 1,000 draws per frame appeared roughly
+32 seconds after render phase completion with one worker and 27 with four.
+This is a rough loading indicator from periodic reports. A single pair
+cannot establish a loading penalty. The workers also decompress data,
+and the runtime clamps explicit counts to 1–64. These results give no
+reason to override the automatic worker count on this SSD.
+
+#### Pipeline waits on entry
 
 On first entry with the medium settings, six waits across four pipeline
 keys coincided with a 497 ms frame. Worker waits overlap and cannot be

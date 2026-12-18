@@ -221,6 +221,15 @@ pub(super) fn unseen_old(
     res: &Resources,
     gone: &[bool],
 ) -> HashSet<Value> {
+    // Applying every join substitution for every guard is expensive on
+    // large shaders. Decline the entire optimization for complex programs.
+    if p.blocks.len() > 128
+        || st.phi_masks.len() > 32
+        || p.blocks.iter().map(|b| b.insts.len()).sum::<usize>() > 4096
+        || !st.guards.iter().flatten().any(Option::is_some)
+    {
+        return HashSet::new();
+    }
     let (looped, comp) = in_loops(p);
     let mut rpo = vec![usize::MAX; p.blocks.len()];
     for (n, b) in crate::ir::reverse_postorder(&p.blocks)
@@ -349,6 +358,9 @@ pub(super) fn unseen_old(
     // replaced by their functions, is that function. By induction over the joins as they run,
     // each join of the set then holds its function at all times, so it can be replaced by
     // it anywhere (the light loop's EXEC, restored to the mask saved before the loop).
+    if by_guard.is_empty() || by_guard.len() > 128 {
+        return HashSet::new();
+    }
     let equiv: Vec<(Bool, Bool)>;
     {
         let mut keys: Vec<Value> = st.phi_masks.keys().copied().collect();
@@ -402,6 +414,9 @@ pub(super) fn unseen_old(
     };
     let mut out = HashSet::new();
     for (g0, cands) in by_guard {
+        if bools.overflowed() {
+            return HashSet::new();
+        }
         let g = subst(&mut bools, g0);
         let stable = is_stable(g, &bools);
         let atoms_at: Vec<usize> = bools

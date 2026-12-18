@@ -93,3 +93,38 @@ slowest 1% and 0.1%. Sample RSS, available RAM, swap, GPU busy and device
 VRAM every two seconds. Device VRAM includes other clients. Compare
 five-minute windows over 30–60 minutes and inspect logs for shader stalls,
 allocation failures and device loss. Keep captures and logs outside Git.
+
+### RX 5700 diagnostic run on 2026-12-18
+
+The intermediate c0ba125 build used one pipeline worker, 2048 MiB texture
+and commit settings, structured exits, joined edges and shader dumps.
+Initial pipeline preparation lasted 1,424,394 ms. A subsequent 3D batch
+was still compiling at the first world capture. Sky and buildings were
+visible above a black foreground. At 14:22:55 UTC the log showed zero
+compiling and zero waiting. At 14:26:43 UTC it reported 4,250 made and
+1,338 loaded with the queue still empty. The following capture shows
+the Prologue pause menu at 1920×1080. It cannot establish whether the
+foreground recovered.
+
+| Minute from launch | Main process RSS (GiB) | Total device VRAM (GiB) | World FPS reported by runtime |
+|---|---:|---:|---:|
+| 10 | 3.21 | 2.71 | loading |
+| 26 | 4.48 | 5.19 | 18.4 |
+| 30 | 5.27 | 5.93 | 28.2 |
+| 32 | 5.79 | 6.77 | 15.4 |
+| 35 | 5.78 | 6.46 | 17.9 |
+| 36 | 5.80 | 6.16 | 22.2 |
+
+The window was resized during the run. Diagnostics and a concurrent
+release build affected the session. These samples cannot establish
+fixed-resolution performance, memory stability, frame-time percentiles
+or a comparison with the earlier engine. The baseline RSS sampler
+missed the process name. The later 515263b clean release includes changes
+to cache identity and mip retention that were absent from this run.
+
+All 4,339 captured SPIR-V modules passed spirv-val for Vulkan 1.4 with
+scalar block layout supported by this RADV device. Validation does not
+check visual correctness. The clean release, isolated host launch
+environment, 62 selected Windows GPU tests and the Windows cache CLI
+parser test passed. Native workspace tests recorded 664 passes and 10
+ignored tests. Clippy completed with warnings.

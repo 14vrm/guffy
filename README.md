@@ -6,8 +6,8 @@ Bittersweet still handles Linux setup, Proton, configuration and launching.
 The runtime translates console graphics to D3D12 and VKD3D-Proton translates
 D3D12 to Vulkan. No game files are included.
 
-**RX 5700 testing has reached world shader compilation. Interactive gameplay
-and rendering quality are unverified.** See [validation notes](docs/vodka.md).
+**RX 5700 testing reached a 3D Prologue scene. The first capture has a dark
+foreground. Sustained gameplay and rendering quality remain unverified.** See [validation notes](docs/vodka.md).
 
 ## Build and run on Linux
 

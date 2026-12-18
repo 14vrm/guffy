@@ -402,17 +402,17 @@ fn replacements() {
         std::fs::create_dir_all(&target).expect("create NVIDIA shader variant");
         let path = source.join(format!("{name}.hlsl"));
         let to = target.join(format!("{name}.dxil"));
-        if modified(&to).is_none_or(|made| Some(made) < modified(&path) || Some(made) < include) {
-            if let Err(e) = compile(
+        if modified(&to).is_none_or(|made| Some(made) < modified(&path) || Some(made) < include)
+            && let Err(e) = compile(
                 compiler.get_or_insert_with(dxc),
                 &path,
                 &to,
                 "cs_6_6",
                 false,
                 true,
-            ) {
-                failed.push(e);
-            }
+            )
+        {
+            failed.push(e);
         }
     }
     assert!(

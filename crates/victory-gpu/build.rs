@@ -159,7 +159,8 @@ fn sources() -> PathBuf {
     let patches = repo.join("target/vodka-inputs/patches");
     let root = repo.join("target").join("ffx-fg-v2.4.0");
     println!("cargo:rerun-if-changed={}", patches.display());
-    for name in ["VICTORY_FFX_DIR"] {
+    {
+        let name = "VICTORY_FFX_DIR";
         println!("cargo:rerun-if-env-changed={name}");
     }
     let given = std::env::var_os("VICTORY_FFX_DIR")

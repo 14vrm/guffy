@@ -138,7 +138,7 @@ pub fn worker_thread_id() -> Option<u32> {
     unsafe extern "system" {
         fn GetThreadId(thread: RawHandle) -> u32;
     }
-    let worker = ACTIVE_TX.get()?.worker.0.as_ref()?;
+    let worker = ACTIVE_TX.get()?._worker.0.as_ref()?;
     // SAFETY: the global queue owns the live handle for the process lifetime.
     Some(unsafe { GetThreadId(worker.as_raw_handle()) })
 }
@@ -166,7 +166,7 @@ struct Queue {
     dropped: Arc<AtomicU64>,
     submitted: AtomicU64,
     written: Arc<AtomicU64>,
-    worker: ShutdownGuard,
+    _worker: ShutdownGuard,
 }
 
 struct ShutdownGuard(Option<JoinHandle<()>>);
@@ -196,7 +196,7 @@ impl Queue {
             dropped,
             submitted: AtomicU64::new(0),
             written,
-            worker: ShutdownGuard(Some(worker)),
+            _worker: ShutdownGuard(Some(worker)),
         })
     }
 

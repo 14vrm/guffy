@@ -793,6 +793,7 @@ fn cap_probe(number: u32) -> Option<Vec<u8>> {
     Some(name)
 }
 
+#[cfg(any(test, windows))]
 fn cap_number(probe: &[u8]) -> Option<u8> {
     let [source] = *probe.strip_prefix(CAP_PROBE)? else {
         return None;
@@ -967,7 +968,7 @@ fn live_base(
             .getlocal(2)
             .getlex(marker)
             .strictequals()
-            .not()
+            .logical_not()
             .bitand();
     }
     code = code.convert_b().setproperty(visible).returnvoid();
@@ -1155,7 +1156,7 @@ pub(crate) fn with_alternates(
             let first = exported
                 .iter()
                 .find(|look| look.numbers & (1 << number) != 0)
-                .map_or(None, |look| look.style);
+                .and_then(|look| look.style);
             let class = |style: Option<Style>| {
                 let has = exported
                     .iter()

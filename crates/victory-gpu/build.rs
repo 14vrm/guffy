@@ -17,6 +17,7 @@ fn main() {
     }
     inputs::ensure();
     passes();
+    ambient_passes();
     let mut build = cc::Build::new();
     build
         .cpp(true)
@@ -355,4 +356,66 @@ fn compile(
         ));
     }
     Ok(())
+}
+
+/// Wine's D3DCompile can fail to supply the embedded root signature.
+/// Compile the default non-RT passes with the same DXC as frame interpolation.
+fn ambient_passes() {
+    const SOURCE: &str = "src/ambient.hlsl";
+    println!("cargo:rerun-if-changed={SOURCE}");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let compiler = dxc();
+    let mut code = String::from(
+        "fn ambient_dxil(part: &str, entry: &[u8]) -> Option<&'static [u8]> { match (part, entry) {\n",
+    );
+    for (index, (part, entry)) in [
+        ("KEEP", "keep"),
+        ("KEEP", "mean"),
+        ("PLACE", "place"),
+        ("GATHER", "gather"),
+        ("RAISE", "raise"),
+        ("RAISE", "raise_without_depth"),
+        ("AIR", "clear_air"),
+        ("AIR\n#define AIR_ROOM", "clear_air"),
+        ("REFLECT", "reflect_light"),
+        ("BOUND", "bound_light"),
+        ("BOUND\n#define BOUND_SKY", "bound_light"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let file = format!("ambient-{index}.dxil");
+        let mut cmd = Command::new(&compiler);
+        cmd.args([
+            "-T",
+            "cs_6_0",
+            "-HV",
+            "2018",
+            "-E",
+            entry,
+            "-D",
+            "HOLD=0.45",
+            "-D",
+            "FLOOR=0.15",
+        ]);
+        for define in part.split("\n#define ") {
+            cmd.args(["-D", define]);
+        }
+        let result = cmd
+            .arg("-Fo")
+            .arg(out.join(&file))
+            .arg(SOURCE)
+            .output()
+            .expect("launch DXC for ambient passes");
+        assert!(
+            result.status.success(),
+            "ambient {entry}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        code.push_str(&format!(
+            "({part:?}, b{entry:?}) => Some(include_bytes!({file:?})),\n"
+        ));
+    }
+    code.push_str("_ => None, } }\n");
+    std::fs::write(out.join("ambient_passes.rs"), code).unwrap();
 }

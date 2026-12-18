@@ -52,6 +52,7 @@ impl Fields {
             AddressU: D3D12_TEXTURE_ADDRESS_MODE(self.address[0] as i32),
             AddressV: D3D12_TEXTURE_ADDRESS_MODE(self.address[1] as i32),
             AddressW: D3D12_TEXTURE_ADDRESS_MODE(self.address[2] as i32),
+            // Tequila 94e3ef8: leave VICTORY_MIP_BIAS to the shared host policy.
             MipLODBias: self.bias,
             MaxAnisotropy: if aniso {
                 self.anisotropy.clamp(1, 16)
@@ -71,10 +72,37 @@ impl Fields {
     }
 }
 
-/// The console's sampler description (27 words): flags, magnification,
-/// minification, mip and depth filters, filter mode, three address modes,
-/// minimum and maximum LOD, LOD bias, secondary bias, anisotropy, its bias
-/// and threshold, comparison, border color, then tuning words.
+/// `VICTORY_SECONDARY_MIP_BIAS`: include the console's secondary sampler LOD bias
+/// (word 12) when building host samplers. Defaults on; `0` / `off` disables it
+/// for matched visual comparisons.
+fn secondary_bias_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static LEGACY_ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    crate::perf_flags::env_bool(&ON, "VICTORY_SECONDARY_MIP_BIAS", "secondary sampler mip bias")
+        && crate::perf_flags::env_bool(&LEGACY_ON, "VICTORY_SECONDARY_LOD_BIAS", "legacy secondary sampler mip bias")
+}
+
+/// Secondary bias is signed 1.4. Combine the title fields before the
+/// shared host policy runs, preserving a lone primary (including -0).
+fn level_bias(primary: f32, secondary: f32, use_secondary: bool) -> f32 {
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let primary = finite(primary);
+    let secondary = if use_secondary {
+        finite(secondary).clamp(-2.0, 31.0 / 16.0)
+    } else {
+        0.0
+    };
+    let sum = if secondary == 0.0 { primary } else { primary + secondary };
+    sum.clamp(D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX)
+}
+
+/// Used by the legacy peer mip policy to avoid adding a second auto bias.
+pub(crate) fn secondary_lod_present(words: &[u32; 27]) -> bool {
+    let secondary = f32::from_bits(words[12]);
+    secondary_bias_enabled() && secondary.is_finite() && secondary != 0.0
+}
+
+/// The console's 27-word sampler description.
 pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
     let f = |i: usize| f32::from_bits(words[i]);
     Fields {
@@ -85,7 +113,7 @@ pub(crate) fn console(words: &[u32; 27]) -> D3D12_SAMPLER_DESC {
         address: [words[6], words[7], words[8]],
         min_lod: f(9),
         max_lod: f(10),
-        bias: f(11),
+        bias: level_bias(f(11), f(12), secondary_bias_enabled()),
         anisotropy: words[13],
         compare: words[16],
         border: [f(17), f(18), f(19), f(20)],
@@ -98,22 +126,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn console_descriptions_decode() {
-        let mut w = [0u32; 27];
-        w[1] = 1; // bilinear magnification
-        w[2] = 0; // point minification
-        w[3] = 2; // linear mips
-        w[6..9].copy_from_slice(&[3, 3, 3]);
-        w[10] = 1000.0f32.to_bits();
-        let d = console(&w);
-        assert_eq!(d.Filter.0, 0x5, "min point, mag and mip linear");
-        assert_eq!(d.AddressW, D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
-        assert_eq!(d.MaxLOD, 1000.0);
-        // A less-or-equal test makes a comparison sampler; never does not.
-        w[16] = 4;
-        assert_eq!(console(&w).Filter.0, 0x85);
-        assert_eq!(console(&w).ComparisonFunc, D3D12_COMPARISON_FUNC_LESS_EQUAL);
-        w[16] = 1;
-        assert_eq!(console(&w).Filter.0, 0x5);
+    fn combine_bias_words_before_host_policy() {
+        let mut words = [0; 27];
+        for (primary, secondary, expected) in [
+            (0.0f32, -1.5f32, -1.5f32),
+            (-0.25, -2.0, -2.25),
+            (-0.0, -0.0, -0.0),
+            (1.0, 31.0 / 16.0, 2.9375),
+            (1.0, 3.0, 2.9375),
+            (f32::NAN, -4.0, -2.0),
+            (0.5, f32::INFINITY, 0.5),
+            (f32::NEG_INFINITY, f32::NAN, 0.0),
+            (15.0, 1.0, D3D12_MIP_LOD_BIAS_MAX),
+            (-15.0, -2.0, D3D12_MIP_LOD_BIAS_MIN),
+            (f32::MAX, 0.0, D3D12_MIP_LOD_BIAS_MAX),
+        ] {
+            words[11] = primary.to_bits();
+            words[12] = secondary.to_bits();
+            assert_eq!(console(&words).MipLODBias.to_bits(), expected.to_bits());
+        }
+    }
+
+    #[test]
+    fn disabled_secondary_bias_ignores_word_12_and_preserves_primary() {
+        assert_eq!(level_bias(0.0, -1.5, false).to_bits(), 0.0f32.to_bits());
+        assert_eq!(level_bias(-0.0, -1.5, false).to_bits(), (-0.0f32).to_bits());
+        assert_eq!(level_bias(-0.25, -2.0, false).to_bits(), (-0.25f32).to_bits());
+        assert_eq!(level_bias(f32::NAN, -2.0, false).to_bits(), 0.0f32.to_bits());
+    }
+
+    #[test]
+    fn console_passes_title_bias_to_the_shared_policy_unchanged() {
+        let mut words = [0; 27];
+        words[10] = 8.0f32.to_bits();
+        for filters in [[1, 1, 2], [3, 3, 2], [0, 0, 1], [1, 1, 0]] {
+            words[1..=3].copy_from_slice(&filters);
+            for bias in [-1.5f32, -0.0, 0.5] {
+                words[11] = bias.to_bits();
+                assert_eq!(console(&words).MipLODBias.to_bits(), words[11]);
+            }
+        }
     }
 }

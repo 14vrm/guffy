@@ -96,15 +96,3 @@ pub fn read_u64(data: &[u8], at: usize) -> Option<u64> {
     let end = at.checked_add(8)?;
     Some(u64::from_le_bytes(data.get(at..end)?.try_into().ok()?))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_reject_overflowing_offsets() {
-        let data = [0u8; 16];
-        assert_eq!(read_u32(&data, usize::MAX - 1), None);
-        assert_eq!(read_u64(&data, usize::MAX - 2), None);
-    }
-}

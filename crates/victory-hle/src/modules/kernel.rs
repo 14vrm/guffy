@@ -9,6 +9,7 @@
 
 use std::ffi::{CStr, c_void};
 
+use crate::modules::files::host;
 use crate::{HleModule, HostPolicy, hle_export, registry, runtime};
 
 /// `GetModuleHandleW(NULL)` must return the title's image, not our exe;
@@ -155,13 +156,15 @@ pub extern "system" fn GetProcAddress(module: *mut c_void, name: *const u8) -> *
     let Some(m) = registry().iter().find(|m| handle(m) == module) else {
         return host_override(module, name).unwrap_or_else(|| host::get_proc_address(module, name));
     };
-    // Values below 0x10000 are ordinals; we export by name only.
+    // Values below 0x10000 are ordinals; we export by name only. A miss
+    // fails as the host's does, with the last error set.
     if (name as usize) < 0x1_0000 {
         tracing::warn!(
             module = m.name,
             ordinal = name as usize,
-            "GetProcAddress by ordinal"
+            "GetProcAddress: by ordinal, not supported"
         );
+        host::set_last_error(ERROR_PROC_NOT_FOUND);
         return std::ptr::null_mut();
     }
     // SAFETY: not an ordinal, so the title passes a NUL-terminated name.
@@ -170,6 +173,7 @@ pub extern "system" fn GetProcAddress(module: *mut c_void, name: *const u8) -> *
         Some(e) => e.address as *mut c_void,
         None => {
             tracing::warn!(module = m.name, %name, "GetProcAddress: not implemented");
+            host::set_last_error(ERROR_PROC_NOT_FOUND);
             std::ptr::null_mut()
         }
     }
@@ -211,61 +215,114 @@ pub extern "system" fn DisableThreadLibraryCalls(module: *mut c_void) -> i32 {
     host::disable_thread_library_calls(module)
 }
 
+fn title_log_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.trim_end().lines().flat_map(|line| line.split('\r'))
+}
+
+fn log_title_output(text: &str) {
+    // Keep one crash record, but give each line its own title prefix in the log.
+    host::note_title_output(text.trim());
+    for line in title_log_lines(text) {
+        tracing::info!(target: "title", "{line}");
+    }
+}
+
 /// Title debug output goes to our log (no debugger needs to be attached).
 pub extern "system" fn OutputDebugStringA(text: *const u8) {
     if !text.is_null() {
-        let text = narrow(text);
-        host::note_title_output(text.trim());
-        tracing::info!(target: "title", "{}", text.trim_end());
+        log_title_output(&narrow(text));
     }
 }
 
 /// See [`OutputDebugStringA`].
 pub extern "system" fn OutputDebugStringW(text: *const u16) {
     if !text.is_null() {
-        let text = wide(text);
-        host::note_title_output(text.trim());
-        tracing::info!(target: "title", "{}", text.trim_end());
+        log_title_output(&wide(text));
     }
 }
 
 /// The CRT's `exit`, through which the title's entry point returns: logs
 /// the code and the caller, then exits on the host.
 pub extern "C" fn exit(code: i32) -> ! {
-    tracing::warn!(code, from = %host::callers(), "title exits");
-    if code != 0 {
-        record_termination("exit", Some(code as u32));
-    }
+    tracing::info!(code, from = %host::callers(), "title: exits");
+    super::lifecycle::drain_saves();
+    super::gameinput::shutdown();
+    victory_gpu::pipeline::save_pipeline_cache();
+    victory_gpu::dlss::nr::clean_exit(code as u32);
     host::exit(code)
+}
+
+/// Saves compiled pipelines if the Windows console's default handler exits.
+pub fn save_pipelines_on_console_close() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+    }
+
+    extern "system" fn on_console_event(event: u32) -> i32 {
+        // CTRL_C_EVENT, CTRL_BREAK_EVENT, or CTRL_CLOSE_EVENT.
+        if event <= 2 {
+            super::xgamesave::flush_on_console_event();
+            victory_gpu::pipeline::save_pipeline_cache();
+        }
+        0
+    }
+
+    // SAFETY: the handler has the Win32 callback ABI and static lifetime.
+    unsafe { SetConsoleCtrlHandler(Some(on_console_event), 1) };
 }
 
 /// The CRT's `abort` (also reached from `terminate`): logged like [`exit`].
 pub extern "C" fn abort() -> ! {
-    record_termination("abort", None);
+    tracing::error!(from = %host::callers(), "title: aborts");
     host::abort()
 }
 
 /// The CRT's `terminate` and the STL's invalid-argument exit: logged, then
 /// the host's `abort`.
 pub extern "C" fn terminate() -> ! {
-    record_termination("terminate", None);
+    tracing::error!(from = %host::callers(), "title: calls terminate");
     host::abort()
 }
 
 /// See [`terminate`].
 pub extern "C" fn _invalid_parameter_noinfo_noreturn() -> ! {
-    record_termination("_invalid_parameter_noinfo_noreturn", None);
+    tracing::error!(from = %host::callers(), "title: passed an invalid parameter");
     host::abort()
 }
 
-/// An explicit termination can bypass the unhandled exception and panic hooks.
-fn record_termination(api: &str, code: Option<u32>) {
-    let callers = host::callers();
-    tracing::error!(api, ?code, from = %callers, "title process termination");
-    #[cfg(windows)]
-    victory_loader::log_crash(&format!(
-        "VIctory: title called {api}, exit code {code:?}, callers {callers}\n"
-    ));
+/// Logs where the host C runtime's `abort` was called from: an exit with
+/// code 3 that the title's own hooks above never see, from inside a host
+/// DLL the title passes through to (its C++ runtime terminating on an
+/// exception nothing catches, a library's own fatal check) or from ours.
+/// Under Proton the title vanished this way during its first load with
+/// nothing in any log. The handler returns, and the abort goes on.
+pub fn report_host_aborts() {
+    use windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace;
+    unsafe extern "C" {
+        fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+    }
+    extern "C" fn on_abort(_: i32) {
+        let mut frames = [std::ptr::null_mut(); 40];
+        // SAFETY: fills at most `frames.len()` return addresses.
+        let n = unsafe {
+            RtlCaptureStackBackTrace(0, frames.len() as u32, frames.as_mut_ptr(), std::ptr::null_mut())
+        };
+        let stack: Vec<_> = frames[..usize::from(n)]
+            .iter()
+            .map(|&f| victory_loader::locate(f as usize))
+            .collect();
+        let thread = std::thread::current();
+        victory_loader::log_crash(&format!(
+            "host abort (the process exits with code 3) on thread {:?} ({}): {}",
+            thread.id(),
+            thread.name().unwrap_or("unnamed"),
+            stack.join(" < ")
+        ));
+    }
+    const SIGABRT: i32 = 22;
+    // SAFETY: the C runtime's `signal` with a handler of the right type.
+    unsafe { signal(SIGABRT, on_abort) };
 }
 
 /// The title's unhandled-exception filter. Ours stands in front of it and
@@ -293,10 +350,11 @@ extern "system" fn report_unhandled(info: *const c_void) -> i32 {
 /// See [`exit`]; only the current process is logged.
 pub extern "system" fn TerminateProcess(process: *mut c_void, code: u32) -> i32 {
     if process as isize == -1 {
-        tracing::warn!(code, from = %host::callers(), "title terminates the process");
-        if code != 0 {
-            record_termination("TerminateProcess", Some(code));
-        }
+        tracing::info!(code, from = %host::callers(), "title: terminates the process");
+        super::lifecycle::drain_saves();
+        super::gameinput::shutdown();
+        victory_gpu::dlss::nr::clean_exit(code);
+        victory_core::logging::shutdown();
     }
     host::terminate_process(process, code)
 }
@@ -326,7 +384,7 @@ fn find_module(path: &str, load: bool) -> Option<*mut c_void> {
             Ok(None) => {}
             // Not the host: it would load the unpatched DLL from the title's folder.
             Err(error) => {
-                tracing::error!(dll = file, %error, "mapping a title DLL failed");
+                tracing::error!(dll = file, %error, "title DLL: mapping failed");
                 host::set_last_error(ERROR_MOD_NOT_FOUND);
                 return Some(std::ptr::null_mut());
             }
@@ -339,7 +397,7 @@ fn find_module(path: &str, load: bool) -> Option<*mut c_void> {
     let host_dll = HostPolicy::default().allows(&file);
     if !host_dll && let Some(m) = registry().iter().find(|m| m.serves(&file)) {
         if load {
-            tracing::info!(dll = file, "loaded as a pseudo module");
+            tracing::debug!(dll = file, "pseudo module: loaded");
         }
         return Some(handle(m));
     }
@@ -359,12 +417,142 @@ fn refuse(file: &str) {
     let file = file.to_ascii_lowercase();
     let mut refused = REFUSED.lock().unwrap_or_else(|e| e.into_inner());
     if !refused.contains(&file) {
-        tracing::warn!(dll = file, "a host DLL outside the host policy: refused");
+        tracing::warn!(dll = file, "host DLL: outside the host policy, refused");
         refused.push(file);
     }
 }
 
+/// The title's `main` arguments: the count and the vector the C runtime's
+/// `__argc` and `__argv` would hold in a process of the title's own.
+struct TitleArgs {
+    argc: usize,
+    argv: usize,
+}
+
+static TITLE_ARGS: std::sync::OnceLock<TitleArgs> = std::sync::OnceLock::new();
+
+/// The title's executable and the arguments given for it. Set once, before
+/// the title starts; without it the title reads ours from the host's C
+/// runtime, where its first argument is our subcommand (the title compares
+/// `argv[1]` alone with `-skipToIIS`, title+0x2216220).
+pub fn set_title_args(exe: &std::path::Path, args: &[String]) {
+    let strings: Vec<*mut std::ffi::c_char> = std::iter::once(exe.to_string_lossy().into_owned())
+        .chain(args.iter().cloned())
+        .filter_map(|arg| std::ffi::CString::new(arg).ok())
+        .map(std::ffi::CString::into_raw)
+        .collect();
+    let argc = Box::leak(Box::new(strings.len() as i32));
+    // The vector ends with a null pointer, as the C runtime's does.
+    let vector: &'static mut [*mut std::ffi::c_char] = Box::leak(
+        strings
+            .into_iter()
+            .chain(std::iter::once(std::ptr::null_mut()))
+            .collect(),
+    );
+    let argv = Box::leak(Box::new(vector.as_mut_ptr()));
+    let _ = TITLE_ARGS.set(TitleArgs {
+        argc: std::ptr::from_mut(argc) as usize,
+        argv: std::ptr::from_mut(argv) as usize,
+    });
+}
+
+/// `int* __p___argc()`: the address of the title's argument count.
+pub extern "C" fn __p___argc() -> *mut i32 {
+    match TITLE_ARGS.get() {
+        Some(args) => args.argc as *mut i32,
+        None => host!("ucrtbase.dll", "__p___argc": extern "C" fn() -> *mut i32)(),
+    }
+}
+
+/// `char*** __p___argv()`: the address of the title's argument vector.
+pub extern "C" fn __p___argv() -> *mut *mut *mut std::ffi::c_char {
+    match TITLE_ARGS.get() {
+        Some(args) => args.argv as *mut *mut *mut std::ffi::c_char,
+        None => {
+            host!("ucrtbase.dll", "__p___argv": extern "C" fn() -> *mut *mut *mut std::ffi::c_char)()
+        }
+    }
+}
+
+/// `_register_thread_local_exe_atexit_callback`, which the title's C runtime
+/// calls at its start with what runs the destructors of its executable's
+/// thread-local objects: taken here and not handed to the host's C runtime.
+/// That one keeps a single callback for the process and ends the process
+/// at a second (`terminate`), and the host program's own start-up may have
+/// registered one first (the build with the Tracy client does). The
+/// title's is not called: it would run at the title's return from `main`,
+/// where the process ends.
+pub extern "C" fn _register_thread_local_exe_atexit_callback(_callback: usize) {}
+
 const ERROR_MOD_NOT_FOUND: u32 = 126;
+const ERROR_PROC_NOT_FOUND: u32 = 127;
+
+/// Validates a BCP-47 locale override from `VICTORY_GAME_LANGUAGE` (e.g. `"es-MX"`,
+/// `"zh-CN"`, `"fr-FR"`). Returns `None` for empty / `"auto"` / `"default"` / `"system"`.
+fn parse_game_language(raw: Option<&str>) -> Option<String> {
+    let tag = raw?.trim();
+    if tag.is_empty()
+        || tag.eq_ignore_ascii_case("auto")
+        || tag.eq_ignore_ascii_case("default")
+        || tag.eq_ignore_ascii_case("system")
+    {
+        return None;
+    }
+    if tag.len() <= 32
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        Some(tag.replace('_', "-"))
+    } else {
+        tracing::warn!(value = tag, "VICTORY_GAME_LANGUAGE: invalid locale tag, ignoring");
+        None
+    }
+}
+
+/// Configured in-game language override from `VICTORY_GAME_LANGUAGE`, if any.
+pub(crate) fn game_language_override() -> Option<&'static str> {
+    static LANG: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    LANG.get_or_init(|| {
+        let parsed = parse_game_language(std::env::var("VICTORY_GAME_LANGUAGE").ok().as_deref());
+        if let Some(ref locale) = parsed {
+            tracing::info!(locale = %locale, "game language: overriding system locale (VICTORY_GAME_LANGUAGE)");
+        }
+        parsed
+    })
+    .as_deref()
+}
+
+/// Writes `locale` as NUL-terminated UTF-16 into `out[..cap]`, returning the
+/// number of UTF-16 code units written (including NUL) or `0` on insufficient buffer.
+fn write_locale_wide(locale: &str, out: *mut u16, cap: i32) -> i32 {
+    let wide: Vec<u16> = locale.encode_utf16().chain(Some(0)).collect();
+    if out.is_null() || cap <= 0 || (cap as usize) < wide.len() {
+        return 0;
+    }
+    // SAFETY: caller supplied `out` writable for `cap` UTF-16 code units.
+    unsafe {
+        std::ptr::copy_nonoverlapping(wide.as_ptr(), out, wide.len());
+    }
+    wide.len() as i32
+}
+
+/// `int GetUserDefaultLocaleName(LPWSTR lpLocaleName, int cchLocaleName)`:
+/// GTA VI calls this at startup (followed by `LocaleNameToLCID`) to choose its
+/// in-game text/subtitle language. Overrides with `VICTORY_GAME_LANGUAGE` when set.
+pub extern "system" fn GetUserDefaultLocaleName(out: *mut u16, cap: i32) -> i32 {
+    if let Some(locale) = game_language_override() {
+        let written = write_locale_wide(locale, out, cap);
+        if written == 0 {
+            host::set_last_error(ERROR_INSUFFICIENT_BUFFER);
+        }
+        return written;
+    }
+    host!(
+        "kernelbase.dll",
+        "GetUserDefaultLocaleName": extern "system" fn(*mut u16, i32) -> i32
+    )(out, cap)
+}
 
 pub(crate) fn module() -> HleModule {
     HleModule {
@@ -373,6 +561,7 @@ pub(crate) fn module() -> HleModule {
             "kernel32.dll",
             "kernelbase.dll",
             "api-ms-win-core-libraryloader-*",
+            "api-ms-win-core-localization-*",
             "api-ms-win-core-processthreads-*",
             "api-ms-win-core-debug-*",
             "api-ms-win-core-errorhandling-*",
@@ -383,6 +572,7 @@ pub(crate) fn module() -> HleModule {
             hle_export!(GetModuleHandleA),
             hle_export!(GetModuleFileNameW),
             hle_export!(GetModuleFileNameA),
+            hle_export!(GetUserDefaultLocaleName),
             hle_export!(LoadLibraryExA),
             hle_export!(LoadLibraryExW),
             hle_export!(LoadLibraryA),
@@ -398,6 +588,9 @@ pub(crate) fn module() -> HleModule {
             hle_export!(_invalid_parameter_noinfo_noreturn),
             hle_export!(TerminateProcess),
             hle_export!(SetUnhandledExceptionFilter),
+            hle_export!(__p___argc),
+            hle_export!(__p___argv),
+            hle_export!(_register_thread_local_exe_atexit_callback),
         ],
     }
 }
@@ -408,7 +601,6 @@ pub(crate) fn callers() -> String {
     host::callers()
 }
 
-#[cfg(windows)]
 mod host {
     use std::ffi::c_void;
 
@@ -543,161 +735,39 @@ mod host {
     }
 }
 
-#[cfg(not(windows))]
-mod host {
-    use std::ffi::c_void;
-
-    pub(super) fn get_module_handle_w(_: *const u16) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(super) fn get_module_handle_a(_: *const u8) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(super) fn load_library_ex_a(_: *const u8, _: *mut c_void, _: u32) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(super) fn get_module_file_name_w(_: *mut c_void, _: *mut u16, _: u32) -> u32 {
-        0
-    }
-
-    pub(super) fn get_module_file_name_a(_: *mut c_void, _: *mut u8, _: u32) -> u32 {
-        0
-    }
-
-    pub(super) fn set_last_error(_: u32) {}
-
-    pub(super) fn load_library_ex_w(_: *const u16, _: *mut c_void, _: u32) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(super) fn get_proc_address(_: *mut c_void, _: *const u8) -> *mut c_void {
-        std::ptr::null_mut()
-    }
-
-    pub(super) fn free_library(_: *mut c_void) -> i32 {
-        0
-    }
-
-    pub(super) fn disable_thread_library_calls(_: *mut c_void) -> i32 {
-        0
-    }
-
-    pub(super) fn exit(code: i32) -> ! {
-        std::process::exit(code)
-    }
-
-    pub(super) fn abort() -> ! {
-        std::process::abort()
-    }
-
-    pub(super) fn terminate_process(_: *mut c_void, code: u32) -> i32 {
-        std::process::exit(code as i32)
-    }
-
-    pub(super) fn set_unhandled_exception_filter(_: extern "system" fn(*const c_void) -> i32) {}
-
-    pub(super) fn report_unhandled(_: *const c_void) {}
-
-    pub(super) fn note_title_output(_: &str) {}
-
-    pub(super) fn callers() -> String {
-        String::new()
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{parse_game_language, title_log_lines, write_locale_wide};
 
     #[test]
-    fn title_images_report_their_original_path() {
-        let base = 0x7000_0000_0000;
-        runtime::set_image_path(base, std::path::Path::new(r"C:\title\game.exe"));
-        let module = base as *mut c_void;
-        let mut buf = [0xFFFFu16; 32];
-        let n = GetModuleFileNameW(module, buf.as_mut_ptr(), buf.len() as u32);
+    fn title_log_separates_loader_like_continuations() {
+        let text = "title output\r\nFailed to load library\n  details\rnext\r\n";
         assert_eq!(
-            String::from_utf16_lossy(&buf[..n as usize]),
-            r"C:\title\game.exe"
-        );
-        assert_eq!(buf[n as usize], 0);
-
-        // Too small: truncated, NUL-terminated, the buffer size returned.
-        let mut small = [0u8; 4];
-        assert_eq!(GetModuleFileNameA(module, small.as_mut_ptr(), 4), 4);
-        assert_eq!(&small, &[b'C', b':', b'\\', 0]);
-    }
-
-    fn w(text: &str) -> Vec<u16> {
-        text.encode_utf16().chain(Some(0)).collect()
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn host_lookups_by_name_get_our_overrides() {
-        let kernel32 = GetModuleHandleW(w("kernel32.dll").as_ptr());
-        assert!(!kernel32.is_null());
-        let ours = crate::registry::lookup("kernel32.dll", "CreateFileW").unwrap();
-        assert_eq!(
-            GetProcAddress(kernel32, c"CreateFileW".as_ptr().cast()) as usize,
-            ours
-        );
-        // A plain name stays the host's.
-        let host = host::get_proc_address(kernel32, c"GetTickCount".as_ptr().cast());
-        assert!(!host.is_null());
-        assert_eq!(
-            GetProcAddress(kernel32, c"GetTickCount".as_ptr().cast()),
-            host
-        );
-        // Host DLLs outside the host policy do not exist for the title.
-        assert!(LoadLibraryW(w("wininet.dll").as_ptr()).is_null());
-        assert!(LoadLibraryA(c"C:\\Windows\\System32\\urlmon".as_ptr().cast()).is_null());
-        assert!(GetModuleHandleW(w("WININET.DLL").as_ptr()).is_null());
-        assert_eq!(
-            // SAFETY: reads this thread's last error.
-            unsafe { windows_sys::Win32::Foundation::GetLastError() },
-            ERROR_MOD_NOT_FOUND
-        );
-        assert!(!LoadLibraryW(w("kernel32").as_ptr()).is_null());
-        // By ordinal too (ws2_32 #4 is `connect`).
-        let ws2 = LoadLibraryW(w("ws2_32.dll").as_ptr());
-        assert_eq!(
-            GetProcAddress(ws2, 4 as *const u8) as usize,
-            crate::registry::lookup("ws2_32.dll", "connect").unwrap()
+            title_log_lines(text).collect::<Vec<_>>(),
+            ["title output", "Failed to load library", "  details", "next"]
         );
     }
 
     #[test]
-    fn title_dlls_and_pseudo_modules_are_found_by_name() {
-        let base = 0x7100_0000_0000usize;
-        runtime::set_image_path(base, std::path::Path::new(r"C:\title\Mapped.dll"));
-        runtime::set_title_dll_loader(Box::new(|file| match file {
-            "late.dll" => Ok(Some(0x7200_0000_0000)),
-            "broken.dll" => Err("bad image".into()),
-            _ => Ok(None),
-        }));
-        let mapped = base as *mut c_void;
-        assert_eq!(GetModuleHandleW(w("MAPPED").as_ptr()), mapped);
-        assert_eq!(GetModuleHandleA(c"sub\\mapped.dll".as_ptr().cast()), mapped);
-        assert_eq!(LoadLibraryW(w("mapped.dll").as_ptr()), mapped);
-        assert_eq!(FreeLibrary(mapped), 1, "title images stay loaded");
+    fn game_language_override_accepts_bcp47_and_ignores_auto_or_invalid() {
+        assert_eq!(parse_game_language(None), None);
+        assert_eq!(parse_game_language(Some("")), None);
+        assert_eq!(parse_game_language(Some("auto")), None);
+        assert_eq!(parse_game_language(Some("Default")), None);
+        assert_eq!(parse_game_language(Some("system")), None);
+        assert_eq!(parse_game_language(Some("es-MX")).as_deref(), Some("es-MX"));
+        assert_eq!(parse_game_language(Some(" zh_CN ")).as_deref(), Some("zh-CN"));
+        assert_eq!(parse_game_language(Some("bad locale!")), None);
+    }
 
-        // Not mapped yet: `LoadLibrary` maps it, `GetModuleHandle` does not.
-        assert!(GetModuleHandleW(w("late.dll").as_ptr()).is_null());
-        assert_eq!(
-            LoadLibraryA(c"late".as_ptr().cast()) as usize,
-            0x7200_0000_0000
-        );
-        assert!(LoadLibraryA(c"broken.dll".as_ptr().cast()).is_null());
-        // As data it runs no code, so the host loads it (and finds nothing).
-        let data = LoadLibraryExW(w("late.dll").as_ptr(), std::ptr::null_mut(), 0x2);
-        assert_ne!(data as usize, 0x7200_0000_0000);
-
-        let runtime = LoadLibraryA(c"xgameruntime.dll".as_ptr().cast());
-        assert!(!runtime.is_null());
-        assert_eq!(GetModuleHandleW(w("XGameRuntime.dll").as_ptr()), runtime);
+    #[test]
+    fn locale_wide_writes_nul_terminated_utf16_and_checks_capacity() {
+        let mut buf = [0u16; 16];
+        let len = write_locale_wide("fr-FR", buf.as_mut_ptr(), buf.len() as i32);
+        assert_eq!(len, 6);
+        assert_eq!(String::from_utf16_lossy(&buf[..5]), "fr-FR");
+        assert_eq!(buf[5], 0);
+        assert_eq!(write_locale_wide("fr-FR", buf.as_mut_ptr(), 5), 0);
+        assert_eq!(write_locale_wide("fr-FR", std::ptr::null_mut(), 16), 0);
     }
 }

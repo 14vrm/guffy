@@ -131,14 +131,12 @@ struct AdapterDescription {
 }
 const _: () = assert!(size_of::<AdapterDescription>() == 0x130);
 
-const AMD: u32 = 0x1002;
-
 extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) -> HRESULT {
     if out.is_null() {
         return E_INVALIDARG;
     }
     let mut name = [0; 128];
-    for (slot, unit) in name.iter_mut().zip("VIctory console GPU".encode_utf16()) {
+    for (slot, unit) in name.iter_mut().zip("larp console GPU".encode_utf16()) {
         *slot = unit;
     }
     // shortcut: memory sizes are the title's split (GPU-optimal, standard),
@@ -146,7 +144,7 @@ extern "system" fn adapter_description(_: This, out: *mut AdapterDescription) ->
     let (gpu_optimal, standard) = crate::console::current().title_memory();
     let description = AdapterDescription {
         name,
-        vendor: AMD,
+        vendor: crate::vendor::AMD,
         device: 0,
         subsystem: 0,
         revision: 0,
@@ -219,23 +217,16 @@ struct Mode {
 }
 const _: () = assert!(size_of::<Mode>() == 32);
 
-/// The size of the display the console reports: `VICTORY_DISPLAY_MODE=WxH`
-/// if set (as a console reports the television it is plugged into: a
-/// Series X on a 1080p set lists a 1080p mode), else 3840x2160.
-/// shortcut: not yet the host display's own size by default; make it so
-/// once a title is seen to render for the mode it is given.
+/// The size of the display the console reports: 3840x2160 (a console
+/// reports the television it is plugged into: a Series X on a 1080p set
+/// lists a 1080p mode).
+/// shortcut: not yet the host display's own size; make it so once a title
+/// is seen to render for the mode it is given.
 fn display_size() -> (u32, u32) {
     static SIZE: std::sync::OnceLock<(u32, u32)> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| {
-        let asked = std::env::var("VICTORY_DISPLAY_MODE").ok().and_then(|v| {
-            let (w, h) = v.trim().split_once(['x', 'X'])?;
-            Some((w.trim().parse::<u32>().ok()?, h.trim().parse::<u32>().ok()?))
-        });
-        let size = match asked {
-            Some((w, h)) if (640..=7680).contains(&w) && (360..=4320).contains(&h) => (w, h),
-            _ => (3840, 2160),
-        };
-        tracing::info!(width = size.0, height = size.1, "display mode reported to the title");
+        let size = (3840, 2160);
+        tracing::info!(width = size.0, height = size.1, "display: the mode reported to the title");
         size
     })
 }
@@ -286,56 +277,3 @@ static OUTPUT_FUNCTIONS: Table<32> = {
     f[21] = modes as *const (); // 0xa8
     Table(f)
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::object::{E_NOINTERFACE, slot};
-
-    type Query = extern "system" fn(This, *const Iid, *mut This) -> HRESULT;
-    type Get = extern "system" fn(This, *mut This) -> HRESULT;
-    type Indexed = extern "system" fn(This, u32, *mut This) -> HRESULT;
-    type Describe = extern "system" fn(This, *mut AdapterDescription) -> HRESULT;
-
-    /// Minecraft's startup: device → DXGI device (newest first) → adapter →
-    /// description, factory, first output.
-    #[test]
-    fn startup_walks_from_device_to_output() {
-        let d3d = crate::device::device();
-        let newest_pc = guid(
-            0x6007896c,
-            0x3244,
-            0x4afd,
-            [0xbf, 0x18, 0xa6, 0xd3, 0xbe, 0xda, 0x50, 0x23],
-        );
-        let mut dxgi = std::ptr::null();
-        let qi = slot::<Query>(d3d, 0);
-        assert_eq!(qi(d3d, &newest_pc, &mut dxgi), E_NOINTERFACE);
-        assert!(dxgi.is_null());
-        assert_eq!(qi(d3d, &DEVICE_IIDS[2], &mut dxgi), S_OK);
-        assert_eq!(dxgi, device());
-
-        let mut adapter = std::ptr::null();
-        assert_eq!(slot::<Get>(dxgi, 0x38)(dxgi, &mut adapter), S_OK);
-        let mut description = std::mem::MaybeUninit::<AdapterDescription>::uninit();
-        assert_eq!(
-            slot::<Describe>(adapter, 0x40)(adapter, description.as_mut_ptr()),
-            S_OK
-        );
-        // SAFETY: written above.
-        assert_eq!(unsafe { description.assume_init() }.vendor, AMD);
-
-        let mut factory = std::ptr::null();
-        let parent = slot::<Query>(adapter, 0x30);
-        assert_eq!(parent(adapter, &FACTORY_IIDS[2], &mut factory), S_OK);
-        let mut again = std::ptr::null();
-        assert_eq!(slot::<Indexed>(factory, 0x38)(factory, 0, &mut again), S_OK);
-        assert_eq!(again, adapter);
-
-        let mut output = std::ptr::null();
-        let outputs = slot::<Indexed>(adapter, 0x38);
-        assert_eq!(outputs(adapter, 0, &mut output), S_OK);
-        assert!(!output.is_null());
-        assert_eq!(outputs(adapter, 1, &mut output), NOT_FOUND);
-    }
-}

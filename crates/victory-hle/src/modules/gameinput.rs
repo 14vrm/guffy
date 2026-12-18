@@ -1,8 +1,18 @@
-//! `gameinput.dll`: input devices from the host. Gamepads come from XInput
-//! (host slots 0-3); while none is connected, the keyboard drives one
-//! stand-in gamepad (`FALLBACK_BUTTONS`). The keyboard is a device of its own
-//! too. A poll thread turns host state into readings (a new one per change)
-//! and runs device callbacks on connect and disconnect.
+//! `gameinput.dll`: input devices from the host. The title gets two: one
+//! gamepad and the keyboard, both connected from the start to the end.
+//!
+//! The host's pads (host slots 0-3) come from SDL3 when its DLL is there
+//! and starts (`sdl`: XInput's pads and the DualShock 4 and DualSense
+//! too), else from XInput (`host`). Every poll they are joined into the one
+//! gamepad ([`merged`]), with the keyboard's and mouse's stand-in presses
+//! on top (`FALLBACK_BUTTONS`, or `mnk` with a bindings file). The title
+//! is one player's: which host slot a pad sits in, what else the host lists
+//! as a pad ahead of it (a keyboard's analog-joystick interface, a virtual
+//! pad), and a pad that sleeps, goes and comes back in another slot are
+//! then nothing the title has to follow: its device never changes.
+//!
+//! A poll thread turns host state into readings (a new one per change).
+//! `VICTORY_INPUT_SCRIPT` plays a script of presses on host slot 0 (`script`).
 #![allow(non_snake_case)]
 // Title code calls these through the objects, passing pointers the real API
 // would trust.
@@ -20,6 +30,27 @@ use std::time::{Duration, Instant};
 use super::xasync::{E_INVALIDARG, E_NOTIMPL};
 use super::xgameruntime::{HRESULT, S_OK};
 use crate::{HleExport, HleModule};
+
+mod feedback;
+mod haptics;
+pub(crate) mod menumouse;
+pub mod mnk;
+pub mod playstation;
+mod ps5_trigger;
+pub(crate) mod sticks;
+mod taps;
+mod touchpad;
+pub(crate) use feedback::set_feedback_strength;
+use feedback::{Feedback, Motors};
+pub(crate) use mnk::aim_settings;
+
+/// The F10 settings menu has the input.
+pub(crate) fn f10_open() -> bool {
+    mnk::MENU_OPEN.load(Ordering::Relaxed)
+}
+mod script;
+mod sdl;
+mod stats;
 
 /// The documented errors.
 pub const DEVICE_DISCONNECTED: HRESULT = 0x838A_0001_u32 as i32;
@@ -51,11 +82,12 @@ const RIGHT_SHOULDER: u32 = 0x800;
 const LEFT_STICK: u32 = 0x1000;
 const RIGHT_STICK: u32 = 0x2000;
 
-/// Devices: host pad slots, the keyboard's stand-in pad, the keyboard.
+/// Host pad slots: what the host's source lists, joined into [`PAD`].
 const PADS: usize = 4;
-const FALLBACK: usize = PADS;
-const KEYBOARD: usize = PADS + 1;
-const DEVICES: usize = PADS + 2;
+/// The title's devices: the gamepad, the keyboard.
+const PAD: usize = 0;
+const KEYBOARD: usize = 1;
+const DEVICES: usize = 2;
 
 /// Readings kept per device for next/previous lookups.
 const HISTORY: usize = 32;
@@ -93,6 +125,169 @@ struct PadState {
     right_y: f32,
 }
 
+impl PadState {
+    /// Whether anything on the pad is pressed or held off its rest.
+    fn pressed(&self) -> bool {
+        self.buttons != 0
+            || [self.left_trigger, self.right_trigger, self.left_x, self.left_y, self.right_x, self.right_y]
+                .iter()
+                .any(|v| v.abs() > 0.25)
+    }
+}
+
+/// The kind of device the player used last, for live auto-switching prompts
+/// (`VICTORY_PROMPTS=auto`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastInput {
+    /// A key, a mouse button/wheel, or deliberate mouse movement.
+    KeyboardMouse,
+    /// An Xbox / generic host pad read through XInput or SDL.
+    Pad,
+    /// A DualSense / DualSense Edge / DualShock 4 read over native HID or SDL.
+    PlayStationPad,
+}
+
+/// [`LastInput`] encoded as a u8; 0 until any input is seen.
+static LAST_INPUT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+impl LastInput {
+    const fn code(self) -> u8 {
+        match self {
+            Self::KeyboardMouse => 1,
+            Self::Pad => 2,
+            Self::PlayStationPad => 3,
+        }
+    }
+
+    const fn from_code(code: u8) -> Option<Self> {
+        match code {
+            1 => Some(Self::KeyboardMouse),
+            2 => Some(Self::Pad),
+            3 => Some(Self::PlayStationPad),
+            _ => None,
+        }
+    }
+}
+
+/// Returns `true` if any XInput controller (Xbox / XInput-compatible pad) is
+/// currently connected on slots 0..4. Used at startup so auto-switching prompts
+/// pick Xbox icons as the base icon movie instead of keyboard key caps.
+pub fn xinput_connected() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::XboxController::{XINPUT_STATE, XInputGetState};
+        for slot in 0..4u32 {
+            // SAFETY: plain-data struct zeroed and filled by XInputGetState.
+            let mut state: XINPUT_STATE = unsafe { std::mem::zeroed() };
+            if unsafe { XInputGetState(slot, &mut state) } == 0 {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Installs the DualSense adaptive-trigger, R2 vehicle notch, PS5 rumble curve,
+/// dynamic light bar and USB PadHaptics hooks (ported from larpcity/larp
+/// #1525/#1380/#1672). Call once the title is mapped, before it runs.
+pub fn install_dualsense_triggers() {
+    #[cfg(windows)]
+    {
+        playstation::install_hook();
+        haptics::install();
+    }
+}
+
+/// Stops rumble and releases DualSense adaptive triggers on all open
+/// PlayStation pads (larpcity/larp#875); `true` when a pad was told to.
+pub fn stop_playstation_rumble() -> bool {
+    #[cfg(windows)]
+    {
+        playstation::stop_rumble()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Releases DualSense adaptive triggers, stops rumble on PlayStation pads and
+/// stops USB PadHaptics. Safe from any exit path, more than once.
+pub fn shutdown() {
+    #[cfg(windows)]
+    {
+        haptics::stop();
+        playstation::stop_rumble();
+    }
+}
+
+pub(crate) fn note_input(input: LastInput) {
+    LAST_INPUT.store(input.code(), Ordering::Relaxed);
+}
+
+/// The kind of device the player used last; `None` until any input is seen.
+pub fn last_input() -> Option<LastInput> {
+    LastInput::from_code(LAST_INPUT.load(Ordering::Relaxed))
+}
+
+/// A pad of the host's (not the script, not the keyboard) has pressed
+/// something since the start.
+static HOST_PAD_USED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Per host slot: the times the host's state for it changed (its packet
+/// number), since the last report.
+static HOST_PACKETS: [AtomicU64; PADS] = [const { AtomicU64::new(0) }; PADS];
+/// Per host slot: by how much its packet number rose, since the last
+/// report (above [`HOST_PACKETS`]: the host's state changed more than once
+/// between two polls).
+static HOST_PACKET_STEPS: [AtomicU64; PADS] = [const { AtomicU64::new(0) }; PADS];
+
+/// Raw host diagnostics for either source. A packet can belong to a pad
+/// excluded by input selection, so it must never change the active device.
+#[derive(Default)]
+struct Packets {
+    /// The packet number last seen per slot.
+    packet: [Option<u32>; PADS],
+    /// Per slot, what was down when last read: XInput's button bits, and
+    /// above them the two triggers past half way.
+    down: [u32; PADS],
+}
+
+impl Packets {
+    /// A read of `slot`: its packet number (a count of the host state's
+    /// changes) and what is down (in [`Packets::down`]'s layout).
+    fn read(&mut self, slot: usize, packet: u32, down: u32) {
+        let steps = self.packet[slot].map_or(0, |before| packet.wrapping_sub(before));
+        if self.packet[slot] != Some(packet) {
+            self.packet[slot] = Some(packet);
+            HOST_PACKETS[slot].fetch_add(1, Ordering::Relaxed);
+            HOST_PACKET_STEPS[slot].fetch_add(u64::from(steps), Ordering::Relaxed);
+        }
+        // A line per press and release, with the log's own time: beside
+        // the kernel's time for the same event (`evtest` on the pad) it
+        // gives the delay below this read.
+        if down != self.down[slot] {
+            tracing::debug!(
+                "input edge: host slot {slot} buttons {:#06x} -> {:#06x}, triggers down (left, right) {:?} -> {:?}, \
+                 packet number up {steps}",
+                self.down[slot] & 0xffff,
+                down & 0xffff,
+                (self.down[slot] >> 16 & 1, self.down[slot] >> 17 & 1),
+                (down >> 16 & 1, down >> 17 & 1),
+            );
+            self.down[slot] = down;
+        }
+    }
+
+    /// `slot` was found empty: the next pad there starts a count of its own.
+    fn gone(&mut self, slot: usize) {
+        self.packet[slot] = None;
+    }
+}
+
 /// One key held down: scan code (0xE0xx when extended), character, key.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -105,15 +300,27 @@ struct KeyState {
 
 const _: () = assert!(size_of::<KeyState>() == 12 && size_of::<PadState>() == 28);
 
-/// Host input, or a fake in tests.
+/// The host's input.
 trait Source: Send {
-    /// The pad in host slot `slot`, `None` when the slot is empty.
-    fn pad(&mut self, slot: usize) -> Option<PadState>;
+    /// State and connection ID from the same sample. XInput only identifies the slot.
+    fn pad(&mut self, slot: usize) -> Option<(PadState, u32)>;
+    /// Whether the pad in host slot `slot` is a PlayStation controller.
+    fn pad_is_playstation(&self, _slot: usize) -> bool {
+        false
+    }
+    /// Overlay the script after sampling host activity. Report its own B even during overlap.
+    fn apply_script(&mut self, _slot_zero: &mut Option<PadState>) -> bool {
+        false
+    }
     /// Keys held down; none while the title's window lacks focus.
     fn keys(&mut self) -> Vec<KeyState>;
-    /// Motor speeds: low frequency (left), high frequency (right).
-    fn rumble(&mut self, slot: usize, low: u16, high: u16);
+    /// What sets a pad's motor speeds on the host (slot; low frequency,
+    /// left; high frequency, right). Apart from the source: the host's call
+    /// can block, and must not hold up the readings.
+    fn rumbler(&self) -> Rumbler;
 }
+
+type Rumbler = Box<dyn FnMut(usize, Motors) + Send>;
 
 fn fallback(keys: &[KeyState]) -> PadState {
     let on = |vk: u8| {
@@ -135,6 +342,1177 @@ fn fallback(keys: &[KeyState]) -> PadState {
         right_x: on(b'L') - on(b'J'),
         right_y: on(b'I') - on(b'K'),
     }
+}
+
+/// The host's pads as one: every button held on any of them, each trigger
+/// its furthest press, each stick the one pushed furthest. It is how the
+/// title itself joins the devices of one player, so a second pad in the
+/// player's hands, or lying on the desk, acts as it would there.
+fn merged(pads: &[Option<PadState>]) -> PadState {
+    let reach = |x: f32, y: f32| x * x + y * y;
+    let mut all = PadState::default();
+    for pad in pads.iter().flatten() {
+        all.buttons |= pad.buttons;
+        all.left_trigger = all.left_trigger.max(pad.left_trigger);
+        all.right_trigger = all.right_trigger.max(pad.right_trigger);
+        if reach(pad.left_x, pad.left_y) > reach(all.left_x, all.left_y) {
+            (all.left_x, all.left_y) = (pad.left_x, pad.left_y);
+        }
+        if reach(pad.right_x, pad.right_y) > reach(all.right_x, all.right_y) {
+            (all.right_x, all.right_y) = (pad.right_x, pad.right_y);
+        }
+    }
+    all
+}
+
+/// A pad with the keyboard's stand-in state on top: its buttons added, and
+/// a trigger or stick the keys drive taking the keys' value while held.
+fn with_keys(pad: PadState, keys: &PadState) -> PadState {
+    let or = |pad: f32, key: f32| if key != 0.0 { key } else { pad };
+    PadState {
+        buttons: pad.buttons | keys.buttons,
+        left_trigger: or(pad.left_trigger, keys.left_trigger),
+        right_trigger: or(pad.right_trigger, keys.right_trigger),
+        left_x: or(pad.left_x, keys.left_x),
+        left_y: or(pad.left_y, keys.left_y),
+        right_x: or(pad.right_x, keys.right_x),
+        right_y: or(pad.right_y, keys.right_y),
+    }
+}
+
+/// The performance panel's key, F9 (`victory_gpu::overlay::perf`): each
+/// press shows or hides the panel. The title is not given the key.
+fn perf_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    const F9: u8 = 0x78;
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let held = keys.iter().any(|k| k.virtual_key == F9);
+    if HELD.swap(held, Ordering::Relaxed) != held && held {
+        victory_gpu::overlay::perf::toggle();
+    }
+    keys.retain(|k| k.virtual_key != F9);
+    keys
+}
+
+/// The performance advisor's key (`victory_gpu::overlay::advisor::hotkey`):
+/// a press dismisses the alert shown for the rest of the session, or with
+/// `perf_alerts = always` hides and shows the limiter bar. F11, because F8
+/// cycles the vehicle auto-center (`mnk`, and the pass recorder in
+/// diagnostics builds) and F5, F6, F7, F9 and F10 are taken too. The title
+/// keeps the key when the press did nothing (no alert shown). Only keys the
+/// settings menu left reach it ([`hotkeys_and_menu`]).
+const ALERT_KEY: u8 = 0x7A;
+
+/// The layer's keys, then the settings menu, then the advisor's key: F10's
+/// key rebinding hears F11 first (the advisor shows nothing over the menu
+/// anyway), and the advisor only gets it with the menu closed.
+fn hotkeys_and_menu(
+    pad: PadState,
+    keys: Vec<KeyState>,
+    back: crate::settings::BackPads,
+    chord: bool,
+) -> (Option<PadState>, Vec<KeyState>) {
+    let (pad, keys) = menu_input(pad, perf_key(keys), back, chord);
+    (pad, alert_key(keys))
+}
+
+fn alert_key(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    static HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let held = keys.iter().any(|k| k.virtual_key == ALERT_KEY);
+    if HELD.swap(held, Ordering::Relaxed) != held && held {
+        TAKEN.store(victory_gpu::overlay::advisor::hotkey(), Ordering::Relaxed);
+    }
+    if held && TAKEN.load(Ordering::Relaxed) {
+        keys.retain(|k| k.virtual_key != ALERT_KEY);
+    }
+    keys
+}
+
+#[test]
+fn the_alert_key_is_the_one_the_alerts_name_and_no_other_hotkey() {
+    assert_eq!(mnk::vk_name(ALERT_KEY), victory_gpu::overlay::advisor::DISMISS_KEY);
+    // F5 to F10 are VODKA's own (on-foot, cursor, first person, vehicle
+    // auto-center, performance panel, settings menu).
+    assert!(!(0x74..=0x79).contains(&ALERT_KEY));
+    // With no alert shown the title keeps the key.
+    let key = |virtual_key| KeyState { virtual_key, ..Default::default() };
+    let kept = alert_key(vec![key(ALERT_KEY), key(b'W')]);
+    assert_eq!(kept.iter().map(|k| k.virtual_key).collect::<Vec<_>>(), [ALERT_KEY, b'W']);
+    assert_eq!(alert_key(Vec::new()).len(), 0);
+}
+
+#[test]
+fn alert_key_waits_for_the_settings_menu() {
+    use victory_gpu::overlay::advisor;
+
+    // The settings, the menu and the advisor are process-wide: a child of
+    // its own.
+    const CHILD: &str = "VICTORY_TEST_ALERT_KEY_MENU";
+    if std::env::var(CHILD).is_err() {
+        let path = std::env::temp_dir().join(format!("victory-alert-bindings-{}.ini", std::process::id()));
+        std::fs::File::create_new(&path).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, "1")
+            .env("VICTORY_MNK", "1")
+            .env("VICTORY_MNK_BINDINGS", &path)
+            .output();
+        std::fs::remove_file(path).unwrap();
+        let output = output.unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed;"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    // `always`: every press the advisor hears hides or shows its bar.
+    let path = std::env::temp_dir().join(format!("victory-alert-key-{}.ini", std::process::id()));
+    std::fs::write(&path, "[picture]\nperf_alerts = always\n").unwrap();
+    crate::settings::load(path.clone());
+    assert_eq!(advisor::mode(), advisor::Mode::Always);
+    let key = |virtual_key| KeyState { virtual_key, ..Default::default() };
+    let press = |keys: &[u8]| {
+        let keys = keys.iter().map(|&vk| key(vk)).collect();
+        let (_, left) = hotkeys_and_menu(PadState::default(), keys, Default::default(), false);
+        hotkeys_and_menu(PadState::default(), Vec::new(), Default::default(), false);
+        left.into_iter().map(|k| k.virtual_key).collect::<Vec<_>>()
+    };
+    // F10 open: F11 is the menu's (its key rebinding hears it), never
+    // the advisor's or the title's.
+    assert_eq!(press(&[0x79]), Vec::<u8>::new());
+    // Tab three times to Controls, then move to the first binding and press Enter.
+    let downs = std::iter::repeat_n(0x28, crate::settings::first_binding_row());
+    for vk in [0x09; 3].into_iter().chain(downs).chain([0x0d]) {
+        assert!(press(&[vk]).is_empty());
+    }
+    assert_eq!(press(&[ALERT_KEY]), Vec::<u8>::new());
+    assert_eq!(mnk::format_binding(mnk::CONTROLS[0].key), advisor::DISMISS_KEY);
+    assert_eq!(advisor::status(), "");
+    // F10 closed: the advisor takes it.
+    assert_eq!(press(&[0x79]), Vec::<u8>::new());
+    assert_eq!(press(&[ALERT_KEY, b'W']), [b'W']);
+    assert!(advisor::status().contains("hidden"), "{}", advisor::status());
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Diagnostics: F6 captures the next frame with its targets
+/// (`victory_gpu::capture::key`); F8, while the pass recorder is on
+/// (`victory_gpu::passrec`), starts or stops its continuous recording. The
+/// title is not given a key taken here.
+#[cfg(feature = "diagnostics")]
+fn record_keys(mut keys: Vec<KeyState>) -> Vec<KeyState> {
+    const KEYS: [u8; 2] = [0x75, 0x77];
+    static HELD: [std::sync::atomic::AtomicBool; 2] = [const { std::sync::atomic::AtomicBool::new(false) }; 2];
+    let taken = [true, victory_gpu::passrec::on()];
+    for (i, key) in KEYS.into_iter().enumerate() {
+        if !taken[i] {
+            continue;
+        }
+        let held = keys.iter().any(|k| k.virtual_key == key);
+        if HELD[i].swap(held, Ordering::Relaxed) != held && held {
+            if i == 0 {
+                victory_gpu::capture::key();
+            } else {
+                victory_gpu::passrec::key();
+            }
+        }
+    }
+    keys.retain(|k| !KEYS.iter().zip(taken).any(|(&key, taken)| taken && k.virtual_key == key));
+    keys
+}
+
+// Adapted from readmet3xt-lab/Beer-by-Foxhound 58ac30e (GPL-3.0-or-later).
+// Require both buttons on one routed pad. Report the held action just like
+// F10 so the menu owns the rising edge and the hold after closing.
+fn menu_chord(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> bool {
+    pads.iter().chain([&hid]).flatten().any(|pad| pad.buttons & (VIEW | MENU) == (VIEW | MENU))
+}
+
+/// Menu inputs held on the host's pads (joined) and keyboard.
+fn menu_held(pad: &PadState, keys: &[KeyState], back: u32, chord: bool) -> u32 {
+    use crate::settings as menu;
+    // Virtual keys: F10, F7, the arrows, Enter, Escape, Tab, Page Up, Page Down.
+    const KEYS: [(u8, u32); 11] = [
+        (0x79, menu::TOGGLE),
+        (0x76, menu::FIRST_PERSON),
+        (0x26, menu::UP),
+        (0x28, menu::DOWN),
+        (0x25, menu::LEFT),
+        (0x27, menu::RIGHT),
+        (0x0D, menu::CONFIRM),
+        (0x1B, menu::BACK),
+        (0x09, menu::NEXT_PAGE),
+        (0x21, menu::PREV_PAGE),
+        (0x22, menu::NEXT_PAGE),
+    ];
+    const BUTTONS: [(u32, u32); 7] = [
+        (UP, menu::UP),
+        (DOWN, menu::DOWN),
+        (LEFT, menu::LEFT),
+        (RIGHT, menu::RIGHT),
+        (A, menu::CONFIRM),
+        (LEFT_SHOULDER, menu::PREV_PAGE),
+        (RIGHT_SHOULDER, menu::NEXT_PAGE),
+    ];
+    let mut held = KEYS
+        .iter()
+        .filter(|(vk, _)| keys.iter().any(|k| k.virtual_key == *vk))
+        .fold(0, |all, (_, action)| all | action);
+    held |= BUTTONS.iter().filter(|(bit, _)| pad.buttons & bit != 0).fold(0, |all, (_, action)| all | action);
+    // The left stick as a d-pad.
+    for (on, action) in [(pad.left_y > 0.5, menu::UP), (pad.left_y < -0.5, menu::DOWN), (pad.left_x < -0.5, menu::LEFT), (pad.left_x > 0.5, menu::RIGHT)] {
+        if on {
+            held |= action;
+        }
+    }
+    if chord {
+        held |= menu::TOGGLE;
+    }
+    held | back
+}
+
+#[test]
+fn view_and_menu_have_the_same_toggle_edges_as_f10() {
+    use crate::settings::TOGGLE;
+    let pad = |buttons| Some(PadState { buttons, ..Default::default() });
+    let mut pads = [None; PADS];
+    pads[0] = pad(VIEW);
+    assert!(!menu_chord(&pads, pad(MENU)));
+    assert!(menu_chord(&pads, pad(VIEW | MENU)));
+    let both = VIEW | MENU;
+    let mut previous = 0;
+    let edges = [VIEW, MENU, both, both, both, VIEW, both, 0, both].map(|buttons| {
+        pads[0] = pad(buttons);
+        let held = menu_held(&pads[0].unwrap(), &[], 0, menu_chord(&pads, None));
+        let keys = [KeyState { virtual_key: 0x79, ..Default::default() }];
+        let f10 = if buttons == both { &keys[..] } else { &[] };
+        assert_eq!(held, menu_held(&PadState::default(), f10, 0, false));
+        let pressed = held & !previous;
+        previous = held;
+        pressed
+    });
+    assert_eq!(edges, [0, 0, TOGGLE, 0, 0, 0, TOGGLE, 0, TOGGLE]);
+}
+
+fn menu_back_buttons(pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> u32 {
+    const { assert!(PADS + 1 == crate::settings::BACK_PADS) }
+    pads.iter().chain([&hid]).enumerate().fold(0, |bits, (slot, pad)| {
+        if pad.is_some_and(|p| p.buttons & B != 0) {
+            bits | (crate::settings::PAD_BACK << slot)
+        } else {
+            bits
+        }
+    })
+}
+
+/// Use only sources visible after routing. The script shares slot zero for gameplay.
+fn menu_back(
+    pads: &[Option<PadState>; PADS],
+    host_ids: [u32; PADS],
+    hid: Option<(u64, PadState)>,
+    physical_zero: Option<PadState>,
+    script_b: bool,
+) -> crate::settings::BackPads {
+    use crate::settings as menu;
+    let mut back = menu::BackPads {
+        held: menu_back_buttons(pads, hid.map(|(_, pad)| pad)),
+        ..Default::default()
+    };
+    if script_b && pads[0].is_some() {
+        back.held |= menu::SCRIPT_BACK;
+        if physical_zero.is_none_or(|pad| pad.buttons & B == 0) {
+            back.held &= !menu::PAD_BACK;
+        }
+    }
+    back.ids[..PADS].copy_from_slice(&host_ids.map(u64::from));
+    back.ids[PADS] = hid.map_or(0, |(id, _)| id);
+    back
+}
+
+#[cfg(test)]
+pub(crate) fn back_sample(
+    native: bool,
+    host: Option<(u32, bool)>,
+    script_b: bool,
+    reports: &[(u64, bool)],
+) -> crate::settings::BackPads {
+    use playstation::Mode;
+    let mode = if native { Mode::Native } else { Mode::Both };
+    let pad = |down| PadState { buttons: if down { B } else { 0 }, ..Default::default() };
+    let mut pads = [None; PADS];
+    let mut ids = [0; PADS];
+    ids[0] = host.map_or(0, |(id, _)| id);
+    let physical_zero = host.map(|(_, down)| pad(down));
+    pads[0] = physical_zero;
+    let ps_slots = [false; PADS];
+    let sampled = AutoHid::default().sample(mode, &pads, &ps_slots, |out| {
+        out.extend(reports.iter().map(|&(id, down)| (id, pad(down))));
+    });
+    let hid = sampled.first().copied();
+    let state = hid.map(|(_, pad)| pad);
+    let activity = host_activity(&pads, &ps_slots);
+    if script_b {
+        pads[0] = Some(pad(true));
+    }
+    let _ = select_host_pads(mode, &mut pads, activity, state);
+    let joined = joined_input(mode, &pads, state);
+    let back = menu_back(&pads, ids, hid, physical_zero, script_b);
+    assert_eq!(back.held != 0, joined.buttons & B != 0);
+    back
+}
+
+#[test]
+fn menu_back_sources_remain_distinct() {
+    use crate::settings as menu;
+    let esc = [KeyState { virtual_key: 0x1B, ..KeyState::default() }];
+    let pad = PadState { buttons: B, ..PadState::default() };
+    let mut pads = [None; PADS];
+    assert_eq!(menu_held(&PadState::default(), &esc, menu_back_buttons(&pads, None), false), menu::BACK);
+    pads[0] = Some(pad);
+    assert_eq!(menu_held(&pad, &[], menu_back_buttons(&pads, None), false), menu::PAD_BACK);
+    assert_eq!(menu_held(&pad, &esc, menu_back_buttons(&pads, None), false), menu::BACK | menu::PAD_BACK);
+    pads[2] = Some(pad);
+    assert_eq!(menu_back_buttons(&pads, Some(pad)), menu::PAD_BACK * 0b10101);
+    pads[0] = None;
+    assert_eq!(menu_back_buttons(&pads, None), menu::PAD_BACK << 2);
+}
+
+// B is joined across devices. Leave it down if any visible source is a
+// fresh press, including a script sharing slot zero with a physical pad.
+fn filter_menu_input(pad: &mut PadState, keys: &mut Vec<KeyState>, back: u32, closing: u32) {
+    keys.retain(|key| key.virtual_key != 0x76 && !mnk::closing_key(key.virtual_key, closing));
+    if back != 0 && back & !closing == 0 {
+        pad.buttons &= !B;
+    }
+}
+
+/// None blocks gameplay input for the entire poll. During startup the
+/// advisor can still receive hotkeys that the settings menu left over.
+fn menu_input(
+    mut pad: PadState,
+    mut keys: Vec<KeyState>,
+    back: crate::settings::BackPads,
+    chord: bool,
+) -> (Option<PadState>, Vec<KeyState>) {
+    let held = menu_held(&pad, &keys, back.held, chord);
+    let anything = !keys.is_empty() || pad.pressed();
+    let raw_vks: Vec<u8> = keys.iter().map(|k| k.virtual_key).collect();
+    let (taken, closing) = crate::settings::input_with_pad_ids(held, anything, &raw_vks, back.ids);
+    filter_menu_input(&mut pad, &mut keys, back.held, closing);
+    if chord && closing & crate::settings::TOGGLE != 0 {
+        pad.buttons &= !(VIEW | MENU);
+    }
+    mnk::CLOSING_INPUTS.store(closing, Ordering::Release);
+    mnk::MENU_OPEN.store(taken, Ordering::Release);
+    mnk::update_pad_cursor(pad.pressed(), !raw_vks.is_empty());
+    let holding = victory_gpu::pipeline::holding_input();
+    victory_gpu::framewarp::set_menu_locked(taken || holding);
+    if taken {
+        (None, Vec::new())
+    } else {
+        ((!holding).then_some(pad), keys)
+    }
+}
+
+#[test]
+fn closing_menu_filters_only_continuous_closing_inputs() {
+    use crate::settings::{BACK, PAD_BACK, SCRIPT_BACK, TOGGLE};
+    let filter = |back, closing| {
+        let mut keys = [0x79, 0x1b, b'W', 0x76].map(|virtual_key| KeyState {
+            virtual_key, ..Default::default()
+        }).to_vec();
+        let mut pad = PadState { buttons: A | B, left_y: 0.8, ..Default::default() };
+        filter_menu_input(&mut pad, &mut keys, back, closing);
+        assert_eq!(pad.left_y, 0.8);
+        (pad.buttons, keys.into_iter().map(|key| key.virtual_key).collect::<Vec<_>>())
+    };
+    assert_eq!(filter(PAD_BACK, TOGGLE), (A | B, vec![0x1b, b'W']));
+    assert_eq!(filter(PAD_BACK, BACK), (A | B, vec![0x79, b'W']));
+    assert_eq!(filter(PAD_BACK, BACK | PAD_BACK), (A, vec![0x79, b'W']));
+    for other in [PAD_BACK << 1, PAD_BACK << 4, SCRIPT_BACK] {
+        assert_eq!(filter(PAD_BACK | other, PAD_BACK).0, A | B);
+        assert_eq!(filter(PAD_BACK | other, PAD_BACK | other).0, A);
+    }
+    assert_eq!(filter(PAD_BACK, 0), (A | B, vec![0x79, 0x1b, b'W']));
+}
+
+/// A virtual Xbox pad may translate A to B or to a trigger (#309). Keep
+/// recent host edges even before the first HID report. A steady pedal or
+/// stick is not evidence of a remap.
+#[derive(Default)]
+struct HostOverlap {
+    previous: Option<PadState>,
+    rest: [f32; 2],
+    recent: u8,
+}
+
+impl HostOverlap {
+    fn sample(&mut self, pad: PadState) -> bool {
+        let previous = self.previous.replace(pad);
+        // The first reading establishes the resting level (some pedals
+        // report 1.0 at rest). Ignore jitter below the activity threshold.
+        if previous.is_none() {
+            self.rest = [pad.left_trigger, pad.right_trigger];
+        }
+        let trigger = |old: f32, new: f32| (new - old).abs() > 0.25 || (old <= 0.25 && new > 0.25);
+        let pressed = pad.buttons & !previous.unwrap_or_default().buttons != 0
+            || previous.is_some_and(|old| {
+                trigger(old.left_trigger, pad.left_trigger) || trigger(old.right_trigger, pad.right_trigger)
+            });
+        self.recent = if pressed { 2 } else { self.recent.saturating_sub(1) };
+        pressed
+    }
+
+    fn held(&self, pad: PadState) -> bool {
+        pad.buttons != 0
+            || pad.left_trigger - self.rest[0] > 0.25
+            || pad.right_trigger - self.rest[1] > 0.25
+    }
+}
+
+/// Wait two polls (normally 16 ms) for a host translation of a new
+/// button or trigger press. A rejected edge cannot reappear until release.
+/// Accepted holds track the live value. Sticks never enter this filter.
+#[derive(Default)]
+struct HidPresses {
+    down: u32,
+    held: u32,
+    pending: [u32; 2],
+    tap: u32,
+    peaks: [f32; 2],
+    output: [f32; 2],
+}
+
+impl HidPresses {
+    // The two bits above the GameInput buttons track trigger edges.
+    const L2: u32 = 1 << 14;
+    const R2: u32 = 1 << 15;
+
+    fn host_owns_trigger(&self) -> bool {
+        let accepted_or_pending = self.held | self.pending[0] | self.pending[1];
+        self.down & (Self::L2 | Self::R2) & !accepted_or_pending != 0
+    }
+
+    fn sample(&mut self, pad: &mut PadState, host: bool, overlap: bool) {
+        let down = pad.buttons
+            | if pad.left_trigger > 0.0 { Self::L2 } else { 0 }
+            | if pad.right_trigger > 0.0 { Self::R2 } else { 0 };
+        let previous = std::mem::replace(&mut self.down, down);
+        let rising = down & !previous;
+        // Slow squeezes can spend several polls below the activity threshold
+        // before a remapper fires. Start the same two-poll check at the first
+        // active sample. Never revive a press already claimed by the host.
+        let mut activated = 0;
+        if host {
+            for (i, (bit, level)) in [(Self::L2, pad.left_trigger), (Self::R2, pad.right_trigger)].into_iter().enumerate() {
+                if level > 0.25 && self.peaks[i] <= 0.25 {
+                    activated |= bit;
+                }
+            }
+            activated &= previous & (self.held | self.pending[0] | self.pending[1]);
+            self.held &= !activated;
+            self.pending[0] &= !activated;
+            self.pending[1] &= !activated;
+        }
+        if overlap {
+            self.pending = [0; 2];
+        }
+        let [mut ready, waiting] = self.pending;
+        self.pending = [waiting, if overlap { 0 } else { rising | activated }];
+        self.held = (self.held | (ready & previous)) & down;
+        if !host {
+            // Flush on disconnect, except where a second press needs
+            // an intervening up poll after a released tap.
+            let flush = !(self.tap | (ready & rising));
+            self.held |= down & flush;
+            ready |= waiting & flush;
+            self.pending[0] &= !flush;
+            self.pending[1] &= !flush;
+        }
+        self.tap = ready & !self.held;
+        pad.buttons = (self.held | self.tap) & !(Self::L2 | Self::R2);
+        let triggers = [(Self::L2, &mut pad.left_trigger), (Self::R2, &mut pad.right_trigger)];
+        for (i, (bit, level)) in triggers.into_iter().enumerate() {
+            let last = self.peaks[i];
+            self.peaks[i] = if rising & bit != 0 { *level } else { last.max(*level) };
+            // Publish the pending peak once even if a fast release is
+            // still partway down. Subsequent held samples stay live.
+            if ready & self.held & bit != 0 {
+                *level = self.peaks[i];
+            } else if self.held & bit == 0 {
+                *level = if self.tap & bit != 0 {
+                    last
+                } else if previous & down & (self.pending[0] | self.pending[1]) & bit != 0 {
+                    // Do not insert a false release while checking a slow squeeze.
+                    self.output[i]
+                } else {
+                    0.0
+                };
+            }
+            self.output[i] = if self.tap & bit == 0 { *level } else { 0.0 };
+        }
+    }
+}
+
+#[derive(Default)]
+struct AutoHid {
+    id: Option<u64>,
+    presses: HidPresses,
+    slots: [HostOverlap; PADS],
+    /// Last active host for rumble, or None for the reporting HID pad.
+    host: Option<usize>,
+}
+
+impl AutoHid {
+    #[cfg(test)]
+    fn sample(
+        &mut self,
+        mode: playstation::Mode,
+        pads: &[Option<PadState>; PADS],
+        ps_slots: &[bool; PADS],
+        read: impl FnOnce(&mut Vec<(u64, PadState)>),
+    ) -> Vec<(u64, PadState)> {
+        let mut reports = Vec::new();
+        self.sample_into(mode, pads, ps_slots, &mut reports, read);
+        reports
+    }
+
+    /// Keep sampling beside idle hosts (#862). Never sample a second
+    /// copy of a PlayStation pad opened by SDL.
+    fn sample_into(
+        &mut self,
+        mode: playstation::Mode,
+        pads: &[Option<PadState>; PADS],
+        ps_slots: &[bool; PADS],
+        reports: &mut Vec<(u64, PadState)>,
+        read: impl FnOnce(&mut Vec<(u64, PadState)>),
+    ) {
+        reports.clear();
+        if mode != playstation::Mode::Off && !ps_slots.contains(&true) {
+            read(reports);
+        }
+        if mode == playstation::Mode::Auto {
+            self.route(pads, reports.first_mut());
+        } else {
+            *self = Self::default();
+        }
+    }
+
+    fn route(&mut self, pads: &[Option<PadState>; PADS], report: Option<&mut (u64, PadState)>) {
+        let id = report.as_ref().map(|r| r.0);
+        let changed = self.id != id;
+        if changed {
+            self.id = id;
+            self.presses = HidPresses::default();
+        }
+        let mut overlap = false;
+        let mut pressed = None;
+        let mut moved = None;
+        for (index, (slot, pad)) in self.slots.iter_mut().zip(pads).enumerate() {
+            let Some(pad) = *pad else {
+                *slot = HostOverlap::default();
+                if self.host == Some(index) {
+                    self.host = None;
+                }
+                continue;
+            };
+            if pad.pressed() && !slot.previous.is_some_and(|old| old.pressed()) {
+                moved = Some(index);
+            }
+            overlap |= slot.recent != 0;
+            // Discovery and recovery can miss the host edge entirely.
+            // Only disqualify controls already down on that first report.
+            if slot.sample(pad) || (changed && id.is_some() && slot.held(pad)) {
+                overlap = true;
+                pressed = Some(index);
+            }
+        }
+        self.host = pressed.or(moved).or(self.host);
+        if let Some((_, hid)) = report {
+            self.presses.sample(hid, pads.iter().any(Option::is_some), overlap);
+            if pressed.is_none()
+                && !self.presses.host_owns_trigger()
+                && (hid.buttons != 0 || (!overlap && hid.pressed()))
+            {
+                self.host = None;
+            }
+        }
+    }
+}
+
+fn joined_input(mode: playstation::Mode, pads: &[Option<PadState>; PADS], hid: Option<PadState>) -> PadState {
+    let physical = merged(pads);
+    match (mode, hid) {
+        (_, None) => physical,
+        (playstation::Mode::Auto, Some(ps)) => merged(&[Some(physical), Some(ps)]),
+        (_, Some(ps)) => with_keys(physical, &ps),
+    }
+}
+
+fn host_activity(pads: &[Option<PadState>; PADS], ps_slots: &[bool; PADS]) -> Option<LastInput> {
+    let mut activity = None;
+    for (pad, &is_ps) in pads.iter().zip(ps_slots) {
+        if pad.is_some_and(|p| p.pressed()) {
+            if is_ps {
+                return Some(LastInput::PlayStationPad);
+            }
+            activity = Some(LastInput::Pad);
+        }
+    }
+    activity
+}
+
+// Select both state and activity. An idle HID pad still owns input in
+// Native mode, so a virtual counterpart cannot take over the menu cursor.
+fn select_host_pads(
+    mode: playstation::Mode,
+    pads: &mut [Option<PadState>; PADS],
+    mut activity: Option<LastInput>,
+    hid: Option<PadState>,
+) -> Option<LastInput> {
+    if mode == playstation::Mode::Native && hid.is_some() {
+        pads.fill(None);
+        activity = None;
+    }
+    if hid.is_some_and(|pad| pad.pressed()) {
+        return Some(LastInput::PlayStationPad);
+    }
+    activity
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MotorTarget {
+    Host(usize),
+    Hid(u64),
+}
+
+impl AutoHid {
+    fn motor_targets(
+        &self,
+        mode: playstation::Mode,
+        pads: &[Option<PadState>; PADS],
+        reports: &[(u64, PadState)],
+        targets: &mut Vec<MotorTarget>,
+    ) {
+        use playstation::Mode;
+        targets.clear();
+        if mode == Mode::Auto {
+            // The first HID report supplies input. Do not also vibrate
+            // a second HID pad, an idle host or the virtual counterpart.
+            if let Some(slot) = self.host {
+                targets.push(MotorTarget::Host(slot));
+            } else if let Some(&(id, _)) = reports.first() {
+                targets.push(MotorTarget::Hid(id));
+            } else if let Some(slot) = pads.iter().position(Option::is_some) {
+                targets.push(MotorTarget::Host(slot));
+            }
+            return;
+        }
+        if mode != Mode::Native || reports.is_empty() {
+            targets.extend((0..PADS).map(MotorTarget::Host));
+        }
+        targets.extend(reports.iter().map(|&(id, _)| MotorTarget::Hid(id)));
+    }
+}
+
+/// The output thread stops every departed target before starting any
+/// replacement, even when the title has not submitted a new request.
+fn motor_updates(
+    previous: &[MotorTarget],
+    current: &[MotorTarget],
+    request: Option<Motors>,
+    mut send: impl FnMut(MotorTarget, Motors),
+) {
+    for &target in previous {
+        if !current.contains(&target) {
+            send(target, Motors::default());
+        }
+    }
+    if let Some(wanted) = request {
+        for &target in current {
+            send(target, wanted);
+        }
+    }
+}
+
+#[test]
+fn native_hid_respects_remappers_and_sdl_playstation_devices() {
+    use playstation::Mode;
+    let mut auto = AutoHid::default();
+    let mut pads = [None; PADS];
+    pads[PADS - 1] = Some(PadState::default());
+    let mut sampled = |mode, ps_slots| {
+        let mut read = false;
+        auto.sample(mode, &pads, &ps_slots, |_| read = true);
+        read
+    };
+    let mut ps_slots = [false; PADS];
+    assert!(!sampled(Mode::Off, ps_slots));
+    for mode in [Mode::Auto, Mode::Both, Mode::Native] {
+        assert!(sampled(mode, ps_slots));
+    }
+    ps_slots[PADS - 1] = true;
+    for mode in [Mode::Off, Mode::Auto, Mode::Both, Mode::Native] {
+        assert!(!sampled(mode, ps_slots));
+    }
+}
+
+#[cfg(test)]
+mod auto_hid_tests {
+    use super::playstation::Mode;
+    use super::*;
+
+    fn pad(buttons: u32) -> PadState {
+        PadState { buttons, ..Default::default() }
+    }
+
+    fn poll(auto: &mut AutoHid, host: Option<PadState>, hid: Option<(u64, PadState)>) -> Option<PadState> {
+        let mut pads = [None; PADS];
+        pads[PADS - 1] = host;
+        let reports = auto.sample(Mode::Auto, &pads, &[false; PADS], |out| out.extend(hid));
+        reports.first().map(|&(_, state)| state)
+    }
+
+    #[test]
+    fn late_host_translation_cancels_a_released_tap() {
+        let mut auto = AutoHid::default();
+        let mut seen = Vec::new();
+        for (host, hid) in [(0, A), (0, 0), (B, 0), (0, 0)] {
+            let routed = poll(&mut auto, Some(pad(host)), Some((1, pad(hid))));
+            seen.push(host | routed.unwrap_or_default().buttons);
+        }
+        assert_eq!(seen, [0, 0, B, 0]);
+    }
+
+    #[test]
+    fn host_press_before_the_first_report_still_counts() {
+        for gap in 0..=1 {
+            let mut auto = AutoHid::default();
+            poll(&mut auto, Some(pad(B)), None);
+            for _ in 0..gap {
+                poll(&mut auto, Some(pad(0)), None);
+            }
+            for hid in [A, 0, 0, 0] {
+                let routed = poll(&mut auto, Some(pad(0)), Some((1, pad(hid))));
+                assert_eq!(routed.unwrap_or_default().buttons, 0);
+            }
+        }
+    }
+
+    #[test]
+    fn host_trigger_press_can_be_a_remap() {
+        let mut auto = AutoHid::default();
+        for (rt, hid) in [(0.0, 0), (0.0, A), (1.0, A), (1.0, A), (0.0, A), (0.0, 0)] {
+            let host = PadState { right_trigger: rt, ..pad(0) };
+            let routed = poll(&mut auto, Some(host), Some((1, pad(hid))));
+            assert_eq!(routed.unwrap_or_default().buttons, 0);
+        }
+    }
+
+    #[test]
+    fn remapped_trigger_stays_with_host_until_physical_release() {
+        for skew in -2..=2 {
+            let mut auto = AutoHid::default();
+            let mut pads = [None; PADS];
+            let mut targets = Vec::new();
+            let mut reports = Vec::new();
+            for tick in 0..12 {
+                let host = if (3 + skew..9).contains(&tick) { B } else { 0 };
+                pads[2] = Some(pad(host));
+                let rt = if (3..10).contains(&tick) { 0.8 } else { 0.0 };
+                let hid = PadState { right_trigger: rt, ..pad(0) };
+                auto.sample_into(Mode::Auto, &pads, &[false; PADS], &mut reports, |out| {
+                    out.push((1, hid));
+                });
+                assert_eq!(reports.len(), 1);
+                let input = joined_input(Mode::Auto, &pads, Some(reports[0].1));
+                assert_eq!(input, pad(host), "skew {skew}, tick {tick}");
+                auto.motor_targets(Mode::Auto, &pads, &reports, &mut targets);
+                if host == B {
+                    assert_eq!(targets, [MotorTarget::Host(2)], "skew {skew}, tick {tick}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn held_remap_keeps_rumble_past_the_overlap_window() {
+        let mut auto = AutoHid::default();
+        let stick = PadState { right_x: 0.7, ..pad(0) };
+        let hid = PadState { right_trigger: 1.0, ..stick };
+        for tick in 0..6 {
+            assert_eq!(poll(&mut auto, Some(pad(B)), Some((1, hid))), Some(stick));
+            assert_eq!(auto.host, Some(PADS - 1), "tick {tick}");
+        }
+        assert_eq!(poll(&mut auto, Some(pad(0)), Some((1, stick))), Some(stick));
+        assert_eq!(auto.host, None);
+    }
+
+    #[test]
+    fn gradual_squeeze_yields_to_a_remap_near_the_activity_threshold() {
+        for delay in 0..=2 {
+            let mut auto = AutoHid::default();
+            for (tick, rt) in [0.05, 0.15, 0.30, 0.60, 0.90, 1.0, 0.50, 0.0].into_iter().enumerate() {
+                let host = if (2 + delay..6).contains(&tick) { B } else { 0 };
+                let hid = PadState { right_trigger: rt, ..pad(0) };
+                let routed = poll(&mut auto, Some(pad(host)), Some((1, hid))).unwrap();
+                assert_eq!(routed.right_trigger, 0.0, "delay {delay}, tick {tick}");
+                if tick >= 2 + delay {
+                    assert_eq!(auto.host, Some(PADS - 1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn accepted_trigger_keeps_a_peak_even_before_full_release() {
+        for lead in 0..=5 {
+            for fall in [0.0, 0.05, 0.3, 0.75] {
+                let mut auto = AutoHid::default();
+                let host = Some(pad(0));
+                let mut sample = |rt| {
+                    let hid = PadState { right_trigger: rt, ..pad(0) };
+                    poll(&mut auto, host, Some((1, hid))).unwrap().right_trigger
+                };
+                for _ in 0..lead {
+                    sample(0.05);
+                }
+                let seen = [1.0, fall, fall, fall, 0.0].map(sample);
+                assert_eq!(seen[2..], [1.0, fall, 0.0], "lead {lead}, fall {fall}");
+            }
+        }
+    }
+
+    #[test]
+    fn rapid_trigger_taps_keep_the_release_between_distinct_peaks() {
+        let mut auto = AutoHid::default();
+        let seen = [0.9, 0.0, 0.4, 0.35, 0.0].map(|rt| {
+            let hid = PadState { right_trigger: rt, ..pad(0) };
+            poll(&mut auto, Some(pad(0)), Some((1, hid))).unwrap().right_trigger
+        });
+        assert_eq!(seen, [0.0, 0.0, 0.9, 0.0, 0.4]);
+    }
+
+    #[test]
+    fn independent_squeeze_rearms_once_and_tracks_the_live_hold() {
+        let mut auto = AutoHid::default();
+        let seen = [0.1, 0.2, 0.2, 0.4, 0.6, 0.8, 0.1, 0.9, 0.0].map(|rt| {
+            let hid = PadState { right_trigger: rt, ..pad(0) };
+            poll(&mut auto, Some(pad(0)), Some((1, hid))).unwrap().right_trigger
+        });
+        assert_eq!(seen, [0.0, 0.0, 0.2, 0.2, 0.2, 0.8, 0.1, 0.9, 0.0]);
+    }
+
+    #[test]
+    fn quick_trigger_release_replays_peak_without_carrying_it_into_the_next_tap() {
+        let mut auto = AutoHid::default();
+        let seen = [1.0, 0.05, 0.0, 0.3, 0.0, 0.0].map(|lt| {
+            let hid = PadState { left_trigger: lt, ..pad(0) };
+            poll(&mut auto, Some(pad(0)), Some((1, hid))).unwrap().left_trigger
+        });
+        assert_eq!(seen, [0.0, 0.0, 1.0, 0.0, 0.0, 0.3]);
+    }
+
+    #[test]
+    fn independent_triggers_keep_live_levels_and_short_taps() {
+        let mut auto = AutoHid::default();
+        let wheel = Some(PadState { left_trigger: 1.0, ..pad(0) });
+        for (lt, rt, expected_lt, expected_rt) in [
+            (0.1, 0.6, 0.0, 0.0),
+            (0.4, 0.0, 0.0, 0.0),
+            (0.7, 0.2, 0.0, 0.6), // LT crossed the activity threshold last poll.
+            (0.3, 0.0, 0.7, 0.0), // First accepted LT sample retains its peak.
+            (0.0, 0.0, 0.0, 0.2),
+        ] {
+            let hid = PadState { left_trigger: lt, right_trigger: rt, ..pad(0) };
+            let routed = poll(&mut auto, wheel, Some((1, hid))).unwrap();
+            assert_eq!((routed.left_trigger, routed.right_trigger), (expected_lt, expected_rt));
+        }
+        let lone = PadState { left_trigger: 0.1, right_trigger: 0.9, ..pad(A) };
+        assert_eq!(poll(&mut auto, None, Some((2, lone))), Some(lone));
+    }
+
+    #[test]
+    fn already_held_host_owns_first_report_after_discovery_or_silence() {
+        for recovering in [true, false] {
+            let mut auto = AutoHid::default();
+            if recovering {
+                poll(&mut auto, Some(pad(0)), Some((1, pad(0))));
+            }
+            for _ in 0..3 {
+                poll(&mut auto, Some(pad(B)), None);
+            }
+            let seen = [B, B, B, 0, 0, 0].map(|host| {
+                poll(&mut auto, Some(pad(host)), Some((1, pad(A)))).unwrap().buttons
+            });
+            assert_eq!(seen, [0; 6], "recovering {recovering}");
+            poll(&mut auto, Some(pad(0)), Some((1, pad(0))));
+            for buttons in [0, 0, A] {
+                assert_eq!(poll(&mut auto, Some(pad(0)), Some((1, pad(A)))), Some(pad(buttons)));
+            }
+        }
+    }
+
+    #[test]
+    fn known_host_trigger_hold_only_blocks_controls_down_at_discovery() {
+        let mut auto = AutoHid::default();
+        let host = Some(PadState { right_trigger: 0.8, ..pad(0) });
+        poll(&mut auto, Some(pad(0)), None);
+        for _ in 0..3 {
+            poll(&mut auto, host, None);
+        }
+        let seen = [A, A | X, A | X, A | X].map(|buttons| {
+            poll(&mut auto, host, Some((1, pad(buttons)))).unwrap().buttons
+        });
+        assert_eq!(seen, [0, 0, 0, X]);
+    }
+
+    #[test]
+    fn unplugging_host_between_two_taps_keeps_the_release() {
+        let mut auto = AutoHid::default();
+        let seen = [(true, A), (true, 0), (false, A), (false, 0), (false, 0), (false, 0)]
+            .map(|(connected, hid)| {
+                poll(&mut auto, connected.then(|| pad(0)), Some((1, pad(hid)))).unwrap().buttons
+            });
+        assert_eq!(seen, [0, 0, A, 0, A, 0]);
+    }
+
+    #[test]
+    fn auto_keeps_the_stronger_stick_pair() {
+        let center = 1.0 / 255.0;
+        let mut auto = AutoHid::default();
+        for (lx, buttons) in [(0.6, A), (0.2, 0)] {
+            let host = PadState { left_x: lx, ..pad(0) };
+            let hid = PadState { left_x: center, left_y: -center, ..pad(buttons) };
+            for _ in 0..3 {
+                let routed = poll(&mut auto, Some(host), Some((1, hid)));
+                let input = joined_input(Mode::Auto, &[Some(host); PADS], routed);
+                assert_eq!((input.left_x, input.left_y), (lx, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn unplugging_host_flushes_a_short_tap_once() {
+        let mut auto = AutoHid::default();
+        let seen = [(Some(pad(0)), A), (None, 0), (None, 0), (None, 0)].map(|(host, hid)| {
+            poll(&mut auto, host, Some((1, pad(hid)))).unwrap_or_default().buttons
+        });
+        assert_eq!(seen, [0, A, 0, 0]);
+    }
+
+    fn updates(old: &[MotorTarget], new: &[MotorTarget], request: Option<Motors>) -> Vec<(MotorTarget, Motors)> {
+        let mut out = Vec::new();
+        motor_updates(old, new, request, |target, command| out.push((target, command)));
+        out
+    }
+
+    #[test]
+    fn auto_hid_takeover_stops_host_instead_of_duplicating_rumble() {
+        use MotorTarget::{Hid, Host};
+        let running = Feedback::default().motors(12, 34);
+        let stop = Motors::default();
+        assert_eq!(updates(&[Host(2)], &[Hid(5)], Some(running)), [(Host(2), stop), (Hid(5), running)]);
+        assert_eq!(updates(&[Hid(5)], &[Host(2)], Some(running)), [(Hid(5), stop), (Host(2), running)]);
+        assert_eq!(updates(&[Hid(5)], &[Hid(7)], None), [(Hid(5), stop)]);
+        assert!(updates(&[Hid(7)], &[Hid(7)], None).is_empty());
+    }
+
+    #[test]
+    fn idle_host_allows_hid_taps_and_axes() {
+        let mut auto = AutoHid::default();
+        let idle = Some(pad(0));
+        let moved = PadState { left_x: 0.8, ..pad(A) };
+        let first = poll(&mut auto, idle, Some((1, moved))).unwrap();
+        assert_eq!((first.left_x, first.buttons), (0.8, 0));
+        assert_eq!(poll(&mut auto, idle, Some((1, pad(0)))), idle);
+        assert_eq!(poll(&mut auto, idle, Some((1, pad(0)))), Some(pad(A)));
+        assert_eq!(poll(&mut auto, idle, Some((1, pad(0)))), idle);
+        let wheel = Some(PadState { left_trigger: 1.0, left_x: 0.4, ..pad(0) });
+        let mut auto = AutoHid::default();
+        for _ in 0..2 {
+            assert_eq!(poll(&mut auto, wheel, Some((1, pad(A)))), idle);
+        }
+        assert_eq!(poll(&mut auto, wheel, Some((1, pad(A)))), Some(pad(A)));
+        assert_eq!(poll(&mut auto, wheel, Some((1, pad(0)))), idle);
+        assert_eq!(auto.host, None); // A steady pedal cannot take rumble back.
+    }
+
+    #[test]
+    fn two_quick_presses_stay_separate_beside_a_held_host_button() {
+        let mut auto = AutoHid::default();
+        let host = Some(pad(B));
+        for _ in 0..3 {
+            poll(&mut auto, host, Some((1, pad(0))));
+        }
+        let seen = [A, 0, A, 0, 0, 0].map(|buttons| {
+            poll(&mut auto, host, Some((1, pad(buttons)))).unwrap().buttons
+        });
+        assert_eq!(seen, [0, 0, A, 0, A, 0]);
+    }
+
+    #[test]
+    fn remapped_press_wins_even_one_poll_apart_and_never_leaks_on_release() {
+        for (host, hid) in [
+            ([B, B, 0, 0, 0], [A, A, A, 0, 0]),
+            ([0, B, B, 0, 0], [A, A, 0, 0, 0]),
+            ([B, 0, 0, 0, 0], [0, A, 0, 0, 0]),
+            ([0, B, 0, 0, 0], [A, 0, 0, 0, 0]),
+        ] {
+            let mut auto = AutoHid::default();
+            for (host, hid) in host.into_iter().zip(hid) {
+                let routed = poll(&mut auto, Some(pad(host)), Some((1, pad(hid))));
+                assert_eq!(routed.unwrap_or_default().buttons, 0);
+                if host != 0 {
+                    assert_eq!(auto.host, Some(PADS - 1));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unrelated_overlap_rearms_without_disconnect_or_releasing_other_buttons() {
+        let mut auto = AutoHid::default();
+        let idle = Some(pad(0));
+        assert_eq!(poll(&mut auto, Some(pad(B)), Some((1, pad(A)))), idle);
+        for _ in 0..2 {
+            assert_eq!(poll(&mut auto, idle, Some((1, pad(A)))), idle);
+        }
+        for _ in 0..2 {
+            assert_eq!(poll(&mut auto, idle, Some((1, pad(A | X)))), idle);
+        }
+        assert_eq!(poll(&mut auto, idle, Some((1, pad(A | X)))), Some(pad(X)));
+        poll(&mut auto, idle, Some((1, pad(0))));
+        for _ in 0..2 {
+            assert_eq!(poll(&mut auto, idle, Some((1, pad(A)))), idle);
+        }
+        assert_eq!(poll(&mut auto, idle, Some((1, pad(A)))), Some(pad(A)));
+    }
+
+    #[test]
+    fn a_later_host_press_does_not_interrupt_an_accepted_hold() {
+        let mut auto = AutoHid::default();
+        for host in [0, 0, 0, B, B, 0] {
+            let hid = poll(&mut auto, Some(pad(host)), Some((1, pad(A))));
+            if host == B {
+                assert_eq!(hid, Some(pad(A)));
+            }
+        }
+        assert_eq!(poll(&mut auto, Some(pad(0)), Some((1, pad(0)))), Some(pad(0)));
+    }
+
+    #[test]
+    fn reconnect_silence_and_slot_reuse_discard_stale_buttons() {
+        let mut auto = AutoHid::default();
+        let idle = Some(pad(0));
+        poll(&mut auto, idle, Some((1, pad(A))));
+        for _ in 0..3 {
+            assert_eq!(poll(&mut auto, idle, Some((2, pad(0)))), idle);
+        }
+        poll(&mut auto, idle, Some((2, pad(A))));
+        assert_eq!(poll(&mut auto, idle, None), None);
+        for _ in 0..3 {
+            assert_eq!(poll(&mut auto, idle, Some((2, pad(0)))), idle);
+        }
+        assert_eq!(poll(&mut auto, Some(pad(B)), Some((2, pad(A)))), idle);
+        assert_eq!(poll(&mut auto, None, Some((2, pad(A)))), Some(pad(A)));
+        assert_eq!(poll(&mut auto, idle, Some((2, pad(A)))), Some(pad(A)));
+        assert_eq!(poll(&mut auto, idle, Some((2, pad(A)))), Some(pad(A)));
+    }
+
+    #[test]
+    fn host_keeps_rumble_at_rest_until_independent_hid_activity() {
+        let mut auto = AutoHid::default();
+        let mut pads = [None; PADS];
+        pads[0] = Some(pad(0));
+        pads[2] = Some(pad(B));
+        use MotorTarget::{Hid, Host};
+        let mut sample = |pads: &[_; PADS], state| {
+            let reports = auto.sample(Mode::Auto, pads, &[false; PADS], |out| out.extend([(1, state), (2, pad(0))]));
+            let mut targets = Vec::new();
+            auto.motor_targets(Mode::Auto, pads, &reports, &mut targets);
+            targets
+        };
+        assert_eq!(sample(&pads, pad(A)), [Host(2)]);
+        pads[2] = Some(pad(0));
+        assert_eq!(sample(&pads, pad(0)), [Host(2)]);
+        assert_eq!(sample(&pads, pad(0)), [Host(2)]);
+        assert_eq!(sample(&pads, PadState { right_x: 0.8, ..pad(0) }), [Hid(1)]);
+        assert_eq!(sample(&pads, pad(0)), [Hid(1)]);
+        pads[2] = Some(pad(B));
+        assert_eq!(sample(&pads, pad(A)), [Host(2)]);
+        pads[2] = None; // A different idle slot remains.
+        assert_eq!(sample(&pads, pad(0)), [Hid(1)]);
+    }
+
+    #[test]
+    fn explicit_modes_and_sdl_do_not_replay_auto_buttons() {
+        let mut auto = AutoHid::default();
+        let pads = [Some(pad(0)); PADS];
+        for mode in [Mode::Native, Mode::Both, Mode::Off, Mode::Auto] {
+            poll(&mut auto, Some(pad(0)), Some((1, pad(A))));
+            let reports = auto.sample(mode, &pads, &[mode == Mode::Auto; PADS], |out| {
+                out.extend([(1, pad(X)), (2, pad(Y))]);
+            });
+            if matches!(mode, Mode::Native | Mode::Both) {
+                assert_eq!(reports, [(1, pad(X)), (2, pad(Y))]);
+            } else {
+                assert!(reports.is_empty());
+            }
+            for _ in 0..3 {
+                assert_eq!(poll(&mut auto, Some(pad(0)), Some((1, pad(0)))), Some(pad(0)));
+            }
+        }
+    }
+
+    #[test]
+    fn native_takeover_stops_host_motors_once_and_respects_mute_on_fallback() {
+        use MotorTarget::{Hid, Host};
+        let auto = AutoHid::default();
+        let mut targets = Vec::new();
+        let hosts = [Host(0), Host(1), Host(2), Host(3)];
+        let pads = [Some(pad(0)); PADS];
+        auto.motor_targets(Mode::Off, &pads, &[], &mut targets);
+        assert_eq!(targets, hosts);
+        auto.motor_targets(Mode::Native, &pads, &[(1, pad(0))], &mut targets);
+        assert_eq!(targets, [Hid(1)]);
+        let stop = Motors::default();
+        assert_eq!(updates(&hosts, &targets, None), hosts.map(|host| (host, stop)));
+        assert!(updates(&targets, &targets, None).is_empty());
+        auto.motor_targets(Mode::Native, &pads, &[], &mut targets);
+        assert_eq!(targets, hosts);
+        let mut expected = vec![(Hid(1), stop)];
+        expected.extend(hosts.map(|host| (host, stop)));
+        assert_eq!(updates(&[Hid(1)], &targets, Some(stop)), expected);
+        auto.motor_targets(Mode::Both, &pads, &[(1, pad(0)), (2, pad(0))], &mut targets);
+        assert_eq!(targets, [Host(0), Host(1), Host(2), Host(3), Hid(1), Hid(2)]);
+    }
+}
+
+#[test]
+fn native_preference_waits_for_reports_then_excludes_the_virtual_pad_even_at_rest() {
+    use playstation::Mode;
+    let mut host = [None; PADS];
+    host[2] = Some(PadState { buttons: B, ..Default::default() });
+    let read = |mode, hid| {
+        let mut pads = host;
+        let activity = host_activity(&pads, &[false; PADS]);
+        let selected = select_host_pads(mode, &mut pads, activity, hid);
+        let input = joined_input(mode, &pads, hid);
+        (input.buttons, selected)
+    };
+    let idle = Some(PadState::default());
+    let pressed = Some(PadState { buttons: A, ..Default::default() });
+    assert_eq!(read(Mode::Native, None), (B, Some(LastInput::Pad)));
+    assert_eq!(read(Mode::Native, pressed), (A, Some(LastInput::PlayStationPad)));
+    assert_eq!(read(Mode::Native, idle), (0, None));
+    assert_eq!(read(Mode::Native, None), (B, Some(LastInput::Pad)));
+    assert_eq!(read(Mode::Native, pressed), (A, Some(LastInput::PlayStationPad)));
+    assert_eq!(read(Mode::Both, idle), (B, Some(LastInput::Pad)));
+    assert_eq!(read(Mode::Both, pressed), (A | B, Some(LastInput::PlayStationPad)));
+    assert_eq!(host_activity(&host, &[false, false, true, false]), Some(LastInput::PlayStationPad));
 }
 
 #[repr(C)]
@@ -194,15 +1572,21 @@ fn kind(index: usize) -> u32 {
 impl Device {
     fn new(index: usize) -> Device {
         let mut id = [0; 32];
-        id[..7].copy_from_slice(b"victory");
+        id[..4].copy_from_slice(b"larp");
         id[31] = index as u8 + 1;
         let info = DeviceInfo {
             size: size_of::<DeviceInfo>() as u32,
             id,
             root_id: id,
             supported_input: kind(index),
-            // Low and high frequency.
-            rumble_motors: if index < PADS { 0x3 } else { 0 },
+            // Low and high frequency, plus the trigger motors when the
+            // DualSense hooks are on (their levels drive the trigger rumble
+            // fallback; larpcity/larp#1525).
+            rumble_motors: if index == PAD {
+                if playstation::hooks_enabled() { 0xF } else { 0x3 }
+            } else {
+                0
+            },
             ..Default::default()
         };
         Device {
@@ -320,6 +1704,7 @@ struct Slot {
 
 struct State {
     slots: [Slot; DEVICES],
+    taps: taps::Taps,
     callbacks: Vec<Registration>,
     /// Asynchronous enumerations, delivered by the next poll.
     pending: Vec<Event>,
@@ -333,6 +1718,11 @@ pub struct Hub {
     /// Apart from the state: XInput can be slow, and the title reads
     /// readings every frame.
     source: Mutex<Box<dyn Source>>,
+    /// Sets motor speeds on the host; taken by the rumble thread alone.
+    rumbler: Mutex<Rumbler>,
+    motor_targets: Mutex<Vec<MotorTarget>>,
+    /// Newest pending motor request, packed by [`Feedback::motors`].
+    rumble: AtomicU64,
     state: Mutex<State>,
     /// A device callback returned.
     returned: Condvar,
@@ -363,9 +1753,13 @@ impl Hub {
                 hub: std::ptr::null(),
             },
             devices: std::array::from_fn(Device::new),
+            rumbler: Mutex::new(source.rumbler()),
+            motor_targets: Mutex::new(Vec::new()),
+            rumble: AtomicU64::new(0),
             source: Mutex::new(source),
             state: Mutex::new(State {
                 slots: Default::default(),
+                taps: Default::default(),
                 callbacks: Vec::new(),
                 pending: Vec::new(),
                 running: Vec::new(),
@@ -385,14 +1779,52 @@ impl Hub {
     /// A hub over the host's input, polled from now on.
     fn start(source: Box<dyn Source>) -> &'static Hub {
         let hub = Hub::new(source);
-        hub.poll();
+        victory_gpu::on_every_report(stats::report);
+        victory_gpu::queue::on_present(stats::presented);
+        let mut auto = AutoHid::default();
+        let mut reports = Vec::new();
+        hub.poll(&mut auto, &mut reports);
         std::thread::spawn(move || {
+            victory_tracy::thread_name("gameinput: poll");
+            super::placement::title_thread();
             loop {
                 std::thread::sleep(POLL);
-                hub.poll();
+                hub.poll(&mut auto, &mut reports);
+            }
+        });
+        std::thread::spawn(move || {
+            victory_tracy::thread_name("gameinput: rumble");
+            let mut last = Feedback::default();
+            let mut previous = Vec::new();
+            loop {
+                std::thread::sleep(POLL);
+                hub.rumble(&mut last, &mut previous);
             }
         });
         hub
+    }
+
+    /// Route the newest motor levels to the active input source.
+    fn rumble(&self, last: &mut Feedback, previous: &mut Vec<MotorTarget>) {
+        let wanted = Motors(self.rumble.swap(0, Ordering::Relaxed));
+        let send = wanted.needs_send(last, Feedback::current());
+        // Snapshot changes only. Never hold up a poll on slow host I/O.
+        let changed = {
+            let targets = lock(&self.motor_targets);
+            (*targets != *previous).then(|| targets.clone())
+        };
+        if !send && changed.is_none() {
+            return;
+        }
+        let current = changed.as_ref().unwrap_or(previous);
+        let mut rumbler = lock(&self.rumbler);
+        motor_updates(previous, current, send.then_some(wanted), |target, output| match target {
+            MotorTarget::Host(slot) => rumbler(slot, output),
+            MotorTarget::Hid(id) => playstation::rumble(id, output),
+        });
+        if let Some(targets) = changed {
+            *previous = targets;
+        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -400,13 +1832,83 @@ impl Hub {
     }
 
     /// Reads the host once; device callbacks run on the calling thread.
-    fn poll(&self) {
-        let (pads, keys) = {
+    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
+        self.poll_with_gameplay(auto, reports, crate::mouselook::pad_gameplay);
+    }
+
+    fn poll_with_gameplay(
+        &self,
+        auto: &mut AutoHid,
+        reports: &mut Vec<(u64, PadState)>,
+        gameplay: impl FnOnce() -> bool,
+    ) {
+        stats::poll_begins();
+        let mode = playstation::mode();
+        let (mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
+            let asked = Instant::now();
             let mut source = lock(&self.source);
-            let pads: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
-            (pads, source.keys())
+            let wait = asked.elapsed();
+            let samples: [_; PADS] = std::array::from_fn(|slot| source.pad(slot));
+            let pads = samples.map(|sample| sample.map(|(pad, _)| pad));
+            let host_ids = samples.map(|sample| sample.map_or(0, |(_, id)| id));
+            let ps_slots: [bool; PADS] = std::array::from_fn(|slot| source.pad_is_playstation(slot));
+            let mut scripted = pads[0];
+            let script_b = source.apply_script(&mut scripted);
+            let typed = Instant::now();
+            let keys = source.keys();
+            stats::poll_host(wait, typed.elapsed());
+            (pads, host_ids, ps_slots, keys, scripted, script_b)
         };
-        let events = self.state().poll(&self.devices, pads, keys);
+        auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
+        {
+            let mut targets = lock(&self.motor_targets);
+            if mode == playstation::Mode::Native {
+                let was_native = matches!(targets.first(), Some(MotorTarget::Hid(_)));
+                let active = !reports.is_empty();
+                if was_native != active {
+                    tracing::info!(active, "native PlayStation input");
+                }
+            }
+            auto.motor_targets(mode, &pads, reports, &mut targets);
+        }
+        let activity = host_activity(&pads, &ps_slots);
+        let physical_zero = pads[0];
+        pads[0] = scripted;
+        let hid = reports.first().copied();
+        let hid_ps_pad = hid.map(|(_, pad)| pad);
+        let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
+        if let Some(input) = activity {
+            note_input(input);
+            menumouse::on_pad_activity();
+            if !HOST_PAD_USED.load(Ordering::Relaxed) {
+                HOST_PAD_USED.store(true, Ordering::Relaxed);
+                tracing::debug!(?input, "input: a pad is in use, keyboard fallback disabled");
+            }
+        }
+        stats::host_pads(&pads, now());
+        #[cfg(feature = "diagnostics")]
+        let keys = record_keys(keys);
+        let host_pad = joined_input(mode, &pads, hid_ps_pad);
+        let back = if host_pad.buttons & B != 0 {
+            menu_back(&pads, host_ids, hid, physical_zero, script_b)
+        } else {
+            Default::default()
+        };
+        let chord = host_pad.buttons & (VIEW | MENU) == (VIEW | MENU) && menu_chord(&pads, hid_ps_pad);
+        let (pad, keys) = hotkeys_and_menu(host_pad, keys, back, chord);
+        // A full push at 25% no longer clears pressed()'s threshold. Use
+        // the original reading for prompt arbitration even with keys held.
+        let pad_pressed = pad.is_some_and(|p| p.pressed());
+        let pad = pad.map(|raw| {
+            let pad = sticks::shaped(raw, physical_zero, pads[0], gameplay);
+            if victory_gpu::framewarp::active() {
+                victory_gpu::framewarp::set_vehicle(!matches!(crate::vehicle::seat(), crate::vehicle::Seat::None));
+            }
+            victory_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
+            pad
+        });
+        let events = self.state().poll(&self.devices, pad, pad_pressed, keys);
+        stats::polled();
         self.deliver(events);
     }
 
@@ -446,20 +1948,39 @@ impl Hub {
 }
 
 impl State {
+    /// A poll's state for the two devices: `pad` the host's pads joined,
+    /// `keys` the keyboard's.
     fn poll(
         &mut self,
         devices: &[Device; DEVICES],
-        pads: [Option<PadState>; PADS],
+        pad: Option<PadState>,
+        pad_pressed: bool,
         keys: Vec<KeyState>,
     ) -> Vec<Event> {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
-        let any_pad = pads.iter().any(Option::is_some);
-        for (slot, pad) in pads.into_iter().enumerate() {
-            self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
+        // One hold decision covers the whole poll. Keep sampling the mouse to
+        // track releases, but a menu click must not start the world while
+        // the layer compiles pipelines, even on the last poll of the hold.
+        let (pad, keys, holding) = match pad {
+            Some(pad) if !victory_gpu::pipeline::holding_input() => (pad, keys, false),
+            _ => (PadState::default(), Vec::new(), true),
+        };
+        // The keyboard's and mouse's presses on the pad: from bindings.ini
+        // when it is on (`mnk`), with a host pad or without; else the fixed
+        // table's keys until a host pad has pressed something (with a pad
+        // in the user's hands the keyboard is a keyboard).
+        let (typed, retain_taps) = match mnk::sample(&keys, &mut self.taps) {
+            _ if holding => (PadState::default(), false),
+            Some(sample) => (sample.pad, sample.retain_taps),
+            None if HOST_PAD_USED.load(Ordering::Relaxed) => (PadState::default(), false),
+            None => (fallback(&keys), false),
+        };
+        if !pad_pressed && (!keys.is_empty() || typed.pressed()) {
+            note_input(LastInput::KeyboardMouse);
         }
-        let fallback = (!any_pad).then(|| Value::Pad(fallback(&keys)));
-        self.update(devices, FALLBACK, fallback, now, &mut events);
+        let typed = self.taps.poll(typed, retain_taps, now);
+        self.update(devices, PAD, Some(Value::Pad(with_keys(pad, &typed))), now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
     }
@@ -481,6 +2002,9 @@ impl State {
             && (!was || slot.history.back().is_none_or(|r| r.value != value))
         {
             slot.sequence += 1;
+            if matches!(value, Value::Pad(_)) {
+                stats::changed(index, slot.sequence, now);
+            }
             if slot.history.len() == HISTORY {
                 slot.history.pop_front();
             }
@@ -494,7 +2018,7 @@ impl State {
             }));
         }
         if was != slot.connected {
-            tracing::info!(device = index, connected = !was, "input device");
+            tracing::debug!(device = index, connected = !was, "input device: connection changed");
             let (current, previous) = if was {
                 (0, STATUS_CONNECTED)
             } else {
@@ -510,34 +2034,46 @@ impl State {
     }
 }
 
-#[cfg(windows)]
-fn host() -> Box<dyn Source> {
-    Box::new(host::Host::default())
+/// Whether `VICTORY_SDL` (its value, if set) lets pads come from `SDL3.dll`:
+/// `0`, `off`, `false` or `no` (any case) keep SDL unloaded, so a pad fault
+/// can be ruled in or out of SDL without deleting files. Unset, empty or any
+/// other value keeps SDL.
+fn sdl_allowed(value: Option<&str>) -> bool {
+    !value.is_some_and(|value| {
+        matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false" | "no")
+    })
 }
 
-#[cfg(not(windows))]
+/// The host's input: pads from SDL when it starts, else from XInput; the
+/// keyboard either way.
 fn host() -> Box<dyn Source> {
-    struct Nothing;
-    impl Source for Nothing {
-        fn pad(&mut self, _: usize) -> Option<PadState> {
-            None
-        }
-        fn keys(&mut self) -> Vec<KeyState> {
-            Vec::new()
-        }
-        fn rumble(&mut self, _: usize, _: u16, _: u16) {}
+    let asked = std::env::var_os("VICTORY_SDL");
+    let asked = asked.as_deref().map(|value| value.to_string_lossy());
+    if !sdl_allowed(asked.as_deref()) {
+        tracing::info!(
+            "host pads: from XInput; VICTORY_SDL={} skips SDL3.dll (unset VICTORY_SDL to use SDL again)",
+            asked.as_deref().unwrap_or_default().trim()
+        );
+        return Box::new(host::Host::default());
     }
-    Box::new(Nothing)
+    match sdl::start() {
+        Ok(sdl) => sdl,
+        Err(why) => {
+            tracing::warn!("host pads: from XInput, which sees no DualShock 4 or DualSense: {why}");
+            Box::new(host::Host::default())
+        }
+    }
 }
 
-static HUB: LazyLock<&'static Hub> = LazyLock::new(|| Hub::start(host()));
+static HUB: LazyLock<&'static Hub> = LazyLock::new(|| Hub::start(script::wrap(host())));
 
 type This = *const Object;
 type Out = *mut *const c_void;
 
 /// The DLL's only export (ordinal 1): the input object, static and shared.
 pub extern "system" fn GameInputCreate(out: *mut This) -> HRESULT {
-    tracing::info!("GameInputCreate");
+    tracing::debug!("GameInputCreate: called");
+    victory_gpu::on_window_input(mnk::window_message);
     if out.is_null() {
         return E_INVALIDARG;
     }
@@ -574,7 +2110,7 @@ fn hand(out: Out, reading: Option<&Ref>) -> HRESULT {
 }
 
 extern "system" fn no_interface(_: *const c_void, _iid: *const c_void, out: Out) -> HRESULT {
-    tracing::warn!("input QueryInterface not implemented");
+    tracing::warn!("input: QueryInterface not implemented");
     fail(out, E_NOINTERFACE)
 }
 /// The input object and devices live as long as the process.
@@ -583,6 +2119,7 @@ extern "system" fn add_ref(_: *const c_void) -> u32 {
 }
 
 extern "system" fn timestamp(_: This) -> u64 {
+    stats::timestamp();
     now()
 }
 
@@ -593,7 +2130,8 @@ extern "system" fn current_reading(
     out: Out,
 ) -> HRESULT {
     let hub = hub(this);
-    let state = hub.state();
+    stats::call(stats::Call::Current, hub.index(device));
+    let mut state = hub.state();
     let newest = |i: usize| {
         state.slots[i]
             .history
@@ -616,9 +2154,57 @@ extern "system" fn current_reading(
         kind = format_args!("{kind:#x}"),
         device = ?hub.index(device),
         sequence = found.map(|r| r.sequence),
-        "current reading"
+        "input: current reading"
     );
-    hand(out, found)
+    counted(&state, hub.index(device), found, true);
+    let seen = found.and_then(|reading| match reading.value {
+        Value::Pad(pad) => Some(pad),
+        Value::Keys(_) => None,
+    });
+    let result = hand(out, found);
+    if result == S_OK && let Some(pad) = seen {
+        state.taps.read(pad);
+    }
+    result
+}
+
+#[test]
+fn only_a_successful_current_pad_read_consumes_a_tap() {
+    // Hub::new creates no polling thread. Supply both readings directly.
+    let hub = Hub::new(Box::new(host::Host::default()));
+    let rest = PadState::default();
+    let pressed = PadState { buttons: A, ..rest };
+    {
+        let mut state = hub.state();
+        state.taps.poll(pressed, true, 0);
+        let held = state.taps.poll(rest, true, 8_000);
+        state.update(&hub.devices, PAD, Some(Value::Pad(held)), 8_000, &mut Vec::new());
+        state.update(&hub.devices, KEYBOARD, Some(Value::Keys(Vec::new())), 8_000, &mut Vec::new());
+    }
+    let pad = &hub.devices[PAD];
+    let mut out = std::ptr::null();
+    assert_eq!(current_reading(&hub.object, GAMEPAD_KIND, pad, std::ptr::null_mut()), E_INVALIDARG);
+    assert_eq!(current_reading(&hub.object, KEYBOARD_KIND, &hub.devices[KEYBOARD], &mut out), S_OK);
+    reading_release(out.cast());
+    assert_eq!(hub.state().taps.poll(rest, true, 16_000), pressed);
+    assert_eq!(current_reading(&hub.object, GAMEPAD_KIND, std::ptr::null(), &mut out), S_OK);
+    assert!(matches!(reading(out.cast()).value, Value::Pad(p) if p == pressed));
+    reading_release(out.cast());
+    assert_eq!(hub.state().taps.poll(rest, true, 24_000), rest);
+}
+
+/// Counts what a reading call on `device` answers (`stats`).
+fn counted(state: &State, device: Option<usize>, found: Option<&Ref>, current: bool) {
+    match found {
+        Some(r) if matches!(r.value, Value::Pad(_)) => {
+            // SAFETY: our readings name one of the hub's devices.
+            let index = unsafe { (*r.device).index };
+            let newest = state.slots[index].sequence;
+            stats::pad_reading(index, r.sequence, r.timestamp, newest, current);
+        }
+        Some(_) => {}
+        None => stats::failed(device, false),
+    }
 }
 
 /// The reading after (`forward`) or before `reference` on its device.
@@ -636,6 +2222,12 @@ fn relative(
     let hub = hub(this);
     // SAFETY: a reading we handed out and the title still holds.
     let reference = unsafe { &*reference };
+    let call = if forward {
+        stats::Call::Next
+    } else {
+        stats::Call::Previous
+    };
+    stats::call(call, hub.index(reference.device));
     // shortcut: with no device given only the reference's device is walked,
     // not every device's readings in time order; the title walks
     // only keyboard readings (one device) and the current pad's previous one.
@@ -651,6 +2243,7 @@ fn relative(
         .front()
         .is_none_or(|oldest| reference.sequence < oldest.sequence)
     {
+        stats::failed(Some(index), true);
         return fail(out, REFERENCE_TOO_OLD);
     }
     let wanted = |r: &&Ref| r.kind() & kind != 0;
@@ -666,6 +2259,7 @@ fn relative(
             .filter(|r| r.sequence < reference.sequence)
             .find(wanted)
     };
+    counted(&state, Some(index), found, false);
     hand(out, found)
 }
 extern "system" fn next_reading(
@@ -694,12 +2288,15 @@ extern "system" fn temporal_reading(
     out: Out,
 ) -> HRESULT {
     let hub = hub(this);
+    stats::call(stats::Call::Temporal, hub.index(device));
     let Some(index) = hub.index(device) else {
         return fail(out, E_INVALIDARG);
     };
     let state = hub.state();
     let history = &state.slots[index].history;
-    hand(out, history.iter().rev().find(|r| r.timestamp <= time))
+    let found = history.iter().rev().find(|r| r.timestamp <= time);
+    counted(&state, Some(index), found, false);
+    hand(out, found)
 }
 
 static NEXT_TOKEN: AtomicU64 = AtomicU64::new(1);
@@ -723,7 +2320,7 @@ extern "system" fn register_reading(
     _callback: *const c_void,
     out: *mut u64,
 ) -> HRESULT {
-    tracing::warn!("input reading callbacks are never called");
+    tracing::warn!("input: reading callbacks are never called");
     token(out)
 }
 
@@ -763,11 +2360,11 @@ extern "system" fn register_device(
                 .map(|i| registration.event(i, now, STATUS_CONNECTED, 0))
                 .collect();
         }
-        tracing::info!(
+        tracing::debug!(
             kind = format_args!("{kind:#x}"),
             enumeration,
             devices = found.len(),
-            "input device callback"
+            "input: device callback registered"
         );
         state.callbacks.push(registration);
         if enumeration == ASYNC_ENUMERATION {
@@ -832,11 +2429,11 @@ extern "system" fn unregister_callback(this: This, token: u64, timeout: u64) -> 
 
 /// Dispatcher and aggregate device: no title of ours asks for them.
 extern "system" fn create_dispatcher(_: This, out: Out) -> HRESULT {
-    tracing::warn!("input dispatcher not implemented");
+    tracing::warn!("input: dispatcher not implemented");
     fail(out, E_NOTIMPL)
 }
 extern "system" fn create_aggregate(_: This, _kind: u32, out: Out) -> HRESULT {
-    tracing::warn!("aggregate input device not implemented");
+    tracing::warn!("input: aggregate device not implemented");
     fail(out, E_NOTIMPL)
 }
 extern "system" fn find_by_id(this: This, id: *const [u8; 32], out: Out) -> HRESULT {
@@ -908,29 +2505,43 @@ extern "system" fn device_status(this: *const Device) -> u32 {
         0
     }
 }
-// shortcut: trigger motors are dropped (XInput has none). The host API that
-// drives them without a redistributable is Windows.Gaming.Input (WinRT
-// `Gamepad.Vibration`), which needs WinRT bindings this crate lacks outside
-// diagnostics builds; the title sends trigger levels in slot 0x50.
+// shortcut: trigger motors are dropped. XInput has none; SDL drives them
+// (`SDL_RumbleGamepadTriggers`) on pads that have them, and is not asked to.
+// The title sends trigger levels in slot 0x50.
 extern "system" fn set_rumble(this: *const Device, params: *const [f32; 4]) {
     // SAFETY: one of our devices.
     let device = unsafe { &*this };
-    if device.index >= PADS {
+    if device.index != PAD {
         return;
     }
-    let [low, high, ..] = if params.is_null() {
+    let feedback = Feedback::current();
+    if !feedback.enabled() {
+        return;
+    }
+    let [low, high, left_trigger, right_trigger] = if params.is_null() {
         [0.0; 4]
     } else {
         // SAFETY: checked non-null; four motor levels.
         unsafe { *params }
     };
+    if playstation::enabled() {
+        playstation::set_levels(feedback, left_trigger, right_trigger);
+    }
     let speed = |level: f32| (level.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
-    lock(&device.hub().source).rumble(device.index, speed(low), speed(high));
+    // The call returns at once, as the API's does: the levels are left for
+    // the rumble thread, which sets the newest on the host. The title calls
+    // this from its input update; the host's call can block, and under the
+    // source's lock it held up the readings as well.
+    let asked = Instant::now();
+    let wanted = feedback.motors(speed(low), speed(high));
+    device.hub().rumble.store(wanted.0, Ordering::Relaxed);
+    stats::rumble(asked.elapsed());
 }
+
 extern "system" fn unsupported<const SLOT: usize>(_: *const c_void) -> HRESULT {
     tracing::warn!(
         slot = format_args!("{SLOT:#x}"),
-        "input device method not implemented"
+        "input device: method not implemented"
     );
     E_NOTIMPL
 }
@@ -1068,7 +2679,6 @@ pub(crate) fn module() -> HleModule {
 }
 
 /// Host input: XInput pads, the keyboard while our process has focus.
-#[cfg(windows)]
 mod host {
     use std::time::{Duration, Instant};
 
@@ -1090,8 +2700,29 @@ mod host {
 
     use super::*;
 
-    /// Asking XInput about an empty slot is slow; look again this often.
+    /// Asking XInput about an empty slot is slow (up to 67 ms),
+    /// so a thread of its own does it, this often
+    /// ([`empty_slots`]); the poll thread asks only about slots with a pad.
     const EMPTY_SLOT_RECHECK: Duration = Duration::from_secs(1);
+    /// Per host slot: a pad was there when it was last asked about.
+    static CONNECTED: [std::sync::atomic::AtomicBool; PADS] = [const { std::sync::atomic::AtomicBool::new(false) }; PADS];
+    /// A trigger pressed past this counts as down in the edge lines.
+    const TRIGGER_DOWN: u8 = 128;
+
+    /// Asks XInput about every slot that had no pad when last asked.
+    fn empty_slots() {
+        for (slot, connected) in CONNECTED.iter().enumerate() {
+            if connected.load(Ordering::Relaxed) {
+                continue;
+            }
+            let mut state = XINPUT_STATE::default();
+            let asked = Instant::now();
+            // SAFETY: room for the state.
+            let found = unsafe { XInputGetState(slot as u32, &mut state) } == 0;
+            stats::get_state(asked.elapsed(), false);
+            connected.store(found, Ordering::Relaxed);
+        }
+    }
 
     const BUTTONS: [(u16, u32); 14] = [
         (XINPUT_GAMEPAD_START, MENU),
@@ -1127,109 +2758,117 @@ mod host {
         }
     }
 
+    /// Our button bits as XInput's.
+    pub(super) fn xinput_buttons(buttons: u32) -> u16 {
+        BUTTONS.iter().filter(|(_, bit)| buttons & bit != 0).fold(0, |all, (host, _)| all | host)
+    }
+
     #[derive(Default)]
     pub(super) struct Host {
-        empty_until: [Option<Instant>; PADS],
+        packets: Packets,
     }
 
     impl Source for Host {
-        fn pad(&mut self, slot: usize) -> Option<PadState> {
-            if self.empty_until[slot].is_some_and(|until| Instant::now() < until) {
+        fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+            // The slots are asked about once here, so that the first poll
+            // sees the pads there are, then by a thread of their own.
+            static EMPTY: std::sync::Once = std::sync::Once::new();
+            EMPTY.call_once(|| {
+                empty_slots();
+                std::thread::spawn(|| {
+                    victory_tracy::thread_name("gameinput: empty slots");
+                    loop {
+                        std::thread::sleep(EMPTY_SLOT_RECHECK);
+                        empty_slots();
+                    }
+                });
+            });
+            if !CONNECTED[slot].load(Ordering::Relaxed) {
                 return None;
             }
             let mut state = XINPUT_STATE::default();
+            let asked = Instant::now();
             // SAFETY: room for the state.
-            if unsafe { XInputGetState(slot as u32, &mut state) } != 0 {
-                self.empty_until[slot] = Some(Instant::now() + EMPTY_SLOT_RECHECK);
+            let failed = unsafe { XInputGetState(slot as u32, &mut state) } != 0;
+            stats::get_state(asked.elapsed(), !failed);
+            if failed {
+                CONNECTED[slot].store(false, Ordering::Relaxed);
+                self.packets.gone(slot);
                 return None;
             }
-            self.empty_until[slot] = None;
-            #[allow(unused_mut)]
-            let mut pad = convert(&state.Gamepad);
-            // The scripted keys (`VICTORY_KEYS`) also press the first
-            // pad's buttons, by the stand-in pad's table: with a real pad
-            // connected the stand-in is not there, and a title that listens
-            // to the pad (the title's start screen) saw nothing.
-            if slot == 0 {
-                for vk in scripted() {
-                    if let Some(&(_, button)) = super::FALLBACK_BUTTONS.iter().find(|(key, _)| *key == vk) {
-                        pad.buttons |= button;
-                    }
-                }
-            }
-            Some(pad)
+            let down = u32::from(state.Gamepad.wButtons)
+                | (u32::from(state.Gamepad.bLeftTrigger >= TRIGGER_DOWN) << 16)
+                | (u32::from(state.Gamepad.bRightTrigger >= TRIGGER_DOWN) << 17);
+            let pad = convert(&state.Gamepad);
+            self.packets.read(slot, state.dwPacketNumber, down);
+            Some((pad, 0))
         }
 
         fn keys(&mut self) -> Vec<KeyState> {
-            let mut down = scripted();
-            if focused() {
-                // Left/right modifier keys only, as devices report them; no
-                // mouse buttons (below 0x08).
-                let held: Vec<u8> = (0x08..=0xFE_u8)
-                    .filter(|vk| !(0x10..=0x12).contains(vk) && !down.contains(vk))
-                    // SAFETY: plain queries.
-                    .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0)
-                    .collect();
-                down.extend(held);
-            }
-            down.into_iter()
-                .map(|vk| KeyState {
-                    // SAFETY: plain query.
-                    scan_code: unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
-                    virtual_key: vk,
-                    // shortcut: no characters (code point 0);
-                    // the title reads scan codes and virtual keys only.
-                    ..Default::default()
-                })
-                .collect()
+            keys()
         }
 
-        fn rumble(&mut self, slot: usize, low: u16, high: u16) {
-            let speeds = XINPUT_VIBRATION {
-                wLeftMotorSpeed: low,
-                wRightMotorSpeed: high,
-            };
-            // SAFETY: a valid vibration; an empty slot just fails.
-            unsafe { XInputSetState(slot as u32, &speeds) };
+        fn rumbler(&self) -> Rumbler {
+            Box::new(|slot, request| {
+                // Every slot is asked to rumble; XInput is slow on an empty one.
+                if !CONNECTED[slot].load(Ordering::Relaxed) {
+                    return;
+                }
+                let (low, high) = request.speeds();
+                let speeds = XINPUT_VIBRATION {
+                    wLeftMotorSpeed: low,
+                    wRightMotorSpeed: high,
+                };
+                let asked = Instant::now();
+                // SAFETY: a valid vibration; an empty slot just fails.
+                unsafe { XInputSetState(slot as u32, &speeds) };
+                stats::set_state(asked.elapsed());
+            })
         }
     }
 
-    /// Debugging aid: `VICTORY_KEYS=<seconds>:<key>,...` holds each key for
-    /// 0.2 s that long after input starts, with or without focus. A key is a
-    /// letter, a digit, or `Enter`, `Esc`, `Tab`, `Back`, `Up`, `Down`,
-    /// `Left`, `Right` (the stand-in pad's table maps them to buttons).
-    fn scripted() -> Vec<u8> {
-        static SCRIPT: LazyLock<(Instant, Vec<(Duration, u8)>)> = LazyLock::new(|| {
-            let list = std::env::var("VICTORY_KEYS").unwrap_or_default();
-            let keys = list.split(',').filter_map(|entry| {
-                let (at, key) = entry.split_once(':')?;
-                let vk = match key.trim() {
-                    "Enter" => 0x0D,
-                    "Esc" => 0x1B,
-                    "Tab" => 0x09,
-                    "Back" => 0x08,
-                    "Up" => 0x26,
-                    "Down" => 0x28,
-                    "Left" => 0x25,
-                    "Right" => 0x27,
-                    k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
-                        k.as_bytes()[0].to_ascii_uppercase()
-                    }
-                    _ => return None,
-                };
-                Some((
-                    Duration::try_from_secs_f64(at.trim().parse().ok()?).ok()?,
-                    vk,
-                ))
-            });
-            (Instant::now(), keys.collect())
-        });
-        let (start, keys) = &*SCRIPT;
-        let now = start.elapsed();
-        keys.iter()
-            .filter(|&&(at, _)| (at..at + Duration::from_millis(200)).contains(&now))
-            .map(|&(_, vk)| vk)
-            .collect()
+    /// Keys held down while our process has focus, none without it.
+    pub(super) fn keys() -> Vec<KeyState> {
+        if !focused() {
+            return Vec::new();
+        }
+        // Left/right modifier keys only, as devices report them; no mouse buttons (below 0x08).
+        let held = (0x08..=0xFE_u8)
+            .filter(|vk| !(0x10..=0x12).contains(vk))
+            // SAFETY: plain queries.
+            .filter(|&vk| unsafe { GetAsyncKeyState(i32::from(vk)) } < 0);
+        key_states(held)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn key_states_preserve_order_and_virtual_keys() {
+            let keys = key_states([b'A', b'B', b'Z'].into_iter());
+
+            assert_eq!(
+                keys.iter().map(|key| key.virtual_key).collect::<Vec<_>>(),
+                [b'A', b'B', b'Z']
+            );
+            assert!(keys.iter().all(|key| key.code_point == 0 && !key.dead_key));
+        }
+    }
+
+    fn key_states(held: impl Iterator<Item = u8>) -> Vec<KeyState> {
+        held.map(|vk| KeyState {
+            // SAFETY: plain query.
+            scan_code: super::extended_scan_code(
+                vk,
+                unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_VSC_EX) },
+            ),
+            virtual_key: vk,
+            // shortcut: no characters (code point 0);
+            // the title reads scan codes and virtual keys only.
+            ..Default::default()
+        })
+        .collect()
     }
 
     /// The foreground window is one of ours (the title's or our fallback).
@@ -1242,383 +2881,74 @@ mod host {
         }
     }
 
-    #[test]
-    fn host_pads_convert_to_console_pads() {
-        let pad = XINPUT_GAMEPAD {
-            wButtons: XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_DPAD_LEFT,
-            bLeftTrigger: 255,
-            sThumbLX: -32768,
-            sThumbLY: 32767,
-            ..Default::default()
-        };
-        let state = convert(&pad);
-        assert_eq!(state.buttons, A | MENU | LEFT);
-        assert_eq!(
-            (
-                state.left_trigger,
-                state.left_x,
-                state.left_y,
-                state.right_x
-            ),
-            (1.0, -1.0, 1.0, 0.0)
-        );
+}
+
+/// Applies the `0xE000` extended-key scan-code prefix for navigation, arrow,
+/// numpad-divide, Windows/Apps, and right-side modifier keys.
+pub(super) fn extended_scan_code(vk: u8, raw_scan: u32) -> u32 {
+    let extended = matches!(
+        vk,
+        0x21..=0x28 | 0x2D | 0x2E | 0x5B..=0x5D | 0x6F | 0xA3 | 0xA5
+    );
+    if extended {
+        raw_scan | 0xE000
+    } else {
+        raw_scan
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use super::*;
-    use crate::HleResolver;
-    use crate::HostPolicy;
-    use victory_loader::Provenance;
-    use victory_pe::ImportSymbol;
-
-    #[derive(Default)]
-    struct FakeHost {
-        pads: [Option<PadState>; PADS],
-        keys: Vec<KeyState>,
-        rumble: Vec<(usize, u16, u16)>,
-    }
-
-    struct Fake(Arc<Mutex<FakeHost>>);
-
-    impl Source for Fake {
-        fn pad(&mut self, slot: usize) -> Option<PadState> {
-            self.0.lock().unwrap().pads[slot]
-        }
-        fn keys(&mut self) -> Vec<KeyState> {
-            self.0.lock().unwrap().keys.clone()
-        }
-        fn rumble(&mut self, slot: usize, low: u16, high: u16) {
-            self.0.lock().unwrap().rumble.push((slot, low, high));
-        }
-    }
-
-    fn fake() -> (&'static Hub, Arc<Mutex<FakeHost>>) {
-        let host = Arc::new(Mutex::new(FakeHost::default()));
-        let hub = Hub::new(Box::new(Fake(Arc::clone(&host))));
-        hub.poll();
-        (hub, host)
-    }
-
-    fn key(virtual_key: u8) -> KeyState {
-        KeyState {
-            scan_code: u32::from(virtual_key) + 0x100,
-            virtual_key,
-            ..Default::default()
-        }
-    }
-
-    fn slot<F: Copy, T>(object: *const T, offset: usize) -> F {
-        // SAFETY: our objects start with their table, which has the slot.
-        let f = unsafe { *(*(object as *const *const *const ())).add(offset / 8) };
-        // SAFETY: the caller names the slot's signature.
-        unsafe { std::mem::transmute_copy(&f) }
-    }
-
-    /// Device callbacks seen: device index, current and previous status.
-    type Log = Mutex<Vec<(usize, u32, u32)>>;
-
-    extern "system" fn record(
-        _token: u64,
-        context: *mut c_void,
-        device: *const Device,
-        _timestamp: u64,
-        current: u32,
-        previous: u32,
-    ) {
-        // SAFETY: the test passes its log and one of the hub's devices.
-        let (log, index) = unsafe { (&*(context as *const Log), (*device).index) };
-        log.lock().unwrap().push((index, current, previous));
-    }
-
-    fn register(hub: &Hub, kind: u32, enumeration: u32, log: &Log) -> u64 {
-        type Register = extern "system" fn(
-            This,
-            *const Device,
-            u32,
-            u32,
-            u32,
-            *mut c_void,
-            Option<DeviceCallback>,
-            *mut u64,
-        ) -> HRESULT;
-        let mut token = 0;
-        let context = log as *const Log as *mut c_void;
-        let register = slot::<Register, _>(&hub.object, 0x48);
-        let hr = register(
-            &hub.object,
-            std::ptr::null(),
-            kind,
-            1,
-            enumeration,
-            context,
-            Some(record),
-            &mut token,
-        );
-        assert_eq!(hr, S_OK);
-        assert_ne!(token, 0);
-        token
-    }
-
-    fn result(hr: HRESULT, out: *const c_void) -> Result<*const Reading, HRESULT> {
-        if hr == S_OK {
-            Ok(out.cast())
-        } else {
-            assert!(out.is_null());
-            Err(hr)
-        }
-    }
-
-    fn current(hub: &Hub, kind: u32, device: usize) -> Result<*const Reading, HRESULT> {
-        type Current = extern "system" fn(This, u32, *const Device, Out) -> HRESULT;
-        let mut out = std::ptr::null();
-        let hr = slot::<Current, _>(&hub.object, 0x20)(
-            &hub.object,
-            kind,
-            &hub.devices[device],
-            &mut out,
-        );
-        result(hr, out)
-    }
-
-    fn walk(hub: &Hub, offset: usize, from: *const Reading) -> Result<*const Reading, HRESULT> {
-        type Walk = extern "system" fn(This, *const Reading, u32, *const Device, Out) -> HRESULT;
-        let mut out = std::ptr::null();
-        let device = reading(from).device;
-        let hr =
-            slot::<Walk, _>(&hub.object, offset)(&hub.object, from, GAMEPAD_KIND, device, &mut out);
-        result(hr, out)
-    }
-
-    fn pad(reading: *const Reading) -> PadState {
-        let mut state = PadState::default();
-        let get =
-            slot::<extern "system" fn(*const Reading, *mut PadState) -> bool, _>(reading, 0xb0);
-        assert!(get(reading, &mut state));
-        state
-    }
-
-    fn stamp(reading: *const Reading) -> (u64, u64) {
-        let time = slot::<extern "system" fn(*const Reading) -> u64, _>(reading, 0x28);
-        let sequence = slot::<extern "system" fn(*const Reading, u32) -> u64, _>(reading, 0x20);
-        (time(reading), sequence(reading, GAMEPAD_KIND))
-    }
-
-    fn release(reading: *const Reading) {
-        slot::<extern "system" fn(*const Reading) -> u32, _>(reading, 0x10)(reading);
-    }
+mod extended_scan_tests {
+    use super::extended_scan_code;
 
     #[test]
-    fn ordinal_one_resolves_to_create() {
-        let r = HleResolver::new(HostPolicy::none());
-        assert_eq!(
-            r.classify("GameInput.dll", &ImportSymbol::Ordinal(1)),
-            Some(Provenance::Hle)
-        );
-        assert_eq!(r.classify("GameInput.dll", &ImportSymbol::Ordinal(2)), None);
-    }
-
-    #[test]
-    fn pads_connect_report_and_disconnect() {
-        let (hub, host) = fake();
-        let log = Log::default();
-        register(hub, GAMEPAD_KIND, 2, &log);
-        // Blocking enumeration ran before registration returned: with no
-        // host pad the keyboard's stand-in is the only one.
-        assert_eq!(*log.lock().unwrap(), [(FALLBACK, STATUS_CONNECTED, 0)]);
-
-        host.lock().unwrap().pads[1] = Some(PadState {
-            buttons: A,
-            left_x: 0.5,
-            ..Default::default()
-        });
-        hub.poll();
-        assert_eq!(
-            log.lock().unwrap()[1..],
-            [(1, STATUS_CONNECTED, 0), (FALLBACK, 0, STATUS_CONNECTED)]
-        );
-
-        let first = current(hub, GAMEPAD_KIND, 1).unwrap();
-        assert_eq!(pad(first).buttons, A);
-        assert_eq!(pad(first).left_x, 0.5);
-        // No change, no new reading.
-        hub.poll();
-        let again = current(hub, GAMEPAD_KIND, 1).unwrap();
-        assert_eq!(again, first);
-        release(again);
-
-        std::thread::sleep(Duration::from_millis(2));
-        host.lock().unwrap().pads[1].as_mut().unwrap().buttons = B;
-        hub.poll();
-        let second = current(hub, GAMEPAD_KIND, 1).unwrap();
-        assert_eq!(pad(second).buttons, B);
-        let (t1, s1) = stamp(first);
-        let (t2, s2) = stamp(second);
-        assert!(t2 > t1 && s2 == s1 + 1);
-        assert!(t2 <= now());
-
-        // The title's edge check: previous of current, and back again.
-        assert_eq!(walk(hub, 0x30, second), Ok(first));
-        assert_eq!(walk(hub, 0x28, first), Ok(second));
-        assert_eq!(walk(hub, 0x28, second), Err(READING_NOT_FOUND));
-        assert_eq!(walk(hub, 0x30, first), Err(READING_NOT_FOUND));
-        for r in [first, first, second, second] {
-            release(r);
+    fn extended_scan_code_flags_arrows_and_nav_keys() {
+        for &(vk, raw) in &[
+            (0x21u8, 0x49u32),
+            (0x22, 0x51),
+            (0x23, 0x4F),
+            (0x24, 0x47),
+            (0x25, 0x4B),
+            (0x26, 0x48),
+            (0x27, 0x4D),
+            (0x28, 0x50),
+            (0x2D, 0x52),
+            (0x2E, 0x53),
+            (0x5B, 0x5B),
+            (0x5C, 0x5C),
+            (0x5D, 0x5D),
+            (0x6F, 0x35),
+            (0xA3, 0x1D),
+            (0xA5, 0x38),
+        ] {
+            assert_eq!(extended_scan_code(vk, raw), raw | 0xE000, "vk {vk:#x}");
         }
-
-        host.lock().unwrap().pads[1] = None;
-        hub.poll();
-        assert_eq!(
-            log.lock().unwrap()[3..],
-            [(1, 0, STATUS_CONNECTED), (FALLBACK, STATUS_CONNECTED, 0)]
-        );
-        assert_eq!(current(hub, GAMEPAD_KIND, 1), Err(DEVICE_DISCONNECTED));
-        // The stand-in is back, at rest.
-        let rest = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
-        assert_eq!(pad(rest), PadState::default());
-        release(rest);
-    }
-
-    #[test]
-    fn keys_feed_the_keyboard_and_the_stand_in_pad() {
-        let (hub, host) = fake();
-        let log = Log::default();
-        register(hub, KEYBOARD_KIND, 2, &log);
-        assert_eq!(*log.lock().unwrap(), [(KEYBOARD, STATUS_CONNECTED, 0)]);
-
-        let keys = vec![key(b'W'), key(0x0D), key(b'L'), key(b'C')];
-        host.lock().unwrap().keys = keys.clone();
-        hub.poll();
-        let r = current(hub, KEYBOARD_KIND, KEYBOARD).unwrap();
-        let count = slot::<extern "system" fn(*const Reading) -> u32, _>(r, 0x70);
-        let state =
-            slot::<extern "system" fn(*const Reading, u32, *mut KeyState) -> u32, _>(r, 0x78);
-        assert_eq!(count(r), 4);
-        let mut got = [KeyState::default(); 8];
-        assert_eq!(state(r, 8, got.as_mut_ptr()), 4);
-        assert_eq!(got[..4], keys[..]);
-        release(r);
-
-        let r = current(hub, GAMEPAD_KIND, FALLBACK).unwrap();
-        assert_eq!(
-            pad(r),
-            PadState {
-                buttons: A,
-                left_y: 1.0,
-                right_x: 1.0,
-                right_trigger: 1.0,
-                ..Default::default()
-            }
-        );
-        release(r);
-        // A keyboard reading is no gamepad reading.
-        assert_eq!(current(hub, GAMEPAD_KIND, KEYBOARD), Err(READING_NOT_FOUND));
-    }
-
-    #[test]
-    fn async_enumeration_waits_for_the_poll_and_unregistering_stops_callbacks() {
-        let (hub, host) = fake();
-        let log = Log::default();
-        let token = register(hub, GAMEPAD_KIND, ASYNC_ENUMERATION, &log);
-        assert!(log.lock().unwrap().is_empty());
-        hub.poll();
-        assert_eq!(*log.lock().unwrap(), [(FALLBACK, STATUS_CONNECTED, 0)]);
-
-        let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(&hub.object, 0x68);
-        assert!(unregister(&hub.object, token, 5000));
-        host.lock().unwrap().pads[0] = Some(PadState::default());
-        hub.poll();
-        assert_eq!(log.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn unregistering_waits_for_a_running_callback() {
-        use std::sync::atomic::AtomicBool;
-        static INSIDE: AtomicBool = AtomicBool::new(false);
-        static LEAVE: AtomicBool = AtomicBool::new(false);
-        static FROM_INSIDE: AtomicU32 = AtomicU32::new(0);
-        extern "system" fn slow(
-            token: u64,
-            context: *mut c_void,
-            _: *const Device,
-            _: u64,
-            _: u32,
-            _: u32,
-        ) {
-            // From inside its own callback, unregistering fails at once.
-            let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(context, 0x68);
-            if !unregister(context.cast(), token, 0) {
-                FROM_INSIDE.fetch_add(1, Ordering::SeqCst);
-            }
-            INSIDE.store(true, Ordering::SeqCst);
-            while !LEAVE.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(1));
-            }
+        for &(vk, raw) in &[
+            (b'W', 0x11u32),
+            (0x20, 0x39),
+            (0x60, 0x52),
+            (0x64, 0x4B),
+            (0x68, 0x48),
+            (0xA0, 0x2A),
+            (0xA2, 0x1D),
+            (0xA4, 0x38),
+        ] {
+            assert_eq!(extended_scan_code(vk, raw), raw, "vk {vk:#x}");
         }
-        let (hub, host) = fake();
-        type Register = extern "system" fn(
-            This,
-            *const Device,
-            u32,
-            u32,
-            u32,
-            *mut c_void,
-            Option<DeviceCallback>,
-            *mut u64,
-        ) -> HRESULT;
-        let register = slot::<Register, _>(&hub.object, 0x48);
-        let mut token = 0;
-        let context = (&raw const hub.object).cast_mut().cast();
-        assert_eq!(
-            register(&hub.object, std::ptr::null(), GAMEPAD_KIND, 1, 0, context, Some(slow), &mut token),
-            S_OK
-        );
-        host.lock().unwrap().pads[1] = Some(PadState::default());
-        let poller = std::thread::spawn(|| hub.poll());
-        while !INSIDE.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(&hub.object, 0x68);
-        assert!(!unregister(&hub.object, token, 5000), "times out while it runs");
-        let leave = std::thread::spawn(|| {
-            std::thread::sleep(Duration::from_millis(50));
-            LEAVE.store(true, Ordering::SeqCst);
-        });
-        let start = Instant::now();
-        assert!(unregister(&hub.object, token, u64::MAX), "waits for it");
-        assert!(start.elapsed() >= Duration::from_millis(40));
-        assert_eq!(FROM_INSIDE.load(Ordering::SeqCst), 1);
-        poller.join().unwrap();
-        leave.join().unwrap();
     }
+}
+
+#[cfg(test)]
+mod sdl_switch_tests {
+    use super::sdl_allowed;
 
     #[test]
-    fn devices_are_found_by_id_and_rumble_reaches_the_host() {
-        let (hub, host) = fake();
-        host.lock().unwrap().pads[2] = Some(PadState::default());
-        hub.poll();
-        let device = &hub.devices[2] as *const Device;
-        let info = slot::<extern "system" fn(*const Device) -> *const u8, _>(device, 0x18);
-        // SAFETY: the info has the id at +0x20.
-        let id = unsafe { *(info(device).add(0x20) as *const [u8; 32]) };
-        assert_ne!(id, [0; 32]);
-
-        type Find = extern "system" fn(This, *const [u8; 32], Out) -> HRESULT;
-        let find = slot::<Find, _>(&hub.object, 0x80);
-        let mut out = std::ptr::null();
-        assert_eq!(find(&hub.object, &id, &mut out), S_OK);
-        assert_eq!(out, device.cast());
-        assert_eq!(find(&hub.object, &[1; 32], &mut out), DEVICE_NOT_FOUND);
-        assert!(out.is_null());
-
-        type Rumble = extern "system" fn(*const Device, *const [f32; 4]);
-        let rumble = slot::<Rumble, _>(device, 0x50);
-        rumble(device, &[0.5, 1.0, 1.0, 1.0]);
-        rumble(&hub.devices[FALLBACK], &[1.0; 4]);
-        rumble(device, std::ptr::null());
-        assert_eq!(host.lock().unwrap().rumble, [(2, 32767, 65535), (2, 0, 0)]);
+    fn victory_sdl_off_values_skip_sdl_and_anything_else_keeps_it() {
+        for off in ["0", "off", "OFF", "false", "False", "no", "NO", " 0 ", "off\n"] {
+            assert!(!sdl_allowed(Some(off)), "{off:?} keeps SDL");
+        }
+        for on in [None, Some(""), Some("1"), Some("on"), Some("true"), Some("yes"), Some("auto"), Some("00"), Some("nope")] {
+            assert!(sdl_allowed(on), "{on:?} skips SDL");
+        }
     }
 }

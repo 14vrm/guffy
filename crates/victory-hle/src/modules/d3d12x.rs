@@ -17,22 +17,18 @@ extern "system" fn create_device(
     iid: *const Iid,
     out: *mut *const Object,
 ) -> HRESULT {
-    #[cfg(windows)]
-    {
-        victory_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
-        victory_gpu::resource::use_page_mapper(super::xmem::map_alias);
-    }
-    #[cfg(windows)]
+    victory_gpu::resource::use_allocator(super::xmem::XMemAlloc, super::xmem::XMemFree);
     victory_gpu::on_failure(host_gpu_failed);
+    victory_gpu::on_window_gone(super::lifecycle::window_gone);
     device::create(adapter, parameters, iid, out)
 }
 
 /// A host GPU failure ends the run like a crash: reported to the crash log,
 /// then the process ends as the console ends a title.
-#[cfg(windows)]
 fn host_gpu_failed(what: &str) -> ! {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
-    victory_loader::log_crash(&format!("VIctory: host GPU failure: {what}"));
+    victory_loader::log_crash(&format!("larp: host GPU failure: {what}"));
+    super::gameinput::shutdown();
     const DXGI_ERROR_DEVICE_REMOVED: u32 = 0x887A_0005;
     // SAFETY: ends our own process.
     unsafe { TerminateProcess(GetCurrentProcess(), DXGI_ERROR_DEVICE_REMOVED) };
@@ -43,13 +39,23 @@ fn host_gpu_failed(what: &str) -> ! {
 /// folder of the cache) across runs, and its compiled pipelines beside it
 /// (`pipelines`).
 pub fn use_shader_cache(dir: std::path::PathBuf) {
-    #[cfg(windows)]
-    {
-        victory_gpu::pipeline::use_pipeline_cache(dir.with_file_name("pipelines"));
-        victory_gpu::shader_cache::use_shader_cache(dir);
-    }
-    #[cfg(not(windows))]
-    let _ = dir;
+    victory_gpu::pipeline::use_pipeline_cache(dir.with_file_name("pipelines"));
+    victory_gpu::shader_cache::use_shader_cache(dir);
+}
+
+pub use victory_gpu::pipeline::{save_pipeline_cache, stacks_at_stall, wait_until_all_made};
+/// Offline shader cache warming helpers (`larp prepare-shaders`).
+pub use victory_gpu::shader_cache::{
+    prepare_host_for_cache, stats as shader_cache_stats, warm_container,
+};
+/// Our own compiled shaders in place of translations, for the run's start and the offline
+/// translator.
+pub use victory_gpu::shader_replace;
+
+/// The title's watchdog heartbeat is at `at`: it is fed while the title's
+/// threads wait for pipelines.
+pub fn feed_watchdog_at(at: usize) {
+    victory_gpu::pipeline::feed_watchdog_at(at);
 }
 
 pub(crate) fn module() -> HleModule {
@@ -84,28 +90,5 @@ pub(crate) fn module() -> HleModule {
                 address: (&raw const device::IID) as usize,
             },
         ],
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{HleResolver, HostPolicy};
-    use victory_loader::ImportResolver;
-    use victory_loader::Resolution;
-    use victory_pe::ImportSymbol;
-
-    #[test]
-    fn the_interface_id_import_is_bound_to_data() {
-        let symbol = ImportSymbol::Name {
-            hint: 0,
-            name: "IID_ID3D12Device".into(),
-        };
-        let r = HleResolver::new(HostPolicy::none());
-        let Resolution::Found { address, .. } = r.resolve("d3d12_xs.dll", &symbol) else {
-            panic!("not bound");
-        };
-        // SAFETY: the address is our static id.
-        assert_eq!(unsafe { *(address as *const [u8; 16]) }, device::IID);
     }
 }

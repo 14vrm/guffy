@@ -705,7 +705,7 @@ pub(super) fn ds_pair(name: &str) -> bool {
 }
 
 /// Dwords of a type suffix such as `b64` or `f32`.
-fn type_dwords(token: &str) -> u8 {
+pub(super) fn type_dwords(token: &str) -> u8 {
     match token {
         "b64" | "u64" | "i64" | "f64" => 2,
         _ => 1,
@@ -728,8 +728,7 @@ fn salu_dwords(name: &str) -> (u8, u8, u8) {
 }
 
 /// (vdst, [src0, src1, src2]) dwords of a VALU opcode.
-fn valu_dwords(name: &str) -> (u8, [u8; 3]) {
-    let parts: Vec<&str> = name.split('_').collect();
+pub(super) fn valu_dwords(name: &str) -> (u8, [u8; 3]) {
     match name {
         "v_lshlrev_b64" | "v_lshrrev_b64" | "v_ashrrev_i64" => (2, [1, 2, 2]),
         "v_ldexp_f64" | "v_trig_preop_f64" | "v_cmp_class_f64" | "v_cmpx_class_f64" => {
@@ -739,11 +738,14 @@ fn valu_dwords(name: &str) -> (u8, [u8; 3]) {
         "v_qsad_pk_u16_u8" | "v_mqsad_pk_u16_u8" => (2, [2, 1, 2]),
         "v_mqsad_u32_u8" => (4, [2, 1, 4]),
         "v_frexp_exp_i32_f64" => (1, [2; 3]),
-        _ if parts.len() == 4 && parts[1] == "cvt" => {
-            (type_dwords(parts[2]), [type_dwords(parts[3]); 3])
-        }
         _ => {
-            let n = type_dwords(parts.last().copied().unwrap_or(""));
+            let mut parts = name.split('_');
+            if let (Some(_), Some("cvt"), Some(dst), Some(src), None) =
+                (parts.next(), parts.next(), parts.next(), parts.next(), parts.next())
+            {
+                return (type_dwords(dst), [type_dwords(src); 3]);
+            }
+            let n = type_dwords(name.rsplit('_').next().unwrap_or(""));
             (n, [n; 3])
         }
     }
@@ -787,6 +789,13 @@ fn image_addr_dwords(name: &str, dim: u8, a16: bool) -> u8 {
         (4, 2),
     ];
     let (coords, grads) = DIMS[usize::from(dim & 7)];
+    // LOD queries use spatial coordinates only. Drop the array slice
+    // before packing a16 pairs or deciding how many NSA registers to read.
+    let coords = if name == "image_get_lod" && matches!(dim, 4 | 5) {
+        coords - 1
+    } else {
+        coords
+    };
     match name {
         "image_bvh_intersect_ray" => return if a16 { 8 } else { 11 },
         "image_bvh64_intersect_ray" => return if a16 { 9 } else { 12 },

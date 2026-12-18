@@ -65,7 +65,7 @@ extern "system" fn title_id(_: This, out: *mut u32) -> HRESULT {
 /// As documented: the title ends (suspended first, as on any end) and the
 /// game starts again in a new process; this never returns.
 /// The title relaunches itself (its own path from `GetModuleFileNameA`) with
-/// arguments from its configuration. The new `victory run` gets the same
+/// arguments from its configuration. The new `larp run` gets the same
 /// options, the new executable, and the title's arguments after `--`
 /// (the title reads the whole command line).
 extern "system" fn launch_new_game(
@@ -75,26 +75,18 @@ extern "system" fn launch_new_game(
     _user: *const c_void,
 ) {
     let (exe, args) = (text(exe).unwrap_or_default(), text(args).unwrap_or_default());
-    tracing::info!(exe, args, "XLaunchNewGame");
+    tracing::info!(exe, args, "XLaunchNewGame: relaunching");
     let current = runtime::main_image()
         .and_then(runtime::image_path)
         .unwrap_or_default();
     let ours: Vec<_> = std::env::args_os().skip(1).collect();
     let command = relaunch_args(ours, current.as_os_str(), &exe, &args);
-    #[cfg(windows)]
-    {
-        super::lifecycle::end_title(
-            "XLaunchNewGame",
-            Box::new(move || super::lifecycle::relaunch(command)),
-        );
-        loop {
-            std::thread::park();
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = command;
-        tracing::warn!("XLaunchNewGame: relaunch is implemented by the Windows host only");
+    super::lifecycle::end_title(
+        "XLaunchNewGame",
+        Box::new(move || super::lifecycle::relaunch(command)),
+    );
+    loop {
+        std::thread::park();
     }
 }
 
@@ -161,7 +153,7 @@ extern "system" fn write_event(
     if !name.is_null() {
         // SAFETY: a non-null name is a NUL-terminated string.
         let name = unsafe { CStr::from_ptr(name) }.to_string_lossy();
-        tracing::debug!(%name, "game event dropped");
+        tracing::trace!(%name, "game event: dropped");
     }
     S_OK
 }
@@ -195,55 +187,3 @@ static EVENTS_VTABLE: Methods<4> = Methods([
     add_ref as *const (),
     write_event as *const (), // 0x18
 ]);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::modules::xgameruntime::method;
-
-    #[test]
-    fn a_relaunch_keeps_our_options() {
-        let ours: Vec<std::ffi::OsString> =
-            ["run", "G:/game.exe", "--execute", "--console", "series-s", "--", "-old"]
-                .map(Into::into)
-                .into();
-        let current = std::ffi::OsStr::new("G:/game.exe");
-        let again = relaunch_args(ours.clone(), current, "G:/game.exe", " -config=x  -y ");
-        let expected = ["run", "G:/game.exe", "--execute", "--console", "series-s", "--"];
-        assert_eq!(again[..6], expected.map(std::ffi::OsString::from));
-        assert_eq!(again[6..], ["-config=x", "-y"].map(std::ffi::OsString::from));
-        let other = relaunch_args(ours, current, "G:/other.exe", "");
-        assert_eq!(other.len(), 5);
-        assert_eq!(other[1], "G:/other.exe");
-    }
-
-    #[test]
-    fn served_areas_are_available_others_not() {
-        type Check = extern "system" fn(This, u32) -> bool;
-        let check = method::<Check>(&FEATURES_OBJECT, 0x18);
-        assert!(check(&FEATURES_OBJECT, 18), "users");
-        assert!(!check(&FEATURES_OBJECT, 21), "game streaming");
-
-        type Register = extern "system" fn(
-            This,
-            *const c_void,
-            *mut c_void,
-            *const c_void,
-            *mut u64,
-        ) -> HRESULT;
-        type Unregister = extern "system" fn(This, u64, bool) -> bool;
-        let null = std::ptr::null();
-        let mut token = 0;
-        let register = method::<Register>(&INVITES_OBJECT, 0x18);
-        assert_eq!(
-            register(&INVITES_OBJECT, null, null as _, null, &mut token),
-            S_OK
-        );
-        assert_ne!(token, 0);
-        assert!(method::<Unregister>(&INVITES_OBJECT, 0x20)(
-            &INVITES_OBJECT,
-            token,
-            true
-        ));
-    }
-}

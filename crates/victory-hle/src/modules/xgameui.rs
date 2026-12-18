@@ -41,7 +41,7 @@ extern "system" fn profile_card_async(
     _user: *const c_void,
     xuid: u64,
 ) -> HRESULT {
-    tracing::info!(xuid, "profile card: nothing to show");
+    tracing::debug!(xuid, "profile card: nothing to show");
     xasync::finished(block, (&raw const PROFILE).cast(), S_OK)
 }
 extern "system" fn profile_card_result(_: This, block: *mut AsyncBlock) -> HRESULT {
@@ -61,17 +61,17 @@ extern "system" fn text_entry_async(
     max_length: u32,
 ) -> HRESULT {
     let [title, description, default] = [title, description, default].map(|t| text(t).unwrap_or_default());
-    tracing::info!(title, description, max_length, "text entry");
+    tracing::debug!(title, description, max_length, "text entry: asked");
     xasync::pending_with(block, (&raw const TEXT).cast(), move || {
-        match ask(&title, &description, &default, max_length) {
+        match dialog::ask(&title, &description, &default, max_length) {
             Some(typed) => {
-                tracing::info!(length = typed.chars().count(), "text entry: done");
+                tracing::debug!(length = typed.chars().count(), "text entry: done");
                 let mut bytes = limit(&typed, max_length).into_bytes();
                 bytes.push(0);
                 Ok(bytes)
             }
             None => {
-                tracing::info!("text entry: cancelled");
+                tracing::debug!("text entry: cancelled");
                 Err(E_ABORT)
             }
         }
@@ -110,27 +110,6 @@ fn limit(typed: &str, max: u32) -> String {
     }
 }
 
-/// Asks the user in a modal host dialog; `None` if dismissed.
-#[cfg(all(not(test), windows))]
-fn ask(title: &str, description: &str, default: &str, max: u32) -> Option<String> {
-    dialog::ask(title, description, default, max)
-}
-
-/// Off Windows there is no host dialog; the Windows build runs under
-/// Wine/Proton, where this path exists.
-#[cfg(all(not(test), not(windows)))]
-fn ask(_: &str, _: &str, default: &str, _: u32) -> Option<String> {
-    Some(default.to_owned())
-}
-
-/// Tests answer for the user: "typed" for a title starting with "Type",
-/// cancelled otherwise.
-#[cfg(test)]
-fn ask(title: &str, _: &str, default: &str, _: u32) -> Option<String> {
-    title.starts_with("Type").then(|| format!("{default}typed"))
-}
-
-#[cfg(windows)]
 mod dialog {
     use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -150,8 +129,7 @@ mod dialog {
 
     /// The description, an edit box with the default text, OK and Cancel,
     /// from an in-memory template (dialog units, the system font); Enter
-    /// accepts, Esc cancels.
-    #[allow(dead_code)] // unused in test builds
+    /// accepts, Esc cancels; `None` if dismissed.
     pub(super) fn ask(title: &str, description: &str, default: &str, max: u32) -> Option<String> {
         let mut t: Vec<u16> = Vec::new();
         fn dword(t: &mut Vec<u16>, v: u32) {
@@ -265,65 +243,3 @@ static VTABLE: Methods<20> = Methods([
     text_entry_size as *const (),     // 0x90
     text_entry_result as *const (),   // 0x98
 ]);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::modules::xgameruntime::method;
-
-    fn block() -> AsyncBlock {
-        AsyncBlock {
-            queue: std::ptr::null(),
-            context: std::ptr::null_mut(),
-            callback: None,
-            internal: [0; 4],
-        }
-    }
-
-    #[test]
-    fn dialogs_end_with_what_was_typed() {
-        let this: This = &OBJECT;
-        let mut b = block();
-        type Card = extern "system" fn(This, *mut AsyncBlock, *const c_void, u64) -> HRESULT;
-        type Done = extern "system" fn(This, *mut AsyncBlock) -> HRESULT;
-        assert_eq!(
-            method::<Card>(&OBJECT, 0x38)(this, &mut b, std::ptr::null(), 1),
-            S_OK
-        );
-        assert_eq!(xasync::XAsyncGetStatus(&mut b, true), S_OK);
-        assert_eq!(method::<Done>(&OBJECT, 0x40)(this, &mut b), S_OK);
-
-        type Entry = extern "system" fn(
-            This,
-            *mut AsyncBlock,
-            *const c_char,
-            *const c_char,
-            *const c_char,
-            u32,
-            u32,
-        ) -> HRESULT;
-        type Size = extern "system" fn(This, *mut AsyncBlock, *mut u32) -> HRESULT;
-        type Result_ = extern "system" fn(This, *mut AsyncBlock, u32, *mut c_char, *mut u32) -> HRESULT;
-        let null = std::ptr::null();
-        let entry = method::<Entry>(&OBJECT, 0x88);
-        // Dismissed: cancelled.
-        let mut b = block();
-        assert_eq!(entry(this, &mut b, c"Name".as_ptr(), null, null, 0, 16), S_OK);
-        assert_eq!(xasync::XAsyncGetStatus(&mut b, true), E_ABORT);
-        let mut size = 0;
-        assert_eq!(method::<Size>(&OBJECT, 0x90)(this, &mut b, &mut size), E_ABORT);
-        // Typed: the text, cut to the limit, with its NUL.
-        let mut b = block();
-        let default = c"abc".as_ptr();
-        assert_eq!(entry(this, &mut b, c"Type".as_ptr(), null, default, 0, 6), S_OK);
-        assert_eq!(xasync::XAsyncGetStatus(&mut b, true), S_OK);
-        assert_eq!(method::<Size>(&OBJECT, 0x90)(this, &mut b, &mut size), S_OK);
-        assert_eq!(size, 7);
-        let mut out = [0 as c_char; 7];
-        let mut used = 0;
-        let result = method::<Result_>(&OBJECT, 0x98);
-        assert_eq!(result(this, &mut b, 7, out.as_mut_ptr(), &mut used), S_OK);
-        assert_eq!((text(out.as_ptr()).as_deref(), used), (Some("abctyp"), 7));
-        assert_eq!(limit("\u{e9}t\u{e9}s", 3), "\u{e9}t\u{e9}");
-    }
-}

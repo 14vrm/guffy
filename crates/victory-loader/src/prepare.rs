@@ -98,9 +98,11 @@ pub fn prepare(original: &[u8]) -> Result<PreparedImage, PrepareError> {
         // the loader maps the copy away from its preferred base (Wine always
         // does for DYNAMIC_BASE images), and the loader then reads callbacks
         // from there. Make that entry a no-op.
-        let field_rva = tls.directory_rva + layout::TLS64_ADDRESS_OF_CALLBACKS as u32;
+        let field_rva = tls
+            .directory_rva
+            .checked_add(layout::TLS64_ADDRESS_OF_CALLBACKS as u32);
         for (entry, target) in dir64_relocations(&bytes, &info) {
-            if target == field_rva {
+            if Some(target) == field_rva {
                 write_u16(&mut bytes, entry, 0)?; // IMAGE_REL_BASED_ABSOLUTE
             }
         }
@@ -147,8 +149,11 @@ fn dir64_relocations(bytes: &[u8], info: &ImageInfo) -> Vec<(usize, u32)> {
                 break;
             };
             let e = u16::from_le_bytes([e[0], e[1]]);
-            if e >> 12 == DIR64 {
-                out.push((entry, page + u32::from(e & 0xFFF)));
+            // A sum past 4 GiB names nothing in an image.
+            if e >> 12 == DIR64
+                && let Some(target) = page.checked_add(u32::from(e & 0xFFF))
+            {
+                out.push((entry, target));
             }
         }
         at += block;
@@ -175,114 +180,84 @@ fn write(bytes: &mut [u8], at: usize, v: &[u8]) -> Result<(), PrepareError> {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(windows)]
     use super::*;
 
-    #[cfg(windows)]
-    #[test]
-    fn patches_own_test_binary() {
-        use super::*;
-        let original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let prepared = prepare(&original).unwrap();
-        assert!(!prepared.info.is_dll(), "info describes the original");
-        assert!(prepared.info.import_count() > 0);
+    const IMAGE_BASE: u64 = 0x1_4000_0000;
+    const OPT: usize = 0x58;
+    /// Relocation section at RVA 0x2000 and file offset 0x600.
+    const DATA: usize = 0x600;
 
-        let patched = ImageInfo::parse(&prepared.bytes).unwrap();
-        assert!(patched.is_dll());
-        assert_eq!(patched.entry_rva, 0);
-        assert!(patched.imports.is_empty());
-        assert_eq!(patched.dll_characteristics & dll_flags::FORCE_INTEGRITY, 0);
-        if let Some(tls) = &patched.tls {
-            assert_eq!(tls.callbacks_va, 0);
-            let field = tls.directory_rva + layout::TLS64_ADDRESS_OF_CALLBACKS as u32;
-            assert!(
-                dir64_relocations(&prepared.bytes, &patched)
-                    .iter()
-                    .all(|&(_, target)| target != field),
-                "the cleared callback pointer must not be relocated"
-            );
+    fn put(bytes: &mut [u8], at: usize, v: &[u8]) {
+        bytes[at..at + v.len()].copy_from_slice(v);
+    }
+    fn u16_at(bytes: &[u8], at: usize) -> u16 {
+        u16::from_le_bytes([bytes[at], bytes[at + 1]])
+    }
+
+    /// A synthetic PE32+ image with separate TLS and relocation sections.
+    /// The callback array remains in the second section even for a bad TLS RVA.
+    fn image(tls_rva: u32, page: u32, entries: &[u16]) -> Vec<u8> {
+        let mut b = vec![0u8; 0xA00];
+        put(&mut b, 0, b"MZ");
+        put(&mut b, 0x3C, &0x40u32.to_le_bytes());
+        put(&mut b, 0x40, b"PE\0\0");
+        put(&mut b, 0x44, &0x8664u16.to_le_bytes());
+        put(&mut b, 0x46, &2u16.to_le_bytes());
+        put(&mut b, 0x54, &0xF0u16.to_le_bytes());
+        put(&mut b, OPT, &0x20Bu16.to_le_bytes());
+        put(&mut b, OPT + 24, &IMAGE_BASE.to_le_bytes());
+        put(&mut b, OPT + 56, &0x3000u32.to_le_bytes());
+        put(&mut b, OPT + 108, &16u32.to_le_bytes());
+        let size = 8 + 2 * entries.len() as u32;
+        let mut directory = |index: usize, rva: u32, size: u32| {
+            put(&mut b, OPT + 112 + 8 * index, &rva.to_le_bytes());
+            put(&mut b, OPT + 116 + 8 * index, &size.to_le_bytes());
+        };
+        directory(dir::BASERELOC, 0x2000, size);
+        directory(9, tls_rva, 40);
+        for (i, rva, file) in [(0, tls_rva, 0x400u32), (1, 0x2000, DATA as u32)] {
+            let at = OPT + 0xF0 + 40 * i;
+            put(&mut b, at + 8, &0x200u32.to_le_bytes());
+            put(&mut b, at + 12, &rva.to_le_bytes());
+            put(&mut b, at + 16, &0x200u32.to_le_bytes());
+            put(&mut b, at + 20, &file.to_le_bytes());
         }
-        // Nothing else moved: same sections, same size.
-        assert_eq!(patched.sections.len(), prepared.info.sections.len());
-        assert_eq!(prepared.bytes.len(), original.len());
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn keeps_iat_slots_when_import_size_excludes_the_terminator() {
-        let mut original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let info = ImageInfo::parse(&original).unwrap();
-        let directory = layout::data_directory_offset(&original, dir::IMPORT).unwrap();
-        // This linker layout counts the descriptors for real modules only.
-        let descriptor_bytes = u32::try_from(info.imports.len()).unwrap() * IMPORT_DESCRIPTOR_SIZE;
-        write_u32(&mut original, directory + 4, descriptor_bytes).unwrap();
-        let prepared = prepare(&original).unwrap();
-        let empty = layout::read_u32(&prepared.bytes, directory).unwrap();
-        assert_eq!(
-            empty,
-            layout::read_u32(&original, directory).unwrap() + descriptor_bytes
-        );
-        assert_eq!(
-            layout::read_u32(&prepared.bytes, directory + 4),
-            Some(IMPORT_DESCRIPTOR_SIZE)
-        );
-        let at = info.rva_to_file_offset(empty).unwrap() as usize;
-        assert_eq!(
-            &prepared.bytes[at..at + IMPORT_DESCRIPTOR_SIZE as usize],
-            &[0; 20]
-        );
-        let iat = layout::data_directory_offset(&original, dir::IAT).unwrap();
-        assert_eq!(
-            &prepared.bytes[iat..iat + layout::DATA_DIRECTORY_SIZE],
-            &original[iat..iat + layout::DATA_DIRECTORY_SIZE]
-        );
-        assert_eq!(prepared.info.import_count(), info.import_count());
-        for module in &prepared.info.imports {
-            for entry in &module.entries {
-                let at = info.rva_to_file_offset(entry.iat_slot_rva).unwrap() as usize;
-                assert_eq!(&prepared.bytes[at..at + 8], &original[at..at + 8]);
-            }
+        put(&mut b, 0x418, &(IMAGE_BASE + 0x2100).to_le_bytes());
+        put(&mut b, DATA, &page.to_le_bytes());
+        put(&mut b, DATA + 4, &size.to_le_bytes());
+        for (i, entry) in entries.iter().enumerate() {
+            put(&mut b, DATA + 8 + 2 * i, &entry.to_le_bytes());
         }
+        b
     }
 
-    #[cfg(windows)]
     #[test]
-    fn windows_assigns_static_tls_to_a_prepared_dll() {
-        // Model a title DLL using our own linked image. Loading a DLL leaves
-        // its assigned index intact; the executable-specific redirect resets it.
-        let mut original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let flags =
-            layout::file_header_offset(&original).unwrap() + layout::FILE_HEADER_CHARACTERISTICS;
-        let characteristics =
-            ImageInfo::parse(&original).unwrap().characteristics | file_flags::DLL;
-        write_u16(&mut original, flags, characteristics).unwrap();
+    fn only_the_callback_pointer_relocation_is_cleared() {
+        let original = image(0x1000, 0x1000, &[0xa010, 0xa018, 0x3018, 0]);
         let prepared = prepare(&original).unwrap();
-        let info = &prepared.info;
-        let tls = info.tls.as_ref().expect("the test binary uses static TLS");
-        let directory = info.rva_to_file_offset(tls.directory_rva).unwrap() as usize;
-        let index_va = layout::read_u64(&original, directory + 16).unwrap();
-        let index_rva = index_va.checked_sub(info.image_base).unwrap();
-        assert!(index_rva + 4 <= u64::from(info.size_of_image));
-
-        let folder = tempfile::tempdir().unwrap();
-        let image = crate::load(&prepared, folder.path()).unwrap();
-        // SAFETY: the mapped test image contains the checked DWORD above.
-        let assigned =
-            unsafe { ((image.base() + index_rva as usize) as *const u32).read_unaligned() };
-        // SAFETY: the prepared DLL has never been attached or given to a caller.
-        unsafe { image.unload() };
-        assert_ne!(
-            assigned, 0,
-            "the process executable already owns TLS slot zero"
-        );
+        assert_eq!(layout::read_u64(&prepared.bytes, 0x418), Some(0));
+        assert_eq!(u16_at(&prepared.bytes, DATA + 8), 0xa010);
+        assert_eq!(u16_at(&prepared.bytes, DATA + 10), 0);
+        assert_eq!(u16_at(&prepared.bytes, DATA + 12), 0x3018);
+        assert_eq!(prepared.info.tls.unwrap().callbacks_va, IMAGE_BASE + 0x2100);
     }
 
-    #[cfg(windows)]
     #[test]
-    fn file_name_is_stable_per_build() {
-        let original = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let a = prepare(&original).unwrap();
-        let b = prepare(&original).unwrap();
-        assert_eq!(a.file_name(), b.file_name());
+    fn overflowing_relocations_are_skipped_individually() {
+        let original = image(0x1000, 0xffff_fff0, &[0xa010, 0xa008]);
+        let prepared = prepare(&original).unwrap();
+        assert_eq!(
+            dir64_relocations(&original, &prepared.info),
+            [(DATA + 10, 0xffff_fff8)]
+        );
+        assert_eq!(u16_at(&prepared.bytes, DATA + 8), 0xa010);
+    }
+
+    #[test]
+    fn overflowing_tls_field_never_matches_a_low_relocation() {
+        let original = image(0xffff_fff8, 0, &[0xa010, 0]);
+        let prepared = prepare(&original).unwrap();
+        assert_eq!(layout::read_u64(&prepared.bytes, 0x418), Some(0));
+        assert_eq!(u16_at(&prepared.bytes, DATA + 8), 0xa010);
     }
 }

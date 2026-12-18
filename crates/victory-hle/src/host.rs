@@ -84,7 +84,6 @@ impl HostPolicy {
 
 /// The host's own `name` from the System32 DLL `dll`: what a title import
 /// of it is bound to when we do not override it.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn function(dll: &str, name: &str) -> Option<usize> {
     let name = ImportSymbol::Name {
         hint: 0,
@@ -93,7 +92,6 @@ pub(crate) fn function(dll: &str, name: &str) -> Option<usize> {
     imp::resolve(dll, &name)
 }
 
-#[cfg(windows)]
 mod imp {
     use std::collections::HashMap;
     use std::ffi::CString;
@@ -138,12 +136,5 @@ mod imp {
             )
         } as usize;
         (handle != 0).then(|| *cache.entry(key).or_insert(handle))
-    }
-}
-
-#[cfg(not(windows))]
-mod imp {
-    pub(super) fn resolve(_dll: &str, _symbol: &victory_pe::ImportSymbol) -> Option<usize> {
-        None
     }
 }

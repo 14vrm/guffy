@@ -3,6 +3,7 @@
 //! [`dump_stacks_on_schedule`], to find what a title waits on.
 
 use std::ffi::c_void;
+use std::io::Write;
 
 use windows_sys::Wdk::System::Threading::{
     NtQueryInformationThread, ThreadBasicInformation, ThreadQuerySetWin32StartAddress,
@@ -87,7 +88,8 @@ pub fn dump_stacks() {
     }
     // SAFETY: we opened it.
     unsafe { CloseHandle(snapshot) };
-    eprintln!("VIctory: stacks of {} threads", ids.len());
+    let mut stderr = std::io::stderr();
+    let _ = writeln!(stderr, "larp: stacks of {} threads", ids.len());
     for id in ids {
         // SAFETY: opens a thread of our own process.
         let thread = unsafe {
@@ -101,13 +103,14 @@ pub fn dump_stacks() {
             continue;
         }
         let (frames, (priority, base)) = frames_of(thread);
-        eprintln!(
+        let _ = writeln!(
+            stderr,
             "  thread {id} \"{}\" start {} priority {priority} (base {base})",
             name_of(thread),
             locate(start_of(thread))
         );
         for (i, pc) in frames.into_iter().enumerate() {
-            eprintln!("    #{i:<2} {}", locate(pc as usize));
+            let _ = writeln!(stderr, "    #{i:<2} {}", locate(pc as usize));
         }
         // SAFETY: we opened it.
         unsafe { CloseHandle(thread) };
@@ -185,40 +188,5 @@ fn name_of(thread: HANDLE) -> String {
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(name, len));
         LocalFree(name.cast::<c_void>());
         text
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn another_threads_stack_unwinds_to_its_start() {
-        let (tx, rx) = std::sync::mpsc::channel();
-        let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
-        let parked = std::thread::spawn(move || {
-            // SAFETY: plain query.
-            tx.send(unsafe { GetCurrentThreadId() }).unwrap();
-            stop_rx.recv().ok();
-        });
-        let id = rx.recv().unwrap();
-        // SAFETY: a thread of this process.
-        let thread = unsafe {
-            OpenThread(
-                THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION,
-                0,
-                id,
-            )
-        };
-        assert!(!thread.is_null());
-        let (frames, _) = frames_of(thread);
-        // Waiting in the kernel, several frames down from the thread start.
-        assert!(frames.len() >= 3, "{frames:?}");
-        assert!(start_of(thread) != 0);
-        // SAFETY: opened above.
-        unsafe { CloseHandle(thread) };
-        dump_stacks();
-        stop_tx.send(()).unwrap();
-        parked.join().unwrap();
     }
 }

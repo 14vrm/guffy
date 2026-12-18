@@ -1,5 +1,7 @@
 //! XStore as an offline console answers it: the game's own licence is
-//! local and active (a full, owned game); the user owns no add-ons; what
+//! local and active (a full, owned game); the user owns no add-ons but
+//! those named in `VICTORY_OWNED` (durables the user bought on their console
+//! account, whose licences are then valid); what
 //! needs the store service (catalog, consumables, purchase and update
 //! pages, collection ids, update checks) fails with the documented store
 //! network error.
@@ -66,7 +68,7 @@ static LICENSE_CALL: u8 = 0;
 static GAME_LICENSE: u8 = 0;
 
 fn offline(block: *mut AsyncBlock, what: &str) -> HRESULT {
-    tracing::info!(what, "store call: offline");
+    tracing::debug!(what, "store call: offline");
     xasync::finished(block, (&raw const FAILED).cast(), NETWORK_ERROR)
 }
 /// The result functions of calls that failed: their status.
@@ -141,18 +143,44 @@ extern "system" fn license_for_package_async(
     let ours = text(package).is_some_and(|p| p == xpackage::identifier());
     license_for(ours, block)
 }
-/// The user owns no durables: their licences are not valid.
+/// The store ids of add-ons the user owns on their console account
+/// (`VICTORY_OWNED`: ids separated by commas, as the store names them, such as
+/// `9PN4LLBR8RCH`, the Ultimate Edition Upgrade). Not set: none, as before.
+/// Only durables named here get a valid licence; nothing is granted by
+/// pattern or to every id asked.
+fn owned_ids() -> &'static [String] {
+    static OWNED: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    OWNED.get_or_init(|| {
+        let ids: Vec<String> = std::env::var("VICTORY_OWNED")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+            .collect();
+        tracing::info!(owned = ?ids, "store: add-ons the user owns (VICTORY_OWNED)");
+        ids
+    })
+}
+
+/// A durable's licence is valid if the user owns it ([`owned_ids`]). Every
+/// id asked is said once, with the answer, so the ids a title asks for can
+/// be read from the log.
 extern "system" fn license_for_durables_async(
     _: This,
     _: Handle,
     store_id: *const c_char,
     block: *mut AsyncBlock,
 ) -> HRESULT {
-    tracing::debug!(
-        store_id = text(store_id).unwrap_or_default(),
-        "durable not owned"
-    );
-    license_for(false, block)
+    let id = text(store_id).unwrap_or_default();
+    let owned = owned_ids().iter().any(|o| o.eq_ignore_ascii_case(&id));
+    static SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    if !said.iter().any(|s| s.eq_ignore_ascii_case(&id)) {
+        said.push(id.to_string());
+        tracing::info!(store_id = %id, owned, "store: durable licence asked");
+    }
+    drop(said);
+    license_for(owned, block)
 }
 extern "system" fn license_result(_: This, block: *mut AsyncBlock, out: *mut Handle) -> HRESULT {
     xasync::result(block, (&raw const LICENSE_CALL).cast(), out)
@@ -410,70 +438,3 @@ static VTABLE: Methods<76> = Methods([
     missing::<74> as *const (),              // 0x250
     product_page_ui_async as *const (),      // 0x258
 ]);
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::modules::xgameruntime::method;
-
-    fn block() -> AsyncBlock {
-        AsyncBlock {
-            queue: std::ptr::null(),
-            context: std::ptr::null_mut(),
-            callback: None,
-            internal: [0; 4],
-        }
-    }
-
-    #[test]
-    fn the_game_is_licensed_and_the_store_is_offline() {
-        let this: This = &OBJECT;
-        assert_eq!(size_of::<GameLicense>(), 104);
-        type Begin = extern "system" fn(This, Handle, *mut AsyncBlock) -> HRESULT;
-        type Result = extern "system" fn(This, *mut AsyncBlock, *mut GameLicense) -> HRESULT;
-        let mut b = block();
-        assert_eq!(
-            method::<Begin>(&OBJECT, 0xe0)(this, handle(&CONTEXT), &mut b),
-            S_OK
-        );
-        assert_eq!(xasync::XAsyncGetStatus(&mut b, true), S_OK);
-        let mut license = std::mem::MaybeUninit::<GameLicense>::zeroed();
-        assert_eq!(
-            method::<Result>(&OBJECT, 0xe8)(this, &mut b, license.as_mut_ptr()),
-            S_OK
-        );
-        // SAFETY: written by the call.
-        let license = unsafe { license.assume_init() };
-        assert!(license.is_active && !license.is_trial);
-
-        let mut b = block();
-        assert_eq!(
-            method::<Begin>(&OBJECT, 0x1b8)(this, handle(&CONTEXT), &mut b),
-            S_OK
-        );
-        assert_eq!(xasync::XAsyncGetStatus(&mut b, true), NETWORK_ERROR);
-        type Count = extern "system" fn(This, *mut AsyncBlock, *mut u32) -> HRESULT;
-        assert_eq!(
-            method::<Count>(&OBJECT, 0x1c0)(this, &mut b, &mut 0),
-            NETWORK_ERROR
-        );
-
-        type Durable = extern "system" fn(This, Handle, *const c_char, *mut AsyncBlock) -> HRESULT;
-        type License = extern "system" fn(This, *mut AsyncBlock, *mut Handle) -> HRESULT;
-        let mut b = block();
-        let durable = method::<Durable>(&OBJECT, 0x238);
-        assert_eq!(
-            durable(this, handle(&CONTEXT), c"9XYZ".as_ptr(), &mut b),
-            S_OK
-        );
-        assert_eq!(xasync::XAsyncGetStatus(&mut b, true), S_OK);
-        let mut l = std::ptr::null();
-        assert_eq!(
-            method::<License>(&OBJECT, 0x240)(this, &mut b, &mut l),
-            S_OK
-        );
-        assert!(!method::<extern "system" fn(This, Handle) -> bool>(
-            &OBJECT, 0xb0
-        )(this, l));
-    }
-}

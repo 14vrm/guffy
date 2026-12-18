@@ -1,665 +1,526 @@
-//! The title's FidelityFX upscaler calls answered by AMD's PC FidelityFX
-//! loader for D3D12, `amd_fidelityfx_loader_dx12.dll` from the public
-//! FidelityFX SDK (2.x, `Kits/FidelityFX/signedbin`), in the folder
-//! `VICTORY_FFX_DIR` names.
+//! AMD's FidelityFX runtime on the host: the loader
+//! `amd_fidelityfx_loader_dx12.dll` and the effect libraries beside it
+//! (`amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll`),
+//! from the folder `VICTORY_FSR_PATH` names. FSR upscaling ([`crate::dlss`])
+//! and FSR frame generation ([`crate::dlssfg`]) call it through [`api`].
 //!
-//! The console's FidelityFX API has the PC API's structure layouts. Its
-//! upscaler DLL only carries the fixed 1920x1080 Quality tables: a Series X
-//! configuration made to pick it (3840x2160 output) gets "maxUpscaleSize
-//! must be 1920x1080" and the title stops. Here the title's descriptions go
-//! to the PC loader with the console objects swapped for the host's: the
-//! console backend description for the DX12 one on the host device, the
-//! command list for the host list behind the title's, and every texture for
-//! its host copy, moved to the state the upscaler reads (inputs) or writes
-//! (output) on entry. The PC upscaler leaves them in those states.
-#![allow(non_snake_case)]
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
+//! The runtime is loaded and called by function pointer, not linked:
+//! nothing of AMD's is part of this program. Its API is the public one of
+//! the SDK's headers (`ffx_api.h`, `dx12/ffx_api_dx12.h`, `ffx_upscale.h`,
+//! `ffx_framegeneration.h`): five calls taking chains of descriptions, each
+//! headed by its type and the next in the chain. The loader picks, for each
+//! effect, the newest version the device has (FSR 4 on the AMD cards that
+//! have it, else FSR 3.1); [`prepare`] says which versions it offers.
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
 
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::core::{Interface, PCSTR, PCWSTR};
+use windows::core::Interface;
 
-use crate::object::This;
+/// `ffxReturnCode_t` values (`FfxApiReturnCodes`).
+pub const OK: u32 = 0;
+pub const ERROR: u32 = 1;
+pub const UNKNOWN_DESCTYPE: u32 = 2;
+pub const PARAMETER: u32 = 6;
 
-pub(crate) mod rgb9e5;
-mod simple;
+/// Description types (`ffx_api.h`, `ffx_api_dx12.h`, `ffx_upscale.h`,
+/// `ffx_framegeneration.h`).
+pub const QUERY_GET_VERSIONS: u64 = 4;
+pub const QUERY_GET_PROVIDER_VERSION: u64 = 6;
+pub const CREATE_BACKEND_DX12: u64 = 0x0000_0002;
+pub const CREATE_UPSCALE: u64 = 0x0001_0000;
+pub const DISPATCH_UPSCALE: u64 = 0x0001_0001;
+pub const QUERY_UPSCALE_JITTER_PHASE_COUNT: u64 = 0x0001_0004;
+pub const QUERY_UPSCALE_JITTER_OFFSET: u64 = 0x0001_0005;
+pub const QUERY_UPSCALE_GPU_MEMORY: u64 = 0x0001_0008;
+pub const CREATE_UPSCALE_VERSION: u64 = 0x0001_000B;
+pub const CREATE_FRAMEGENERATION: u64 = 0x0002_0001;
+pub const CONFIGURE_FRAMEGENERATION: u64 = 0x0002_0002;
+pub const DISPATCH_FRAMEGENERATION: u64 = 0x0002_0003;
+pub const DISPATCH_FRAMEGENERATION_PREPARE: u64 = 0x0002_0004;
+pub const DISPATCH_FRAMEGENERATION_PREPARE_CAMERAINFO: u64 = 0x0002_000A;
+pub const QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE: u64 = 0x0002_0007;
+pub const DISPATCH_FRAMEGENERATION_PREPARE_V2: u64 = 0x0002_000C;
+pub const CREATE_FRAMEGENERATION_VERSION: u64 = 0x0002_000E;
 
-type ReturnCode = u32;
-const OK: ReturnCode = 0;
-const ERROR: ReturnCode = 1;
-const ERROR_PARAMETER: ReturnCode = 6;
+/// `FfxApiResourceState`: the state a resource named in a description is
+/// in, and is left in, around the call that records with it.
+pub const STATE_UNORDERED_ACCESS: u32 = 1 << 1;
+pub const STATE_COMPUTE_READ: u32 = 1 << 2;
+pub const STATE_PIXEL_COMPUTE_READ: u32 = (1 << 3) | (1 << 2);
 
-/// `ffxApiHeader`: a description's type and the next in its chain.
+/// `FfxApiResourceState` bits as the legacy D3D12 states the runtime's
+/// barriers give them (`ffxGetDX12StateFromResourceState`). FSR historically
+/// uses the known bits. Optional inputs need a checked source layout.
+pub(crate) fn legacy_state(state: u32) -> u32 {
+    const MAP: [(u32, u32); 9] = [
+        (STATE_UNORDERED_ACCESS, 0x8),
+        (STATE_COMPUTE_READ, 0x40),
+        (1 << 3, 0x80),   // pixel read
+        (1 << 4, 0x800),  // copy source
+        (1 << 5, 0x400),  // copy destination
+        (1 << 6, 0x200),  // indirect argument
+        (1 << 8, 0x4),    // render target
+        (1 << 9, 0x10),   // depth attachment
+        (1 << 0, 0),      // common
+    ];
+    MAP.iter().filter(|(bit, _)| state & bit != 0).fold(0, |s, (_, legacy)| s | legacy)
+}
+
+/// A texture may combine read states, but a write layout stands alone.
+/// Neither an unsupported bit nor an empty state means COMMON (bit 0).
+pub(crate) fn texture_legacy_state(state: u32) -> Option<u32> {
+    const READS: u32 = STATE_PIXEL_COMPUTE_READ | (1 << 4);
+    const SINGLE: u32 = (1 << 0) | STATE_UNORDERED_ACCESS | (1 << 5) | (1 << 8) | (1 << 9);
+    let readable = state != 0 && state & !READS == 0;
+    (readable || (state.is_power_of_two() && state & SINGLE != 0)).then(|| legacy_state(state))
+}
+
+/// `FfxApiResourceDescription`.
 #[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ResourceDescription {
+    pub kind: u32,
+    pub format: u32,
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub mip_count: u32,
+    pub flags: u32,
+    pub usage: u32,
+}
+
+/// `FfxApiResource`: a resource named in a description.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Resource {
+    pub resource: *mut c_void,
+    pub description: ResourceDescription,
+    pub state: u32,
+}
+
+impl Resource {
+    /// None named.
+    pub const NONE: Resource = Resource {
+        resource: std::ptr::null_mut(),
+        description: ResourceDescription { kind: 0, format: 0, width: 0, height: 0, depth: 0, mip_count: 0, flags: 0, usage: 0 },
+        state: 0,
+    };
+}
+
+/// `ffxApiGetSurfaceFormatDX12`: a DXGI format as the runtime names it
+/// (0, unknown, for the ones it has none for).
+pub fn surface_format(format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT) -> u32 {
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    match format {
+        DXGI_FORMAT_R32G32B32A32_TYPELESS => 1,
+        DXGI_FORMAT_R32G32B32A32_UINT => 2,
+        DXGI_FORMAT_R32G32B32A32_FLOAT => 3,
+        DXGI_FORMAT_R16G16B16A16_FLOAT => 4,
+        DXGI_FORMAT_R32G32_FLOAT => 6,
+        DXGI_FORMAT_X32_TYPELESS_G8X24_UINT | DXGI_FORMAT_X24_TYPELESS_G8_UINT | DXGI_FORMAT_R8_UINT => 7,
+        DXGI_FORMAT_R24G8_TYPELESS | DXGI_FORMAT_D24_UNORM_S8_UINT | DXGI_FORMAT_R24_UNORM_X8_TYPELESS | DXGI_FORMAT_R32_UINT => 8,
+        DXGI_FORMAT_R8G8B8A8_TYPELESS => 9,
+        DXGI_FORMAT_R8G8B8A8_UNORM => 10,
+        DXGI_FORMAT_R8G8B8A8_SNORM => 11,
+        DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => 12,
+        DXGI_FORMAT_B8G8R8A8_TYPELESS => 13,
+        DXGI_FORMAT_B8G8R8A8_UNORM => 14,
+        DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => 15,
+        DXGI_FORMAT_R11G11B10_FLOAT => 16,
+        DXGI_FORMAT_R10G10B10A2_UNORM => 17,
+        DXGI_FORMAT_R16G16_FLOAT => 18,
+        DXGI_FORMAT_R16G16_UINT => 19,
+        DXGI_FORMAT_R16_FLOAT => 21,
+        DXGI_FORMAT_R16_UINT => 22,
+        DXGI_FORMAT_D16_UNORM | DXGI_FORMAT_R16_UNORM => 23,
+        DXGI_FORMAT_R16_SNORM => 24,
+        DXGI_FORMAT_R8_UNORM | DXGI_FORMAT_A8_UNORM => 25,
+        DXGI_FORMAT_R8G8_UNORM => 26,
+        DXGI_FORMAT_R8G8_UINT => 27,
+        DXGI_FORMAT_R32G8X24_TYPELESS
+        | DXGI_FORMAT_D32_FLOAT_S8X24_UINT
+        | DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS
+        | DXGI_FORMAT_D32_FLOAT
+        | DXGI_FORMAT_R32_FLOAT => 28,
+        DXGI_FORMAT_R9G9B9E5_SHAREDEXP => 29,
+        DXGI_FORMAT_R16G16B16A16_TYPELESS => 30,
+        DXGI_FORMAT_R32G32_TYPELESS => 31,
+        DXGI_FORMAT_R10G10B10A2_TYPELESS => 32,
+        DXGI_FORMAT_R16G16_TYPELESS => 33,
+        DXGI_FORMAT_R16_TYPELESS => 34,
+        DXGI_FORMAT_R8_TYPELESS => 35,
+        DXGI_FORMAT_R8G8_TYPELESS => 36,
+        DXGI_FORMAT_R32_TYPELESS => 37,
+        DXGI_FORMAT_R8_SNORM => 39,
+        _ => 0,
+    }
+}
+
+/// `ffxApiGetResourceDX12`: a texture of the host device in `state`, as a
+/// description names it.
+pub fn resource(texture: &windows::Win32::Graphics::Direct3D12::ID3D12Resource, state: u32) -> Resource {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_RESOURCE_DIMENSION_TEXTURE1D, D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+        D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+    };
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    // SAFETY: a live resource.
+    let desc = unsafe { texture.GetDesc() };
+    /// `FfxApiResourceUsage`.
+    const DEPTH_TARGET: u32 = 1 << 2;
+    const STENCIL_TARGET: u32 = 1 << 5;
+    const UAV: u32 = 1 << 1;
+    let mut usage = match desc.Format {
+        DXGI_FORMAT_D16_UNORM | DXGI_FORMAT_D32_FLOAT => DEPTH_TARGET,
+        DXGI_FORMAT_D24_UNORM_S8_UINT | DXGI_FORMAT_D32_FLOAT_S8X24_UINT => DEPTH_TARGET | STENCIL_TARGET,
+        _ => 0,
+    };
+    if desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS) {
+        usage |= UAV;
+    }
+    // `FfxApiResourceType` (`ffxApiGetResourceDX12`): buffer 0, 1D 1, 2D 2,
+    // cube 3 (a 2D texture of six layers), 3D 4.
+    let kind = match (desc.Dimension, desc.DepthOrArraySize) {
+        (D3D12_RESOURCE_DIMENSION_TEXTURE1D, _) => 1,
+        (D3D12_RESOURCE_DIMENSION_TEXTURE2D, 6) => 3,
+        (D3D12_RESOURCE_DIMENSION_TEXTURE2D, _) => 2,
+        (D3D12_RESOURCE_DIMENSION_TEXTURE3D, _) => 4,
+        _ => 0,
+    };
+    Resource {
+        resource: texture.as_raw(),
+        description: ResourceDescription {
+            kind,
+            format: surface_format(desc.Format),
+            width: desc.Width as u32,
+            height: desc.Height,
+            depth: u32::from(desc.DepthOrArraySize),
+            mip_count: u32::from(desc.MipLevels),
+            flags: 0,
+            usage,
+        },
+        state,
+    }
+}
+
+/// `ffxApiHeader`: every description starts with one.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
 pub struct Header {
-    kind: u64,
-    next: *mut Header,
+    pub kind: u64,
+    pub next: *mut Header,
 }
 
-const CREATE_UPSCALE: u64 = 0x0001_0000;
-const DISPATCH_UPSCALE: u64 = 0x0001_0001;
-const QUERY_GET_VERSIONS: u64 = 4;
-const QUERY_JITTER_PHASE_COUNT: u64 = 0x0001_0004;
-/// The console's backend description; the device is at +0x10, as in the
-/// PC's DX12 one.
-const CONSOLE_BACKEND: u64 = 0x0100_0002;
-const BACKEND_DX12: u64 = 2;
+impl Header {
+    pub const fn new(kind: u64) -> Self {
+        Self { kind, next: std::ptr::null_mut() }
+    }
+}
 
-/// `ffxCreateBackendDX12Desc`.
+/// `ffxCreateBackendDX12Desc`: chained to an effect's creation, the device
+/// it runs on.
 #[repr(C)]
-struct BackendDx12 {
-    header: Header,
-    device: *mut c_void,
+#[derive(Debug, Clone, Copy)]
+pub struct BackendDx12 {
+    pub header: Header,
+    pub device: *mut c_void,
 }
-
-/// `ffxCreateContextDescUpscale`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct CreateUpscale {
-    kind: u64,
-    next: *mut Header,
-    flags: u32,
-    max_render: [u32; 2],
-    max_upscale: [u32; 2],
-    message: *const c_void,
-}
-const _: () = assert!(size_of::<CreateUpscale>() == 48);
-
-/// `FfxApiResource`: the resource, its description, its state.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Resource {
-    resource: *mut c_void,
-    description: [u32; 8],
-    state: u32,
-}
-const _: () = assert!(size_of::<Resource>() == 48);
-
-/// `ffxDispatchDescUpscale`.
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct DispatchUpscale {
-    kind: u64,
-    next: *mut Header,
-    command_list: *mut c_void,
-    /// Color, depth, motion vectors, exposure, reactive, transparency and
-    /// composition, output.
-    resources: [Resource; 7],
-    jitter: [f32; 2],
-    motion_vector_scale: [f32; 2],
-    render_size: [u32; 2],
-    upscale_size: [u32; 2],
-    sharpening: bool,
-    sharpness: f32,
-    frame_time_delta: f32,
-    pre_exposure: f32,
-    reset: bool,
-    camera: [f32; 4],
-    flags: u32,
-}
-const _: () = assert!(size_of::<DispatchUpscale>() == 432);
-const OUTPUT: usize = 6;
 
 /// `ffxQueryDescGetVersions`.
 #[repr(C)]
-#[derive(Clone, Copy)]
 struct GetVersions {
-    kind: u64,
-    next: *mut Header,
-    create_kind: u64,
+    header: Header,
+    create_desc_type: u64,
     device: *mut c_void,
     count: *mut u64,
     ids: *mut u64,
-    names: *mut *const i8,
+    names: *mut *const u8,
 }
 
-/// FfxApiResourceState bits and the host states they stand for.
-const FFX_UNORDERED_ACCESS: u32 = 1 << 1;
-const FFX_COMPUTE_READ: u32 = 1 << 2;
-const HOST_UNORDERED_ACCESS: u32 = 0x8;
-const HOST_NON_PIXEL_SHADER_RESOURCE: u32 = 0x40;
-
-type Farproc = unsafe extern "system" fn() -> isize;
-type Create = unsafe extern "C" fn(*mut *mut c_void, *mut Header, *const c_void) -> ReturnCode;
-type Destroy = unsafe extern "C" fn(*mut *mut c_void, *const c_void) -> ReturnCode;
-type Configure = unsafe extern "C" fn(*mut *mut c_void, *const Header) -> ReturnCode;
-type Query = unsafe extern "C" fn(*mut *mut c_void, *mut Header) -> ReturnCode;
-type Dispatch = unsafe extern "C" fn(*mut *mut c_void, *const Header) -> ReturnCode;
-
-struct Api {
-    create: Create,
-    destroy: Destroy,
-    configure: Configure,
-    query: Query,
-    dispatch: Dispatch,
+/// `ffxQueryGetProviderVersion`.
+#[repr(C)]
+pub struct ProviderVersion {
+    pub header: Header,
+    pub id: u64,
+    pub name: *const u8,
 }
 
-/// Whether the title's FidelityFX calls come here: `VICTORY_FFX_DIR` or
-/// `VICTORY_FFX_SIMPLE=1` set.
-pub fn enabled() -> bool {
-    std::env::var_os("VICTORY_FFX_DIR").is_some() || simple_mode()
+pub type Context = *mut c_void;
+type Create = unsafe extern "C" fn(*mut Context, *mut Header, *const c_void) -> u32;
+type Destroy = unsafe extern "C" fn(*mut Context, *const c_void) -> u32;
+type Configure = unsafe extern "C" fn(*mut Context, *const Header) -> u32;
+type Query = unsafe extern "C" fn(*mut Context, *mut Header) -> u32;
+type Dispatch = unsafe extern "C" fn(*mut Context, *const Header) -> u32;
+
+/// The runtime's five calls. A context is not thread-safe
+/// (`frame-interpolation-api.md`, "Thread safety"): each is used under a
+/// lock of its own.
+pub struct Api {
+    pub create: Create,
+    pub destroy: Destroy,
+    pub configure: Configure,
+    pub query: Query,
+    pub dispatch: Dispatch,
 }
 
-/// `VICTORY_FFX_SIMPLE=1`: no upscaler, the colour input scaled to the
-/// output bilinearly ([`simple`]); `VICTORY_FFX_DIR` is not used then.
-fn simple_mode() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var_os("VICTORY_FFX_SIMPLE").is_some_and(|v| v == "1");
-        if on {
-            tracing::info!("ffx: simple upscale (VICTORY_FFX_SIMPLE=1): bilinear scale of the colour input, no FSR, no history, no jitter");
-        }
-        on
-    })
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Library {
+    Amd,
+    Ditto,
 }
 
-/// The context handed to the title in simple mode: never dereferenced.
-const SIMPLE_CONTEXT: usize = 0x5157_0001;
+impl Library {
+    fn index(self) -> usize {
+        self as usize
+    }
 
-/// AMD's loader, loaded on first use. The upscaler it picks is loaded by
-/// full path first, so the loader finds it without a change to the DLL
-/// search path.
-fn api() -> Option<&'static Api> {
-    static API: OnceLock<Option<Api>> = OnceLock::new();
-    API.get_or_init(|| {
-        let dir = std::path::PathBuf::from(std::env::var_os("VICTORY_FFX_DIR")?);
-        let load = |name: &str| {
-            let path: Vec<u16> = dir.join(name).as_os_str().encode_wide_nul();
-            // SAFETY: a nul-terminated path.
-            unsafe { LoadLibraryW(PCWSTR(path.as_ptr())) }.ok()
-        };
-        let _ = load("amd_fidelityfx_upscaler_dx12.dll");
-        let Some(loader) = load("amd_fidelityfx_loader_dx12.dll") else {
-            tracing::error!(?dir, "ffx: amd_fidelityfx_loader_dx12.dll not found; set VICTORY_FFX_DIR to the SDK's signedbin");
-            return None;
-        };
-        let get = |name: &[u8]| {
-            // SAFETY: a loaded module and a nul-terminated name.
-            unsafe { GetProcAddress(loader, PCSTR(name.as_ptr())) }
-        };
-        // SAFETY: the SDK's exports, of these types (`ffx_api.h`).
-        unsafe {
-            Some(Api {
-                create: std::mem::transmute::<Farproc, Create>(get(b"ffxCreateContext\0")?),
-                destroy: std::mem::transmute::<Farproc, Destroy>(get(b"ffxDestroyContext\0")?),
-                configure: std::mem::transmute::<Farproc, Configure>(get(b"ffxConfigure\0")?),
-                query: std::mem::transmute::<Farproc, Query>(get(b"ffxQuery\0")?),
-                dispatch: std::mem::transmute::<Farproc, Dispatch>(get(b"ffxDispatch\0")?),
-            })
-        }
-    })
-    .as_ref()
-}
-
-trait WideNul {
-    fn encode_wide_nul(&self) -> Vec<u16>;
-}
-
-impl WideNul for std::ffi::OsStr {
-    fn encode_wide_nul(&self) -> Vec<u16> {
-        use std::os::windows::ffi::OsStrExt;
-        self.encode_wide().chain(Some(0)).collect()
-    }
-}
-
-fn host_device() -> Option<*mut c_void> {
-    crate::host::host().map(|h| h.device.as_raw())
-}
-
-/// Logs a description type the first time it is seen.
-fn note(call: &str, kind: u64) {
-    static SEEN: std::sync::Mutex<Vec<(String, u64)>> = std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if !seen.iter().any(|(c, k)| c == call && *k == kind) {
-        seen.push((call.to_owned(), kind));
-        tracing::info!("ffx: {call} with description type {kind:#x}");
-    }
-}
-
-/// The upscale description in a chain that also holds the console backend
-/// description, the one this module stands in for.
-///
-/// # Safety
-///
-/// `h` is null or the start of a chain of valid descriptions.
-unsafe fn upscale_in(mut h: *const Header) -> Option<CreateUpscale> {
-    let (mut upscale, mut backend) = (None, false);
-    while !h.is_null() {
-        // SAFETY: the caller's chain.
-        let kind = unsafe { (*h).kind };
-        match kind {
-            // SAFETY: a description of this type.
-            CREATE_UPSCALE => upscale = Some(unsafe { *h.cast::<CreateUpscale>() }),
-            CONSOLE_BACKEND => backend = true,
-            _ => note("ffxCreateContext", kind),
-        }
-        // SAFETY: as above.
-        h = unsafe { (*h).next };
-    }
-    upscale.filter(|_| backend)
-}
-
-pub extern "C" fn ffxCreateContext(
-    context: *mut *mut c_void,
-    desc: *mut Header,
-    _memory: *const c_void,
-) -> ReturnCode {
-    if simple_mode() {
-        if context.is_null() {
-            return ERROR_PARAMETER;
-        }
-        // SAFETY: the title's out pointer, checked for null.
-        unsafe { *context = SIMPLE_CONTEXT as *mut c_void };
-        return OK;
-    }
-    let (Some(api), Some(device)) = (api(), host_device()) else {
-        return ERROR;
-    };
-    if context.is_null() || desc.is_null() {
-        return ERROR_PARAMETER;
-    }
-    // SAFETY: the title's chain of descriptions.
-    let Some(mut upscale) = (unsafe { upscale_in(desc) }) else {
-        return ERROR_PARAMETER;
-    };
-    // The console's version and provider descriptions name console builds;
-    // the PC loader picks the newest upscaler the GPU runs.
-    let mut dx12 = BackendDx12 {
-        header: Header {
-            kind: BACKEND_DX12,
-            next: std::ptr::null_mut(),
-        },
-        device,
-    };
-    upscale.next = (&raw mut dx12).cast();
-    // SAFETY: the SDK's call with a chain that outlives it.
-    let r = unsafe { (api.create)(context, (&raw mut upscale).cast(), std::ptr::null()) };
-    let provider = provider_name(context);
-    tracing::info!(
-        render = ?upscale.max_render, upscale = ?upscale.max_upscale, flags = upscale.flags, result = r, provider,
-        "ffx: upscale context on the host GPU"
-    );
-    r
-}
-
-/// The upscaler version the loader chose for a context, for the log.
-fn provider_name(context: *mut *mut c_void) -> String {
-    #[repr(C)]
-    struct ProviderVersion {
-        kind: u64,
-        next: *mut Header,
-        id: u64,
-        name: *const i8,
-    }
-    let Some(api) = api() else {
-        return String::new();
-    };
-    let mut q = ProviderVersion {
-        kind: 6,
-        next: std::ptr::null_mut(),
-        id: 0,
-        name: std::ptr::null(),
-    };
-    // SAFETY: the context pointer the title passed, checked for null.
-    if context.is_null() || unsafe { (*context).is_null() } {
-        return String::new();
-    }
-    // SAFETY: a context the loader created.
-    if unsafe { (api.query)(context, (&raw mut q).cast()) } != OK || q.name.is_null() {
-        return String::new();
-    }
-    // SAFETY: the loader's nul-terminated name.
-    unsafe { std::ffi::CStr::from_ptr(q.name) }
-        .to_string_lossy()
-        .into_owned()
-}
-
-pub extern "C" fn ffxDestroyContext(
-    context: *mut *mut c_void,
-    _memory: *const c_void,
-) -> ReturnCode {
-    if simple_mode() {
-        return OK;
-    }
-    let Some(api) = api() else { return ERROR };
-    // SAFETY: a context this module created.
-    unsafe { (api.destroy)(context, std::ptr::null()) }
-}
-
-pub extern "C" fn ffxConfigure(context: *mut *mut c_void, desc: *const Header) -> ReturnCode {
-    if simple_mode() {
-        return OK;
-    }
-    let Some(api) = api() else { return ERROR };
-    if !desc.is_null() {
-        // SAFETY: the title's description.
-        note("ffxConfigure", unsafe { (*desc).kind });
-    }
-    // SAFETY: passed on as the title made it.
-    unsafe { (api.configure)(context, desc) }
-}
-
-pub extern "C" fn ffxQuery(context: *mut *mut c_void, desc: *mut Header) -> ReturnCode {
-    if simple_mode() {
-        return simple_query(desc);
-    }
-    let (Some(api), Some(device)) = (api(), host_device()) else {
-        return ERROR;
-    };
-    if desc.is_null() {
-        return ERROR_PARAMETER;
-    }
-    // SAFETY: the title's description.
-    let kind = unsafe { (*desc).kind };
-    note("ffxQuery", kind);
-    if kind == QUERY_GET_VERSIONS {
-        // It names the device to enumerate for: the host's.
-        // SAFETY: a description of this type.
-        let mut q = unsafe { *desc.cast::<GetVersions>() };
-        q.device = device;
-        // SAFETY: the SDK's call; the title's output arrays stay its own.
-        return unsafe { (api.query)(context, (&raw mut q).cast()) };
-    }
-    // SAFETY: a null context pointer or one this module filled.
-    let contextless = context.is_null() || unsafe { (*context).is_null() };
-    if !contextless {
-        // SAFETY: passed on with the PC context.
-        let r = unsafe { (api.query)(context, desc) };
-        log_query(kind, desc, r);
-        return r;
-    }
-    // Without a context the loader learns the backend from the chain: the
-    // DX12 one is added at its end for the call, then taken off.
-    let mut dx12 = BackendDx12 {
-        header: Header {
-            kind: BACKEND_DX12,
-            next: std::ptr::null_mut(),
-        },
-        device,
-    };
-    let mut last = desc;
-    // SAFETY: the title's chain.
-    while !unsafe { (*last).next }.is_null() {
-        // SAFETY: as above.
-        last = unsafe { (*last).next };
-    }
-    // SAFETY: the chain's end, restored before returning.
-    unsafe { (*last).next = (&raw mut dx12).cast() };
-    // SAFETY: the title's description with the backend chained for the call.
-    let r = unsafe { (api.query)(context, desc) };
-    // SAFETY: the chain's end again, as the title made it.
-    unsafe { (*last).next = std::ptr::null_mut() };
-    log_query(kind, desc, r);
-    r
-}
-
-/// Simple mode's answers: one jitter phase (the title then keeps the same
-/// sub-pixel offset every frame, nothing to accumulate); other queries are
-/// logged and answered as done.
-fn simple_query(desc: *mut Header) -> ReturnCode {
-    if desc.is_null() {
-        return ERROR_PARAMETER;
-    }
-    // SAFETY: the title's description.
-    let kind = unsafe { (*desc).kind };
-    note("ffxQuery", kind);
-    if kind == QUERY_JITTER_PHASE_COUNT {
-        // SAFETY: a description of this type (`log_query`'s layout): the
-        // output pointer after the header and the two widths.
-        let out = unsafe { *desc.cast::<u8>().add(24).cast::<*mut i32>() };
-        if !out.is_null() {
-            // SAFETY: the title's output.
-            unsafe { *out = 1 };
+    /// The upscaler's name in lines and the menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Library::Amd => "FSR",
+            Library::Ditto => "DittoSR",
         }
     }
-    OK
 }
 
-/// A query's result, once per type, with the jitter phase count it gave.
-fn log_query(kind: u64, desc: *mut Header, r: ReturnCode) {
-    static SEEN: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
-    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
-    if seen.contains(&kind) {
-        return;
-    }
-    seen.push(kind);
-    #[repr(C)]
-    struct JitterPhaseCount {
-        kind: u64,
-        next: *mut Header,
-        render_width: u32,
-        display_width: u32,
-        out: *mut i32,
-    }
-    if kind == QUERY_JITTER_PHASE_COUNT {
-        // SAFETY: a description of this type.
-        let q = unsafe { &*desc.cast::<JitterPhaseCount>() };
-        // SAFETY: the title's output, written by the call when it succeeded.
-        let count = (r == OK && !q.out.is_null()).then(|| unsafe { *q.out });
-        tracing::info!(
-            r,
-            q.render_width,
-            q.display_width,
-            ?count,
-            "ffx: jitter phase count"
-        );
-    } else {
-        tracing::info!(r, "ffx: query {kind:#x}");
+static API: [OnceLock<Api>; 2] = [const { OnceLock::new() }; 2];
+
+/// The runtime, once [`prepare`] loaded it.
+pub fn api_for(library: Library) -> Option<&'static Api> {
+    API[library.index()].get()
+}
+
+/// Whether the host device is removed. The runtime is then not called: its
+/// frame generation makes objects of the device, which a removed device
+/// does not make, and calls them through the null it was given (an access
+/// violation reading 0 in `amd_fidelityfx_framegeneration_dx12.dll`, with
+/// `this` null, while the title's work had removed the device).
+pub fn device_removed() -> bool {
+    crate::descriptor::host::device_removed().is_some()
+}
+
+/// A [`BackendDx12`] for the host device; `None` before the device is made.
+pub fn backend() -> Option<BackendDx12> {
+    let host = crate::host::host()?;
+    Some(BackendDx12 { header: Header::new(CREATE_BACKEND_DX12), device: host.device.as_raw() })
+}
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
+}
+
+fn export(module: usize, name: &std::ffi::CStr) -> Result<usize, String> {
+    use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
+    // SAFETY: a loaded module and a terminated name.
+    match unsafe { GetProcAddress(module as _, name.as_ptr().cast()) } {
+        Some(f) => Ok(f as usize),
+        None => Err(format!("the FidelityFX loader has no {}", name.to_string_lossy())),
     }
 }
 
-pub extern "C" fn ffxDispatch(context: *mut *mut c_void, desc: *const Header) -> ReturnCode {
-    let api = if simple_mode() {
-        None
-    } else {
-        let Some(api) = api() else { return ERROR };
-        Some(api)
+/// The versions the runtime offers on the host device for an effect,
+/// newest first as the runtime lists them: (id, name).
+pub fn versions_for(library: Library, create_desc_type: u64) -> Vec<(u64, String)> {
+    let (Some(api), Some(host)) = (api_for(library), crate::host::host()) else { return Vec::new() };
+    if device_removed() { return Vec::new() }
+    let mut count = 0u64;
+    let mut q = GetVersions {
+        header: Header::new(QUERY_GET_VERSIONS),
+        create_desc_type,
+        device: host.device.as_raw(),
+        count: &mut count,
+        ids: std::ptr::null_mut(),
+        names: std::ptr::null_mut(),
     };
-    if context.is_null() || desc.is_null() {
-        return ERROR_PARAMETER;
+    // SAFETY: the runtime's query with no context; it writes the count.
+    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK || count == 0 || device_removed() {
+        return Vec::new();
     }
-    // SAFETY: the title's description.
-    let kind = unsafe { (*desc).kind };
-    if kind != DISPATCH_UPSCALE {
-        note("ffxDispatch", kind);
-        return ERROR_PARAMETER;
+    let mut ids = vec![0u64; count as usize];
+    let mut names = vec![std::ptr::null::<u8>(); count as usize];
+    q.ids = ids.as_mut_ptr();
+    q.names = names.as_mut_ptr();
+    // SAFETY: arrays of `count` entries, as the first call said.
+    if unsafe { (api.query)(std::ptr::null_mut(), &mut q.header) } != OK {
+        return Vec::new();
     }
-    // SAFETY: a description of this type.
-    let mut d = unsafe { *desc.cast::<DispatchUpscale>() };
-    let title_list = d.command_list as This;
-    let Some(list) = crate::list::host_list(title_list) else {
-        return ERROR_PARAMETER;
-    };
-    let output = d.resources[OUTPUT].resource as This;
-    let input = d.resources[0].resource as This;
-    let Some(destination) = crate::resource::host_resource(output) else {
-        missing_texture(OUTPUT, output);
-        return ERROR_PARAMETER;
-    };
-    let writable = crate::host::legal_state(destination, HOST_UNORDERED_ACCESS) == HOST_UNORDERED_ACCESS
-        && (api.is_some() || simple::supports(destination, true));
-    let packed_output = if !writable {
-        let Some(packed) = crate::resource::rgb9e5_fsr_output(output)
-            .filter(|packed| packed.matches(d.upscale_size))
-        else {
-            static REPORTED: std::sync::Once = std::sync::Once::new();
-            REPORTED.call_once(|| {
-                tracing::warn!(?output, size = ?d.upscale_size, "ffx: output is not writable and has no matching RGB9E5 fallback");
-            });
-            return ERROR_PARAMETER;
-        };
-        Some(packed)
-    } else {
-        None
-    };
-    let Some(api) = api else {
-        return simple_dispatch(list, title_list, &d, (input, output), destination, packed_output);
-    };
-    for (i, r) in d.resources.iter_mut().enumerate() {
-        if i == OUTPUT && let Some(packed) = packed_output {
-            *r = packed.sdk_resource(list);
-            continue;
-        }
-        if r.resource.is_null() {
-            continue;
-        }
-        let title = r.resource as This;
-        let Some(texture) = crate::resource::host_resource(title) else {
-            missing_texture(i, title);
-            r.resource = std::ptr::null_mut();
-            continue;
-        };
-        let (wanted, ffx) = if i == OUTPUT {
-            (HOST_UNORDERED_ACCESS, FFX_UNORDERED_ACCESS)
-        } else {
-            (HOST_NON_PIXEL_SHADER_RESOURCE, FFX_COMPUTE_READ)
-        };
-        crate::list::ensure_state(list, title, wanted);
-        if crate::host::legal_state(texture, wanted) != wanted {
-            tracing::warn!(
-                slot = i,
-                wanted,
-                "ffx: the host texture cannot take the upscaler's state"
-            );
-        }
-        // An RGB9E5 texture the host made as RGBA16F (`resource::target_format`)
-        // is announced to the SDK as what it really is.
-        const FFX_R16G16B16A16_FLOAT: u32 = 4;
-        const FFX_R9G9B9E5_SHAREDEXP: u32 = 29;
-        const DXGI_R16G16B16A16_FLOAT: i32 = 10;
-        // SAFETY: a live host texture.
-        let host_format = unsafe { texture.GetDesc() }.Format.0;
-        if r.description[1] == FFX_R9G9B9E5_SHAREDEXP && host_format == DXGI_R16G16B16A16_FLOAT {
-            r.description[1] = FFX_R16G16B16A16_FLOAT;
-        }
-        r.resource = texture.as_raw();
-        r.state = ffx;
+    ids.iter()
+        .zip(&names)
+        .take(count as usize)
+        .map(|(&id, &name)| {
+            let text = if name.is_null() {
+                String::from("?")
+            } else {
+                // SAFETY: a terminated string the runtime keeps.
+                unsafe { std::ffi::CStr::from_ptr(name.cast()) }.to_string_lossy().into_owned()
+            };
+            (id, text)
+        })
+        .collect()
+}
+
+/// The version a made context runs, as the runtime names it.
+pub fn provider_for(library: Library, context: &mut Context) -> Option<String> {
+    let api = api_for(library)?;
+    let mut q = ProviderVersion { header: Header::new(QUERY_GET_PROVIDER_VERSION), id: 0, name: std::ptr::null() };
+    // SAFETY: a context the runtime made; it writes the name's pointer.
+    if unsafe { (api.query)(context, &mut q.header) } != OK || q.name.is_null() {
+        return None;
     }
-    if d.resources[0].resource.is_null() || d.resources[OUTPUT].resource.is_null() {
-        return ERROR_PARAMETER;
-    }
-    d.command_list = list.list.as_raw();
-    // SAFETY: the SDK's call on an open host list with live textures.
-    let r = unsafe { (api.dispatch)(context, (&raw const d).cast()) };
-    if r == OK {
-        if let Some(packed) = packed_output {
-            packed.copy_to(list, output, destination);
-            static FIRST_PACK: std::sync::Once = std::sync::Once::new();
-            FIRST_PACK.call_once(|| {
-                tracing::info!(?output, size = ?d.upscale_size, "ffx: recorded RGB9E5 output conversion");
-            });
+    // SAFETY: a terminated string the runtime keeps.
+    Some(unsafe { std::ffi::CStr::from_ptr(q.name.cast()) }.to_string_lossy().into_owned())
+}
+
+/// Loads a runtime once the host device is made: AMD's from
+/// `VICTORY_FSR_PATH`, DittoSR's from `VICTORY_DITTOSR_PATH` (else `dittosr\`
+/// beside `larp.exe`). Ok: the line to print, with the versions offered on
+/// this device; Err: why it is not there. Calling again returns the first
+/// answer.
+pub fn prepare_for(library: Library) -> Result<String, String> {
+    static ANSWER: [OnceLock<Result<String, String>>; 2] = [const { OnceLock::new() }; 2];
+    ANSWER[library.index()].get_or_init(|| load(library)).clone()
+}
+
+/// Resolves `<exe_dir>\<dir_name>` as a fallback folder beside `larp.exe`.
+fn beside_exe(dir_name: &str) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("the executable's folder is not known ({e})"))?;
+    let beside = exe.parent().map(|d| d.join(dir_name)).ok_or("the executable has no folder")?;
+    Ok(beside.display().to_string())
+}
+
+/// The DLL to load for `library`, or why there is none to look for.
+fn library_path(library: Library) -> Result<String, String> {
+    let named = |var: &str| std::env::var(var).ok().filter(|p| !p.trim().is_empty());
+    match library {
+        Library::Amd => {
+            let folder = match named("VICTORY_FSR_PATH") {
+                Some(folder) => folder,
+                None => beside_exe("fsr")?,
+            };
+            let dll = format!(r"{}\amd_fidelityfx_loader_dx12.dll", folder.trim_end_matches(['\\', '/']));
+            if named("VICTORY_FSR_PATH").is_none() && !std::path::Path::new(&dll).is_file() {
+                return Err("VICTORY_FSR_PATH unset (and no fsr\\ folder beside the executable)".to_owned());
+            }
+            Ok(dll)
         }
-        crate::texture::host_written(output);
-        #[cfg(feature = "diagnostics")]
+        Library::Ditto => {
+            let folder = match named("VICTORY_DITTOSR_PATH") {
+                Some(folder) => folder,
+                None => beside_exe("dittosr")?,
+            };
+            Ok(format!(r"{}\amd_fidelityfx_dx12.dll", folder.trim_end_matches(['\\', '/'])))
+        }
+    }
+}
+
+fn ditto_flag(text: &str, key: &str, default: bool) -> bool {
+    let mut active = false;
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            active = line[1..line.len() - 1].trim().eq_ignore_ascii_case("dittosr");
+        } else if active && !line.starts_with(';') && !line.starts_with('#')
+            && let Some((name, value)) = line.split_once('=')
+            && name.trim().eq_ignore_ascii_case(key)
         {
-            crate::capture::note_target(input);
-            crate::capture::note_target(output);
+            let value = value.split(';').next().unwrap_or("").trim().trim_matches('"').trim();
+            return value.parse::<i32>().map(|v| v != 0).unwrap_or(default);
         }
     }
-    // The upscaler bound its own heaps, root signature and pipeline.
-    crate::list::forget_host_bindings(title_list);
-    static FIRST: std::sync::Once = std::sync::Once::new();
-    FIRST.call_once(|| {
-        // SAFETY: the destination is a live host texture.
-        let format = unsafe { destination.GetDesc() }.Format.0;
-        tracing::info!(render = ?d.render_size, upscale = ?d.upscale_size, result = r, ?input, ?output, format, packed = packed_output.is_some(), "ffx: first upscale recorded on the host GPU");
-    });
-    r
+    default
 }
 
-/// [`ffxDispatch`] in simple mode: the colour input's render rectangle
-/// scaled to the output ([`simple::record`]), packed into RGB9E5 after if
-/// the output has that fallback.
-fn simple_dispatch(
-    list: &crate::host::HostList,
-    title_list: This,
-    d: &DispatchUpscale,
-    (input, output): (This, This),
-    destination: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
-    packed: Option<&'static rgb9e5::Output>,
-) -> ReturnCode {
-    let Some(source) = crate::resource::host_resource(input) else {
-        missing_texture(0, input);
-        return ERROR_PARAMETER;
-    };
-    if !simple::supports(source, false) {
-        static REPORTED: std::sync::Once = std::sync::Once::new();
-        REPORTED.call_once(|| tracing::warn!(?input, "ffx: simple upscale: the colour input cannot be sampled"));
-        return ERROR_PARAMETER;
+fn ditto_ini_text(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xff, 0xfe]) {
+        return String::from_utf16_lossy(&bytes[2..].chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>());
     }
-    crate::list::ensure_state(list, input, HOST_NON_PIXEL_SHADER_RESOURCE);
-    let target = match packed {
-        Some(p) => p.float(list),
-        None => {
-            crate::list::ensure_state(list, output, HOST_UNORDERED_ACCESS);
-            destination
-        }
-    };
-    let recorded = simple::record(list, source, target, d.render_size, d.upscale_size);
-    if recorded {
-        if let Some(p) = packed {
-            p.copy_to(list, output, destination);
-        }
-        crate::texture::host_written(output);
-    }
-    crate::list::forget_host_bindings(title_list);
-    static FIRST: std::sync::Once = std::sync::Once::new();
-    FIRST.call_once(|| {
-        tracing::info!(render = ?d.render_size, upscale = ?d.upscale_size, recorded, ?input, ?output, packed = packed.is_some(), "ffx: first simple upscale recorded");
-    });
-    if recorded { OK } else { ERROR }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn missing_texture(slot: usize, title: This) {
-    use std::sync::atomic::{AtomicU8, Ordering};
-    static REPORTED: AtomicU8 = AtomicU8::new(0);
-    let bit = 1 << slot;
-    if REPORTED.fetch_or(bit, Ordering::Relaxed) & bit == 0 {
-        let (title_address, desc) = crate::resource::texture_memory(title)
-            .map_or((0, None), |(address, desc)| (address as usize, Some(desc)));
-        tracing::warn!(slot, ?title, title_address, ?desc, "ffx: an upscale resource without a host texture");
+pub(crate) fn ditto_frame_generation_configured() -> Result<(), String> {
+    let dll = library_path(Library::Ditto)?;
+    let ini = std::path::Path::new(&dll).with_file_name("dittosr.ini");
+    let bytes = std::fs::read(&ini).map_err(|e| format!(
+        "DittoSR: cannot read {} ({e}); enable frame_gen=1 under [dittosr] and restart", ini.display()
+    ))?;
+    let text = ditto_ini_text(&bytes);
+    if !ditto_flag(&text, "enabled", true) || !ditto_flag(&text, "frame_gen", false) {
+        return Err(format!("DittoSR: set enabled=1 and frame_gen=1 under [dittosr] in {} and restart", ini.display()));
     }
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod ditto_tests {
+    use super::{ditto_flag, ditto_ini_text};
 
     #[test]
-    fn create_takes_the_upscale_description_only_beside_the_console_backend() {
-        let mut backend = Header {
-            kind: CONSOLE_BACKEND,
-            next: std::ptr::null_mut(),
-        };
-        let backend = &raw mut backend;
-        // The version description the title chains in between.
-        let mut version = Header {
-            kind: 0x1_000b,
-            next: backend,
-        };
-        let upscale = CreateUpscale {
-            kind: CREATE_UPSCALE,
-            next: &raw mut version,
-            flags: 41,
-            max_render: [2560, 1440],
-            max_upscale: [3840, 2160],
-            message: std::ptr::null(),
-        };
-        let chain = (&raw const upscale).cast::<Header>();
-        // SAFETY: a chain of our own descriptions, alive for the calls.
-        let found = unsafe { upscale_in(chain) }.expect("the upscale description");
-        assert_eq!(
-            (found.flags, found.max_render, found.max_upscale),
-            (41, [2560, 1440], [3840, 2160])
-        );
-        // A PC backend is someone else's chain: not ours to answer.
-        // SAFETY: our own description, still alive.
-        unsafe { (*backend).kind = BACKEND_DX12 };
-        // SAFETY: as above.
-        assert!(unsafe { upscale_in(chain) }.is_none());
-        // SAFETY: an empty chain.
-        assert!(unsafe { upscale_in(std::ptr::null()) }.is_none());
+    fn ditto_ini_requires_explicit_frame_generator() {
+        for text in ["", "[debug]\nframe_gen=1", "[dittosr]\nframe_gen=0", "[dittosr]\n;frame_gen=1"] {
+            assert!(!ditto_flag(text, "frame_gen", false));
+        }
+        assert!(ditto_flag("\u{feff}[DITTOSR]\r\nFrame_Gen = 1 ; native\r\n", "frame_gen", false));
+        assert!(!ditto_flag("[dittosr]\nenabled=0\n[debug]\nenabled=1", "enabled", true));
+        assert!(ditto_flag("[debug]\nenabled=0", "enabled", true));
+        let mut bytes = vec![0xff, 0xfe];
+        bytes.extend("[dittosr]\nframe_gen=1".encode_utf16().flat_map(u16::to_le_bytes));
+        assert!(ditto_flag(&ditto_ini_text(&bytes), "frame_gen", false));
     }
 }
+
+fn load(library: Library) -> Result<String, String> {
+    use windows_sys::Win32::System::LibraryLoader::{LOAD_WITH_ALTERED_SEARCH_PATH, LoadLibraryExW};
+    crate::host::host().ok_or("no host D3D12 device")?;
+    let path = library_path(library)?;
+    if !std::path::Path::new(&path).is_file() {
+        return Err(format!("no {path}"));
+    }
+    let absolute = std::fs::canonicalize(&path).map_err(|e| format!("{path}: {e}"))?;
+    let w = wide(&absolute.to_string_lossy());
+    // SAFETY: a terminated path. The altered search finds the effect
+    // libraries the loader loads from its own folder.
+    let module = unsafe { LoadLibraryExW(w.as_ptr(), std::ptr::null_mut(), LOAD_WITH_ALTERED_SEARCH_PATH) };
+    if module.is_null() {
+        return Err(format!("{path} could not be loaded: {}", std::io::Error::last_os_error()));
+    }
+    let module = module as usize;
+    let (create, destroy, configure, query, dispatch) = (
+        export(module, c"ffxCreateContext")?,
+        export(module, c"ffxDestroyContext")?,
+        export(module, c"ffxConfigure")?,
+        export(module, c"ffxQuery")?,
+        export(module, c"ffxDispatch")?,
+    );
+    // SAFETY: the loader's exports, of these signatures (`ffx_api.h`).
+    let api = unsafe {
+        Api {
+            create: std::mem::transmute::<usize, Create>(create),
+            destroy: std::mem::transmute::<usize, Destroy>(destroy),
+            configure: std::mem::transmute::<usize, Configure>(configure),
+            query: std::mem::transmute::<usize, Query>(query),
+            dispatch: std::mem::transmute::<usize, Dispatch>(dispatch),
+        }
+    };
+    let _ = API[library.index()].set(api);
+    let names = |kind| {
+        let v: Vec<String> = versions_for(library, kind).into_iter().map(|(_, name)| name).collect();
+        if v.is_empty() { "none".to_owned() } else { v.join(", ") }
+    };
+    let upscaler = names(CREATE_UPSCALE);
+    match library {
+        Library::Amd => {
+            let framegeneration = names(CREATE_FRAMEGENERATION);
+            Ok(format!("FidelityFX loader {path}; upscaler versions {upscaler}; frame generation versions {framegeneration}"))
+        }
+        // (DittoSR lists no frame generation versions: its own context is
+        // made where its ini has `frame_gen=1`.)
+        Library::Ditto => Ok(format!("DittoSR {path}; upscaler versions {upscaler}")),
+    }
+}
+
+pub fn api() -> Option<&'static Api> { api_for(Library::Amd) }
+pub fn versions(kind: u64) -> Vec<(u64, String)> { versions_for(Library::Amd, kind) }
+pub fn provider(context: &mut Context) -> Option<String> { provider_for(Library::Amd, context) }
+pub fn prepare() -> Result<String, String> { prepare_for(Library::Amd) }

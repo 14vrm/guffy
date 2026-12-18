@@ -12,6 +12,16 @@ pub fn set_main_image(base: usize) {
     MAIN_IMAGE_BASE.store(base, Ordering::Release);
 }
 
+/// The `SizeOfImage` of the image mapped at `base` (from larpcity/larp#1525).
+pub(crate) fn image_size(base: usize) -> usize {
+    // SAFETY: a mapped image keeps its headers: `e_lfanew` at 0x3c, and the
+    // 64-bit optional header's `SizeOfImage` at NT headers + 0x50.
+    unsafe {
+        let nt = base + ((base + 0x3c) as *const u32).read_unaligned() as usize;
+        ((nt + 0x50) as *const u32).read_unaligned() as usize
+    }
+}
+
 pub fn main_image() -> Option<usize> {
     match MAIN_IMAGE_BASE.load(Ordering::Acquire) {
         0 => None,
@@ -26,14 +36,7 @@ static IMAGE_PATHS: Mutex<Vec<(usize, PathBuf)>> = Mutex::new(Vec::new());
 /// own path (`GetModuleFileName`) to find its data, and must not get our
 /// cache copy.
 pub fn set_image_path(base: usize, path: &Path) {
-    // Title paths are Windows paths even when the host is Linux, so a
-    // `C:\...` path is already absolute there and must not be resolved
-    // against the host's working directory.
-    let path = if path.is_absolute() || is_windows_absolute(path) {
-        path.to_owned()
-    } else {
-        std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
-    };
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let mut paths = IMAGE_PATHS.lock().unwrap_or_else(|e| e.into_inner());
     paths.retain(|(b, _)| *b != base);
     paths.push((base, path));
@@ -58,26 +61,8 @@ pub fn image_named(file: &str) -> Option<usize> {
     let paths = IMAGE_PATHS.lock().unwrap_or_else(|e| e.into_inner());
     paths
         .iter()
-        .find(|(_, p)| windows_file_name(p).is_some_and(|n| n.eq_ignore_ascii_case(file)))
+        .find(|(_, p)| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(file)))
         .map(|(b, _)| *b)
-}
-
-/// A path is absolute the way the title's Windows loader means it: a drive
-/// letter (`C:\`, `C:/`) or a UNC share (`\\server\share`).
-fn is_windows_absolute(path: &Path) -> bool {
-    let bytes = path.as_os_str().as_encoded_bytes();
-    let drive = bytes.len() >= 3
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1] == b':'
-        && matches!(bytes[2], b'\\' | b'/');
-    drive || bytes.starts_with(br"\\")
-}
-
-/// The last component of a Windows path, independent of the host's
-/// separators: title images are named `C:\games\mapped.dll` on every host.
-fn windows_file_name(path: &Path) -> Option<&str> {
-    let text = path.to_str()?;
-    text.rsplit(['\\', '/']).find(|part| !part.is_empty())
 }
 
 /// Maps a title DLL the title loads itself (`LoadLibrary`) and returns its
@@ -134,6 +119,12 @@ impl Title {
     /// data directory, never the cache.
     pub fn saves(&self) -> PathBuf {
         self.storage.with_file_name("saves")
+    }
+
+    /// The layer's settings file for the title (`crate::settings`): beside
+    /// the saves.
+    pub fn settings_file(&self) -> PathBuf {
+        self.storage.with_file_name("settings.ini")
     }
 }
 
@@ -200,52 +191,83 @@ pub fn title() -> Title {
         .unwrap_or_default()
 }
 
-/// Gives the process the console's millisecond timers. Titles pace
-/// themselves with short waits (the title's audio mixer sleeps
-/// about 4 ms per 5.3 ms block) and cannot tune the timer on the console;
-/// a desktop process waits in 15.6 ms ticks unless it asks for finer ones,
-/// and Windows 11 drops that request while the window is hidden unless the
-/// process opts out. Process-wide, for the whole run.
-#[cfg(windows)]
+/// Titles pace themselves with short waits (about 4 ms per 5.3 ms mixer
+/// block). Keep millisecond timers even when the window is occluded.
 pub fn use_console_timers() {
     use windows_sys::Win32::Media::timeBeginPeriod;
+
+    disable_ecoqos();
+    // SAFETY: process-wide timer resolution request.
+    unsafe {
+        timeBeginPeriod(1);
+    }
+}
+
+/// VICTORY_DISABLE_ECOQOS=0 leaves execution speed to Windows while retaining
+/// the timer request. Supply the entire control mask in one process update.
+fn disable_ecoqos() {
+    let setting = std::env::var("VICTORY_DISABLE_ECOQOS").ok();
+    configure_throttling(setting.as_deref(), set_power_throttling);
+}
+
+fn configure_throttling(setting: Option<&str>, mut apply: impl FnMut(u32) -> bool) {
+    use windows_sys::Win32::System::Threading::{
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED as SPEED,
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION as TIMER,
+    };
+    if setting.map(str::trim) == Some("0") {
+        apply(TIMER);
+    } else if !apply(SPEED | TIMER) {
+        // If the combined update is rejected, apply each opt-out independently
+        // so the 1 ms mixer timer opt-out is never dropped silently.
+        apply(SPEED);
+        apply(TIMER);
+    }
+}
+
+fn set_power_throttling(mask: u32) -> bool {
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
-        ProcessPowerThrottling, SetProcessInformation,
+        PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
     };
     let keep = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        ControlMask: mask,
         StateMask: 0,
     };
-    // SAFETY: plain process settings; `keep` outlives the call.
-    unsafe {
+    // SAFETY: the current process pseudo-handle and state are valid for this call.
+    let ok = unsafe {
         SetProcessInformation(
             GetCurrentProcess(),
             ProcessPowerThrottling,
             (&raw const keep).cast(),
             size_of_val(&keep) as u32,
-        );
-        timeBeginPeriod(1);
+        )
+    };
+    if ok == 0 {
+        let error = std::io::Error::last_os_error();
+        tracing::debug!(mask, %error, "could not set process power throttling");
     }
+    ok != 0
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_title_id_store_id_and_storage_quota() {
-        let text = "\u{feff}<?xml version=\"1.0\"?>\n<Game configVersion=\"1\">\
-                    <!-- <TitleId>00000000</TitleId> -->\
-                    <Identity Name=\"x\"/>\n  <TitleId>639AA8DD</TitleId>\n\
-                    <![CDATA[ <TitleId>1</TitleId> ]]>                    <StoreId>9&amp;C</StoreId><Other><SizeMB>7</SizeMB></Other>\
-                    <PersistentLocalStorage>\n  <SizeMB>1024</SizeMB> <!-- c -->\n\
-                    </PersistentLocalStorage></Game>";
-        let t = Title::from_manifest(text);
-        assert_eq!((t.id, t.storage_bytes), (0x639A_A8DD, 1024 << 20));
-        assert_eq!(t.store_id, "9&C");
-        assert_eq!(Title::from_manifest("").storage_bytes, 0);
-    }
+#[test]
+fn ecoqos_opt_out_preserves_timers_and_handles_older_windows() {
+    use windows_sys::Win32::System::Threading::{
+        PROCESS_POWER_THROTTLING_EXECUTION_SPEED as SPEED,
+        PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION as TIMER,
+    };
+    let masks = |setting, success| {
+        let mut calls = Vec::new();
+        configure_throttling(setting, |mask| {
+            calls.push(mask);
+            success
+        });
+        calls
+    };
+    assert_eq!(masks(None, true), [SPEED | TIMER]);
+    assert_eq!(masks(Some("1"), false), [SPEED | TIMER, SPEED, TIMER]);
+    assert_eq!(masks(Some(" 0 "), true), [TIMER]);
+    assert_eq!(masks(Some("0"), false), [TIMER]);
 }

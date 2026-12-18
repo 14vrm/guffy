@@ -1,28 +1,20 @@
 //! Rule #1, enforced at runtime: game-derived data never lands in the repo.
 //!
-//! Everything VIctory produces from the user's files (converted assets,
+//! Everything larp produces from the user's files (converted assets,
 //! prepared images, shader caches, crash dumps) is as much "from the game"
 //! as the files themselves. Every tool that writes such output must call
-//! [`ensure_outside_repo`] on the destination first. The static half of the
-//! rule is `cargo xtask policy`, which checks what git tracks.
+//! [`ensure_outside_repo`] on the destination first.
 
 use std::path::{Component, Path, PathBuf};
 
 /// Marker file at the root of the source tree.
 pub const ROOT_MARKER: &str = ".victory-root";
 
-/// The source tree this binary was compiled from.
-fn compiled_workspace_root() -> PathBuf {
-    // crates/victory-core -> workspace root
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyError {
     #[error(
-        "refusing to use {path} for game-derived data: it is inside the VIctory source tree \
-         ({root}). Keep game files, caches and outputs outside the repository \
-         (see docs/asset-policy.md)"
+        "refusing to use {path} for game-derived data: it is inside the larp source tree \
+         ({root}). Keep game files, caches and outputs outside the repository"
     )]
     InsideRepo { path: PathBuf, root: PathBuf },
     #[error("cannot resolve {path}: {source}")]
@@ -32,24 +24,19 @@ pub enum PolicyError {
     },
 }
 
-/// Returns `Ok` only if `path` is outside every VIctory source tree.
+/// Returns `Ok` only if `path` is outside every larp source tree.
 ///
-/// `path` does not have to exist yet. Two checks are made:
-/// 1. it is not below the source tree this binary was built from;
-/// 2. none of its ancestors contains the [`ROOT_MARKER`] file (catches
-///    other clones/copies of the repository).
+/// `path` does not have to exist yet. It is refused when one of its
+/// ancestors contains the [`ROOT_MARKER`] file: the tree this binary was
+/// built from, or any other clone or copy of the repository.
+///
+/// The tree is found by its marker at run time and not by
+/// the manifest directory cargo gives at build time: that would put the build machine's
+/// absolute source path in every binary, and such a path can name the
+/// account of whoever built it. (A tree counted only when its marker was
+/// there, so the marker alone refuses the same paths.)
 pub fn ensure_outside_repo(path: &Path) -> Result<(), PolicyError> {
     let resolved = resolve(path)?;
-
-    if let Ok(root) = std::fs::canonicalize(compiled_workspace_root())
-        && root.join(ROOT_MARKER).is_file()
-        && resolved.starts_with(&root)
-    {
-        return Err(PolicyError::InsideRepo {
-            path: path.to_path_buf(),
-            root,
-        });
-    }
 
     for ancestor in resolved.ancestors() {
         if ancestor.join(ROOT_MARKER).is_file() {
@@ -80,16 +67,34 @@ fn resolve(path: &Path) -> Result<PathBuf, PolicyError> {
     let mut rest = Vec::new();
     loop {
         match std::fs::canonicalize(existing) {
-            Ok(canon) => {
-                let mut out = canon;
-                for component in rest.iter().rev() {
-                    out.push(component);
+            Ok(mut out) => {
+                // A parent step can bring us back to an existing directory.
+                // Follow links there before checking the resulting ancestors.
+                let mut recheck = false;
+                for component in rest.into_iter().rev() {
+                    if component == Component::ParentDir {
+                        out.pop();
+                        recheck = true;
+                    } else {
+                        out.push(component);
+                        if recheck {
+                            match out.canonicalize() {
+                                Ok(canon) => out = canon,
+                                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                                    recheck = false
+                                }
+                                Err(source) => return Err(PolicyError::Io { path: out, source }),
+                            }
+                        }
+                    }
                 }
-                return Ok(normalize(&out));
+                return Ok(out);
             }
-            Err(source) => match (existing.parent(), existing.file_name()) {
-                (Some(parent), Some(name)) => {
-                    rest.push(name.to_os_string());
+            // The last component may be `..` (after a directory that does
+            // not exist), which `file_name` does not return.
+            Err(source) => match (existing.parent(), existing.components().next_back()) {
+                (Some(parent), Some(last)) => {
+                    rest.push(last);
                     existing = parent;
                 }
                 _ => {
@@ -103,57 +108,86 @@ fn resolve(path: &Path) -> Result<PathBuf, PolicyError> {
     }
 }
 
-/// Removes `.` and resolves `..` lexically (only used on the non-existing tail).
-fn normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{PolicyError, ROOT_MARKER, ensure_outside_repo};
+    use crate::Scratch;
+    use std::path::Path;
 
-    #[test]
-    fn rejects_paths_inside_this_repo() {
-        let inside = compiled_workspace_root().join("cache").join("textures");
-        assert!(matches!(
-            ensure_outside_repo(&inside),
+    fn inside(path: &Path) -> bool {
+        matches!(
+            ensure_outside_repo(path),
             Err(PolicyError::InsideRepo { .. })
+        )
+    }
+
+    #[test]
+    fn the_tree_this_was_built_from_is_refused() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        assert!(inside(here));
+        assert!(inside(&here.join("src").join("policy.rs")));
+        assert!(inside(&here.join("not").join("there").join("yet")));
+        assert!(inside(
+            &here.join("..").join("..").join("target").join("cache")
         ));
-        let sneaky = std::env::temp_dir().join("..").join("x"); // sanity: no panic
-        let _ = ensure_outside_repo(&sneaky);
     }
 
     #[test]
-    fn rejects_dotdot_escapes_back_into_repo() {
-        let root = compiled_workspace_root();
-        let path = root
-            .join("crates")
+    fn a_path_outside_any_tree_is_allowed_whether_or_not_it_exists() {
+        let scratch = Scratch::new("outside");
+        ensure_outside_repo(&scratch.0).unwrap();
+        ensure_outside_repo(&scratch.0.join("not").join("there").join("yet")).unwrap();
+    }
+
+    #[test]
+    fn another_copy_of_the_tree_is_refused_by_its_marker() {
+        let scratch = Scratch::new("copy");
+        let copy = scratch.0.join("copy");
+        std::fs::create_dir_all(copy.join("crates")).unwrap();
+        std::fs::write(copy.join(ROOT_MARKER), b"").unwrap();
+        assert!(inside(&copy));
+        assert!(inside(&copy.join("crates")));
+        assert!(inside(&copy.join("target").join("cache").join("ab")));
+        ensure_outside_repo(&scratch.0.join("beside")).unwrap();
+        // A directory named like the marker is not the marker.
+        let other = scratch.0.join("other");
+        std::fs::create_dir_all(other.join(ROOT_MARKER)).unwrap();
+        ensure_outside_repo(&other.join("cache")).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_after_a_missing_directory_still_resolve_to_the_marked_tree() {
+        let scratch = Scratch::new("alias");
+        let copy = scratch.0.join("copy");
+        std::fs::create_dir_all(copy.join("child")).unwrap();
+        std::fs::write(copy.join(ROOT_MARKER), b"").unwrap();
+        std::os::unix::fs::symlink(copy.join("child"), scratch.0.join("alias")).unwrap();
+        assert!(inside(&scratch.0.join("missing/../alias/cache")));
+        assert!(inside(&scratch.0.join("missing/../alias/../cache")));
+    }
+
+    #[test]
+    fn parent_steps_after_a_missing_directory_are_followed() {
+        let scratch = Scratch::new("dots");
+        let copy = scratch.0.join("copy");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join(ROOT_MARKER), b"").unwrap();
+
+        // Out of the copy and back to the scratch directory.
+        ensure_outside_repo(&scratch.0.join("missing").join("..").join("cache")).unwrap();
+        ensure_outside_repo(&copy.join("missing").join("..").join("..").join("cache")).unwrap();
+        // From outside into the copy.
+        let into = scratch
+            .0
+            .join("missing")
             .join("..")
-            .join("not-yet-created")
-            .join("out");
-        assert!(ensure_outside_repo(&path).is_err());
-    }
-
-    #[test]
-    fn rejects_other_clones_via_marker() {
-        let tmp = tempfile::tempdir().unwrap();
-        std::fs::write(tmp.path().join(ROOT_MARKER), "").unwrap();
-        assert!(ensure_outside_repo(&tmp.path().join("cache")).is_err());
-    }
-
-    #[test]
-    fn accepts_unrelated_directories() {
-        let tmp = tempfile::tempdir().unwrap();
-        ensure_outside_repo(&tmp.path().join("does").join("not").join("exist")).unwrap();
+            .join("copy")
+            .join("cache");
+        assert!(inside(&into));
+        assert!(inside(
+            &copy.join("missing").join("deeper").join("..").join("..")
+        ));
+        assert!(inside(&copy.join("missing").join(".").join("cache")));
     }
 }

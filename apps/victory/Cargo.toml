@@ -1,11 +1,15 @@
 [package]
 name = "victory"
 description = "Command-line front end: inspect, census, convert, run."
-version.workspace = true
+version = "0.7.7"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[[bin]]
+name = "victory"
+path = "src/main.rs"
 
 [dependencies]
 victory-core.workspace = true
@@ -14,26 +18,39 @@ victory-loader.workspace = true
 victory-hle.workspace = true
 victory-shader = { workspace = true, features = ["host"] }
 victory-game.workspace = true
+# Only for the diagnostics build's counting allocator (`main.rs` `HEAP`).
 victory-gpu.workspace = true
-tracing.workspace = true
+mimalloc.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 memchr.workspace = true
 clap.workspace = true
 walkdir.workspace = true
-
-[target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_System_Memory"] }
+victory-tracy.workspace = true
+victory-ultrawide.workspace = true
+tracing.workspace = true
 
 [features]
+replay = ["victory-gpu/replay"]
 # Debug-level logs and the debugging switches (frame capture, stack dumps,
 # the host debug layer, scripted keys). Off in a plain release build.
 diagnostics = [
     "victory-core/diagnostics",
+    "victory-gpu/diagnostics",
     "victory-hle/diagnostics",
     "victory-loader/diagnostics",
     "victory-shader/diagnostics",
 ]
+# A Tracy profiler client (`victory-tracy`): zones, frame marks, plots and
+# thread names for `tracy-profiler` or `tracy-capture` to read. Off in the
+# release and diag builds.
+tracy = ["victory-tracy/tracy"]
+# NVIDIA's Aftermath on Windows (`victory-gpu` `aftermath.rs`, `VICTORY_AFTERMATH`): built only
+# when asked for (`--features aftermath`).
+aftermath = ["victory-hle/aftermath"]
+# Periodically flush LLVM PGO counters during -Cprofile-generate training runs
+# (VODKA exits via TerminateProcess so atexit handlers do not run).
+pgo-flush = []
 
 [lints]
 workspace = true

@@ -210,19 +210,19 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
     // Ray tracing is an experiment on every tracked build in the table.
     put!("BITTERSWEET_ENABLE_RT", "0");
     if profile.amd_family == AmdFamily::Rdna1 && !mesh_safe {
-        put!("VICTORY_STRUCTURED_LOOP_LIMIT", "1");
+        // VKD3D consumes the emitted DXIL. Route guards through real loop
+        // exits and merge empty edges before it reconstructs SPIR-V.
+        put!("VICTORY_LOOP_EXIT", "1");
+        put!("VICTORY_JOIN_EDGES", "1");
+        put!("VICTORY_LAZY_PIPELINES", "1");
+        put!("VICTORY_LAZY_COMPUTE", "1");
+        put!("VICTORY_ASYNC_COMPUTE", "0");
     }
 
-    // A card whose texture budget is well below its own size loses time to
-    // eviction and long waits. These are the settings the 8 GB port
-    // (Linox-IDK/LNX-victory, commit acea637) runs with; the inherited
-    // runtime reads all of them.
     if matches!(budget.pressure, crate::vram::Pressure::High | crate::vram::Pressure::Severe) {
-        put!("VICTORY_TEXTURE_NO_WAIT", "1");
-        put!("VICTORY_PIPELINE_WAIT_MS", "50");
         put!("VICTORY_SHADER_LOOP_LIMIT", "1024");
-        put!("VICTORY_CARD_REHASH_RUNS", "1");
-        put!("VICTORY_JOIN_COPIES", "1");
+        put!("VICTORY_COMMIT_RESERVE_MB", "2048");
+        put!("VICTORY_TEXTURE_BUDGET_MB", budget.texture_mb.to_string());
     }
 
     match vendor {
@@ -290,8 +290,8 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
             level: Level::Warn,
             text: format!(
                 "mesh pipelines disabled for {}: RADV does not expose VK_EXT_mesh_shader \
-                 on this family (and aborts on Vega). The title's non-mesh path runs; \
-                 draws that name a refused pipeline are skipped.",
+                 on this family. Vodka checks D3D12 support and uses compute mesh \
+                 emulation when native mesh shaders are unavailable. Use VKD3D-Proton 3.2 or newer.",
                 mesh_refusal.unwrap_or("this AMD family")
             ),
         });
@@ -420,7 +420,9 @@ mod tests {
                     .map(|(_, v)| v.as_str())
             };
             assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some(mesh));
-            assert_eq!(get("VICTORY_STRUCTURED_LOOP_LIMIT"), (device == 0x731f).then_some("1"));
+            for key in ["VICTORY_LOOP_EXIT", "VICTORY_JOIN_EDGES", "VICTORY_LAZY_PIPELINES", "VICTORY_LAZY_COMPUTE"] {
+                assert_eq!(get(key), (device == 0x731f).then_some("1"));
+            }
             assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
             assert_eq!(get("MESA_SHADER_CACHE_MAX_SIZE"), Some("12G"));
             assert_eq!(get("AMD_VULKAN_ICD"), Some("RADV"));
@@ -457,11 +459,10 @@ mod tests {
                 .find(|(key, _)| key == k)
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(get("VICTORY_TEXTURE_NO_WAIT"), Some("1"));
-        assert_eq!(get("VICTORY_PIPELINE_WAIT_MS"), Some("50"));
+        assert_eq!(get("VICTORY_ASYNC_COMPUTE"), Some("0"));
         assert_eq!(get("VICTORY_SHADER_LOOP_LIMIT"), Some("1024"));
-        assert_eq!(get("VICTORY_CARD_REHASH_RUNS"), Some("1"));
-        assert_eq!(get("VICTORY_JOIN_COPIES"), Some("1"));
+        assert_eq!(get("VICTORY_COMMIT_RESERVE_MB"), Some("2048"));
+        assert_eq!(get("VICTORY_TEXTURE_BUDGET_MB"), get("BITTERSWEET_VRAM_BUDGET_MB"));
 
         let roomy = plan_for_ids(0x1002, 0x7550, 16384, Path::new("/tmp/bs"));
         assert!(!roomy.env.iter().any(|(k, _)| k.starts_with("VICTORY_")));

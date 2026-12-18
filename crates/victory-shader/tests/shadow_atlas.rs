@@ -94,7 +94,7 @@ fn translated_writers_keep_the_visibility_in_the_high_bits() {
 
 #[test]
 fn replacements_keep_the_visibility_in_the_high_bits() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
     if !dir.is_dir() {
         // vodka-rdna keeps no replacement shader sources (they come from VODKA's release).
         return;
@@ -131,7 +131,7 @@ fn replacements_keep_the_visibility_in_the_high_bits() {
 /// the leader's bit from the other lanes' prefix counts (larpcity/larp #3958).
 #[test]
 fn local_shadow_allocations_reuse_the_ballot_that_reserved_the_slots() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
     if !dir.is_dir() {
         return; // vodka-rdna uses the release pack.
     }
@@ -161,7 +161,7 @@ fn local_shadow_allocations_reuse_the_ballot_that_reserved_the_slots() {
 
 #[test]
 fn shadow_candidates_keep_shifted_vector_loads_and_validate_rays_before_tracing() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../shaders/replace");
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/vodka-inputs/shaders/replace");
     if !dir.is_dir() {
         return;
     }

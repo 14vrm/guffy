@@ -1255,6 +1255,8 @@ pub struct Hooks {
     pub wcheap: Option<WcHeapWrites>,
     pub upscaler_mode: Option<UpscalerMode>,
     pub capacities: Option<Capacities>,
+    /// One streaming pool's constructor call and its expected destination.
+    pub streaming_pool: Option<(usize, usize)>,
     pub range_allocator: Option<RangeAllocator>,
     /// More recording threads than the build's five (`crate::subrender`).
     pub record_set_guard: Option<RecordSetGuard>,
@@ -1898,6 +1900,7 @@ const HOOKS: &[Hooks] = &[Hooks {
             (0x5EB_278D, [0x4C, 0x8D, 0x05]),
         ],
     }),
+    streaming_pool: Some((0x5AD_A1A2, 0x16C_BE00)),
     range_allocator: Some(RangeAllocator {
         // push rsi, rdi, rbp, rbx; sub rsp, 28h; mov ebp, [r8+4]; mov rdi, r8.
         slot_ensure: Function {
@@ -3017,5 +3020,30 @@ mod tests {
         assert_eq!(r.watermark, r.capacity + 0x12);
         assert_eq!(r.head_a, r.capacity + 0x14);
         assert_eq!(r.head_b, r.capacity + 0x16);
+    }
+}
+
+/// The fixed pool reported in skuza-oss/vodka#2950 (comment 7841213730).
+/// Leave the constructor in charge of storage, indexing and initialization.
+/// Bound additional payload to 32 MiB even if a different profile asks for
+/// a much larger pool. Reject zero and out-of-domain counts unchanged.
+pub fn streaming_pool_count(original: u32) -> u32 {
+    const EXTRA: u32 = (32 << 20) / 0x9660;
+    const LIMIT: u32 = 0x1fffe;
+    if original == 0 || original >= LIMIT {
+        return original;
+    }
+    (original * 3).min(original + EXTRA).min(LIMIT - 1)
+}
+
+#[test]
+fn streaming_pool_growth_is_bounded() {
+    assert_eq!(streaming_pool_count(0), 0);
+    assert_eq!(streaming_pool_count(100), 300);
+    assert_eq!(streaming_pool_count(u32::MAX), u32::MAX);
+    for n in 1..0x1fffe {
+        let count = streaming_pool_count(n);
+        assert!((n..0x1fffe).contains(&count));
+        assert!((count - n) * 0x9660 <= 32 << 20);
     }
 }

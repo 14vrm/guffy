@@ -4253,3 +4253,36 @@ mod backbuffer_budget_tests {
         }
     }
 }
+
+
+/// Install only on a known image, before any title thread runs. The call
+/// thunk preserves the constructor's stack, other arguments and return path.
+/// See https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730
+///
+/// # Safety
+/// The image at base must match hash and must not yet be executing.
+pub unsafe fn streaming_pool(hash: &str, base: usize) {
+    if std::env::var("VICTORY_STREAMING_POOL_GROWTH").as_deref() == Ok("0") {
+        return;
+    }
+    let Some((site, target)) = victory_game::hooks::hooks(hash).and_then(|h| h.streaming_pool) else {
+        return;
+    };
+    unsafe extern "C" fn before(regs: *mut victory_loader::callhook::Regs) {
+        // SAFETY: redirect_call passes its private saved Win64 registers.
+        let regs = unsafe { &mut *regs };
+        let original = regs.rdx as u32;
+        let count = victory_game::hooks::streaming_pool_count(original);
+        if count != original {
+            regs.rdx = u64::from(count);
+        }
+        let extra_bytes = (count - original) * 0x9660;
+        tracing::info!(original, count, extra_bytes, "streaming object pool capacity");
+    }
+    // SAFETY: checked build above, and redirect_call verifies the call target.
+    if let Err(error) = unsafe {
+        victory_loader::callhook::redirect_call(base + site, base + target, before)
+    } {
+        tracing::warn!(%error, "streaming object pool unchanged");
+    }
+}

@@ -1501,6 +1501,70 @@ fn plan_latches(
     guards
 }
 
+/// The first image or buffer instruction identifies the view more precisely
+/// than a scalar read. Keep the first scalar read only as a fallback.
+/// Index once per program, since a size query can inspect many equivalent loads.
+fn descriptor_uses(
+    descriptors: &[crate::resource::Descriptor],
+    scalar: impl Fn(Site) -> bool,
+) -> crate::structure::Map<Site, (Site, u8)> {
+    let mut uses = crate::structure::Map::default();
+    for d in descriptors.iter().filter(|d| d.role == Role::Resource) {
+        for leaf in d.source.leaves() {
+            if let Source::Loaded { load, first } = *leaf {
+                let best = uses.entry(load).or_insert((d.site, first));
+                if best.0 != d.site && scalar(best.0) && !scalar(d.site) {
+                    *best = (d.site, first);
+                }
+            }
+        }
+    }
+    uses
+}
+
+#[test]
+fn descriptor_uses_prefer_first_non_scalar_and_preserve_leaf_order() {
+    use crate::resource::Descriptor;
+    let load = (0, 1);
+    let other = (0, 2);
+    let descriptor = |i, role, source| Descriptor {
+        site: (1, i),
+        role,
+        source,
+    };
+    let loaded = |first| Source::Loaded { load, first };
+    let descriptors = [
+        descriptor(0, Role::Sampler, loaded(0)),
+        descriptor(
+            1,
+            Role::Resource,
+            Source::Phi {
+                block: 1,
+                args: vec![
+                    loaded(1),
+                    Source::Loaded {
+                        load: other,
+                        first: 2,
+                    },
+                ],
+            },
+        ),
+        descriptor(
+            2,
+            Role::Resource,
+            Source::Phi {
+                block: 1,
+                args: vec![loaded(4), loaded(6)],
+            },
+        ),
+        descriptor(3, Role::Resource, loaded(7)),
+    ];
+    let uses = descriptor_uses(&descriptors, |site| site == (1, 1));
+    assert_eq!(uses[&load], ((1, 2), 4));
+    assert_eq!(uses[&other], ((1, 1), 2));
+    assert_eq!(uses.len(), 2);
+}
+
 struct Lower<'a> {
     s: Shader,
     mesh_emu: Option<MeshEmuState>,
@@ -1563,6 +1627,7 @@ struct Lower<'a> {
     samplers: Vec<[u32; 4]>,
     descriptors: HashMap<(Site, bool), &'a Source>,
     scalar: HashMap<Site, Address>,
+    descriptor_uses: Option<crate::structure::Map<Site, (Site, u8)>>,
     exports: HashMap<Site, &'a Export>,
     /// DXIL output element per hardware color export slot ([`color_outputs`]).
     color_outputs: [Option<usize>; 8],
@@ -4907,6 +4972,7 @@ impl<'a> Lower<'a> {
                 .map(|d| ((d.site, d.role == Role::Sampler), &d.source))
                 .collect(),
             scalar: x.res.scalar.iter().copied().collect(),
+            descriptor_uses: None,
             exports: x.io.exports.iter().map(|e| (e.site, e)).collect(),
             color_outputs: color_outputs(&x.native.io, &x.outputs, &x.io.exports),
             interps: {
@@ -12133,25 +12199,12 @@ impl<'a> Lower<'a> {
         // How the program uses the descriptor tells the view's kind: an image or buffer
         // instruction before a scalar buffer load, which reads any buffer.
         let x = self.x;
-        let uses = |of: Site| {
-            x.res
-                .descriptors
-                .iter()
-                .filter(|d| d.role == Role::Resource)
-                .filter_map(move |d| {
-                    d.source.leaves().into_iter().find_map(|l| match *l {
-                        Source::Loaded { load, first } if load == of => Some((d.site, first)),
-                        _ => None,
-                    })
-                })
-        };
-        let by_scalar_load =
-            |u: &(Site, u8)| matches!(x.p.blocks[u.0.0].insts[u.0.1].fields, Fields::Smem { .. });
-        let use_of = |of: Site| {
-            uses(of)
-                .find(|u| !by_scalar_load(u))
-                .or_else(|| uses(of).next())
-        };
+        let uses = self.descriptor_uses.get_or_insert_with(|| {
+            descriptor_uses(&x.res.descriptors, |at| {
+                matches!(x.p.blocks[at.0].insts[at.1].fields, Fields::Smem { .. })
+            })
+        });
+        let use_of = |of: Site| uses.get(&of).copied();
         // The console compiler loads a descriptor again wherever it needs it, and for a
         // size it reads the dwords of a load that nothing uses as a descriptor (a texture
         // picked from the heap by an index held per lane: one load for its width, one for

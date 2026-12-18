@@ -86,6 +86,32 @@ fn round_rpi(s: &mut Shader, c: usize, a: V) -> V {
     s.m.select(c, up, next, down)
 }
 
+fn max_with_positive_zero(m: &Module, max: bool, a: V, b: V) -> bool {
+    max && [a, b]
+        .into_iter()
+        .any(|v| m.float_k(v).map(f32::to_bits) == Some(0))
+}
+
+#[test]
+fn positive_zero_clamp_requires_max_and_exact_positive_zero() {
+    let mut m = Module::default();
+    let block = m.new_block();
+    let zero = m.f32(0);
+    let bits = m.i32(0);
+    let float = m.float();
+    let cast = m.cast(block, Cast::Bitcast, bits, float);
+    let neg_zero = m.f32((-0.0f32).to_bits());
+    for bits in [
+        1, 0x80000001, 0x7f800000, 0xff800000, 0x7fc00001, 0x80000000,
+    ] {
+        let x = m.f32(bits);
+        assert!(max_with_positive_zero(&m, true, zero, x));
+        assert!(max_with_positive_zero(&m, true, x, cast));
+        assert!(!max_with_positive_zero(&m, false, zero, x));
+        assert!(!max_with_positive_zero(&m, true, neg_zero, x));
+    }
+}
+
 fn legacy_product(m: &mut Module, block: usize, a: V, b: V, fast: bool) -> V {
     let product = m.bin(block, Bin::Mul, a, b);
     if fast {
@@ -7481,6 +7507,11 @@ impl<'a> Lower<'a> {
             || host_float_bits() & 1 != 0
         {
             return r;
+        }
+        // FMax with +0 returns a nonnegative number even for a NaN input.
+        // FAbs fixes the one ambiguous result (-0) without testing both inputs.
+        if host_is_amd() && max_with_positive_zero(&self.s.m, max, a, b) {
+            return self.unary(6, r);
         }
         let c = self.cur;
         let (ia, ib) = (self.as_int(a), self.as_int(b));

@@ -432,3 +432,23 @@ aggregate pipeline wait across workers. The affected key was present in
 the draw history afterwards. All five stationary samples reported zero
 frames with pipeline waits. The tool excludes missing wait samples from
 both groups. `pso_samples` counts frames with a recorded wait value.
+
+### AMD positive-zero clamps
+
+For a maximum with a literal positive zero, the AMD shader translator
+uses the absolute value of the maximum to resolve the sign of zero.
+The numeric operand wins when the other input is NaN. Negative-zero
+constants alone and minimum operations retain their original handling.
+
+On an RX 5700, a native Vulkan test compared the original and revised
+clamp over 262,144 inputs including both zeros, subnormals, infinities
+and NaNs. The outputs matched bit for bit. Three locally translated
+shaders passed DXIL validation. One compute shader shrank from 52,996
+to 52,476 bytes.
+
+For an offline compiler comparison, the same change was applied at 50
+sites in a matching SPIR-V capture with descriptor bindings remapped
+for a standalone Vulkan pipeline. RADV reported 4,191 instructions
+versus 4,345 before, with 100 vector registers in both cases. These are
+compiler statistics. Gameplay FPS and image quality with the new
+translator remain unverified.

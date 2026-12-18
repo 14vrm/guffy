@@ -37,6 +37,10 @@ source .runtime/bittersweet.env
 source .runtime/prefix.env
 ```
 
+The RDNA1 NoMesh plan uses a 64×36 diffuse lighting grid and leaves
+async compute off. To use 80×45, export `VICTORY_AMBIENT_PROBE_GRID=80`
+after sourcing the environment.
+
 Set your game directory using Wine's Windows path format.
 `Z:\games\GTA6` below means `/games/GTA6` on Linux; replace it with your path.
 These are conservative test settings, not a fix for world-loading memory use.

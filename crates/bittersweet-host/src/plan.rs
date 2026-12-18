@@ -221,6 +221,7 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         // selective and the usual memory/worker admission limits intact.
         put!("VICTORY_LAZY_COMPUTE", "0");
         put!("VICTORY_ASYNC_COMPUTE", "0");
+        put!("VICTORY_AMBIENT_PROBE_GRID", "64");
     }
 
     if matches!(
@@ -437,6 +438,10 @@ mod tests {
             assert_eq!(
                 get("VICTORY_LAZY_COMPUTE"),
                 (device == 0x731f).then_some("0")
+            );
+            assert_eq!(
+                get("VICTORY_AMBIENT_PROBE_GRID"),
+                (device == 0x731f).then_some("64")
             );
             assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
             assert_eq!(get("MESA_SHADER_CACHE_MAX_SIZE"), Some("12G"));

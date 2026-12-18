@@ -213,13 +213,19 @@ non-hybrid probe options from Legacy
 and [984b886](https://github.com/cgz12345/vodka-legacy/commit/984b886a82bdc27ff72fc678d35bb697c55002a2).
 All eleven original shaders matched the prior bytecode. The extra shaders
 passed root signature checks and separate offline SPIR-V validation.
-Runtime speed and appearance with the new options are unverified.
+The RDNA1 NoMesh host plan selects a 64×36 diffuse probe grid and
+retains 12 occlusion samples. Set `VICTORY_AMBIENT_PROBE_GRID=80`
+after sourcing the environment to restore the 80×45 grid. The smaller
+grid uses 2,304 probes instead of 3,600. It is a visual preference.
+A 26-second Key Lento window sample averaged 21.12 FPS with the grid
+at 64, versus 22.23 on the previous run at 80 with a slightly different
+camera. The 30 FPS target remains open.
 
-For a future controlled comparison, keep async compute off, ambient
-lighting on and the default 12 occlusion samples. Change only
-`VICTORY_AMBIENT_PROBE_GRID` from 80 to 64. This changes the diffuse
-gather from 3,600 to 2,304 probes per dispatch, a 36% reduction. Check
-edges, light leakage and moving shadows. A width of 48 is more aggressive.
+The title rendered at 1280×720 for 1920×1080 output. The first render
+allocation now honors an explicit `VICTORY_RENDER_SCALE` or saved
+`scaling_mode` for the title's own upscaler. The environment takes
+precedence. Leave both at default for the tested resolution.
+
 Test `VICTORY_AMBIENT_FAST_RESOLVE=1` separately for depth reuse. Leave
 `VICTORY_AMBIENT_AO_TAPS` unset unless explicitly evaluating the 8 or 6
 sample variants. Custom hold, floor or coherent gather settings can still

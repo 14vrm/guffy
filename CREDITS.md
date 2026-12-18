@@ -1,14 +1,10 @@
 # Credits and provenance
 
-`bittersweet` is a Linux/Proton compatibility layer built on the open
-`klbf-lab` codebase. It is distributed under **GPL-3.0-or-later**, the
-licence shared by every project whose code it contains.
+Bittersweet combines a Linux host layer with a Vodka-based Windows
+runtime. The project is distributed under **GPL-3.0-or-later**.
+Third-party components retain their own notices and licenses.
 
-This file records where the code came from and which licence applies. It is
-kept in sync with the commit messages; when a fix is ported, the upstream
-repository and pull request number are named there too.
-
-## Vodka branch
+## Vodka runtime
 
 The streaming pool change uses the diagnosis in [Vodka issue 2950](https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730) with Bittersweet’s call redirection helper.
 

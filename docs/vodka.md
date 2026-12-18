@@ -1,10 +1,11 @@
-# Bittersweet with Vodka on Linux
+# Vodka runtime integration
 
-Follow the [normal build, setup and launch procedure](../README.md). Keep
-the same external Proton prefix, victory.toml, game directory, data and
-cache paths. Back up saves before testing. No Vodka launcher is used.
+These engineering notes cover source revisions, Linux adaptations and
+measurement methods. For installation, see the [README](../README.md).
+For hardware recommendations and gameplay results, see the
+[compatibility report](STATUS.md).
 
-## Sources
+## Source revisions
 
 | Source | Revision | Role |
 |---|---|---|
@@ -23,7 +24,7 @@ individual FidelityFX files. Reference checkouts are unnecessary. Keep
 case-sensitive paths and use Wine Z-drive paths for game files. The
 nerofrizzy/Whiskey reference was unavailable during review.
 
-## Linux boundary
+## Linux integration
 
 The host probes the GPU and writes the environment via setup.sh. Proton
 loads victory.exe. The Windows entry point loads Bittersweet configuration,
@@ -43,15 +44,16 @@ and presentation. The runtime queries D3D12 options on that device.
   (`ec85a6cb56581c7d5021e5c4dcccc56f24df0ed5`) supplies launcher
   logic. None of its installation, environment or launch code is needed.
 
-## RX 5700
+## Rendering on the RX 5700
 
 Use RADV, GE-Proton11-19 x86_64 with VKD3D-Proton 3.2, Series S and
 a 1080p display. Start with asynchronous compute off, lazy graphics and
 eager compute pipelines, VSync off for measurements and no frame generation.
 Leave pipeline workers automatic. The one-worker diagnostic run has long
-cold compilation times. FSR Balanced and exact internal resolution have
-not been confirmed. Setup selects structured loop exits and joined control
-flow edges for Navi 10. Do not force mesh, barycentric or DXR feature tiers.
+cold compilation times. The tested title upscaler rendered at 1280×720
+for 1920×1080 output. FSR Balanced remains unverified.
+Setup selects structured loop exits and joined control flow edges for
+Navi 10. Do not force mesh, barycentric or DXR feature tiers.
 
 When native mesh shaders are unavailable the translator emits compute
 work to expand mesh groups into packed indices and per-vertex and
@@ -85,8 +87,8 @@ terrain, faces, lighting, shadows, water or steady-state performance.
 
 Use separate test prefixes and save copies. Measure cold and warm caches
 separately. Record the same save, route, weather, camera and output size
-twice per setting, where safe. Leave async compute off on Navi 10 after the GPU reset below. Use
-VICTORY_BENCH_CSV with a writable Wine path, record presented frame
+twice per setting, where safe. Keep async compute off on Navi 10. Set
+`VICTORY_BENCH_CSV` to a writable Wine path. Record presented frame
 intervals excluding loading and generated frames, and report total frames
 over elapsed time, median, p95, p99, maximum and reciprocal mean of the
 slowest 1% and 0.1%. Sample RSS, available RAM, swap, GPU busy and device
@@ -94,16 +96,25 @@ VRAM every two seconds. Device VRAM includes other clients. Compare
 five-minute windows over 30–60 minutes and inspect logs for shader stalls,
 allocation failures and device loss. Keep captures and logs outside Git.
 
-### RX 5700 diagnostic run on 2026-12-18
+Use [frame_stats.py](../tasks/frame_stats.py) to summarize one continuous
+scene. Pass the Linux path to the CSV and the start and end times in elapsed
+seconds. For a recording saved at `Z:\tmp\frames.csv`, this example
+measures seconds 60 through 90.
 
-The intermediate c0ba125 build used one pipeline worker, 2048 MiB texture
+```bash
+python3 tasks/frame_stats.py /tmp/frames.csv 60 90
+```
+
+### Diagnostic run on 18 December 2026
+
+The intermediate `c0ba125` build used one pipeline worker, 2048 MiB texture
 and commit settings, structured exits, joined edges and shader dumps.
-Initial pipeline preparation lasted 1,424,394 ms. A subsequent 3D batch
+Initial pipeline preparation lasted about 24 minutes. A subsequent 3D batch
 was still compiling at the first world capture. Sky and buildings were
 visible above a black foreground. At 14:22:55 UTC the log showed zero
 compiling and zero waiting. At 14:26:43 UTC it reported 4,250 made and
-1,338 loaded with the queue still empty. The following capture shows
-the Prologue pause menu at 1920×1080. It cannot establish whether the
+1,338 loaded with the queue still empty. A later capture showed the
+Prologue pause menu at 1920×1080. It did not establish whether the
 foreground recovered.
 
 | Minute from launch | Main process RSS (GiB) | Total device VRAM (GiB) | World FPS reported by runtime |
@@ -119,12 +130,12 @@ The window was resized during the run. Diagnostics and a concurrent
 release build affected the session. These samples cannot establish
 fixed-resolution performance, memory stability, frame-time percentiles
 or a comparison with the earlier engine. The baseline RSS sampler
-missed the process name. The later 515263b clean release includes changes
+missed the process name. The later `515263b` clean release includes changes
 to cache identity and mip retention that were absent from this run.
 
 All 4,339 captured SPIR-V modules passed spirv-val for Vulkan 1.4 with
 scalar block layout supported by this RADV device. Validation does not
-check visual correctness. The clean release, isolated host launch
+check visual correctness. The release build, isolated host launch
 environment, 62 selected Windows GPU tests and the Windows cache CLI
 parser test passed. Native workspace tests recorded 664 passes and 10
 ignored tests. Clippy completed with warnings.
@@ -188,9 +199,8 @@ reflections need a repeat test. Some indirect executions were dropped
 even with the pipeline queue empty. Their visual impact remains unknown.
 
 Keep `VICTORY_ASYNC_COMPUTE=0` on this RX 5700. The async-on trial
-logged an AMDGPU page fault on the game's vkd3d_queue thread at
-19:23:57 local time. The GPU reset succeeded at 19:24:03 but the display
-connection was lost. No valid async-on comparison was possible. The
+logged an AMDGPU page fault on the game's `vkd3d_queue` thread. The GPU
+reset six seconds later, but the display connection was lost. No valid async-on comparison was possible. The
 faulting resource and cause are unknown. Avoid repeating on a live desktop.
 
 With async off and default lighting, a 15-second stationary bedroom
@@ -198,7 +208,7 @@ sample (80–95 seconds in frames.csv) measured 19.07 FPS, 13.36 FPS
 1% low and 57.93 ms P99. The diagnostic run had a different camera
 angle and draw count. Do not infer a speedup from this comparison.
 
-### RX 5700 performance follow-up
+### RX 5700 performance analysis
 
 The Key Lento bedroom recording averaged 96.4% device busy across eight
 two-second samples, with zero mean pipeline wait in the measured interval.
@@ -287,7 +297,7 @@ second compiler change.
 
 ### Key Lento validation at revision 693fa5c
 
-The `guard64b` trial enabled guard trimming and selective compute
+The experimental indoor trial enabled guard trimming and selective compute
 preparation (`VICTORY_LAZY_COMPUTE=1`) with an isolated translation
 cache, saved pipeline history and some existing driver blobs. Keep
 both experiments off by default. Initial preparation took about five
@@ -296,7 +306,7 @@ of 1,822 appeared during loading. The warm restart reused 3,268 shader
 lookups with zero misses and drained the startup queue in about 11
 seconds. That restart ended at account selection.
 
-The 496 to 526 second window sample measured 23.32 FPS, 19.55 FPS
+A 30-second sample facing the bedroom window measured 23.32 FPS, 19.55 FPS
 1% low, 42.71 ms median and 47.61 ms P99. Peak process RSS was
 7.06 GiB and device usage peaked at 6.38 GiB. The GPU averaged 97%
 busy. A graphics pipeline stall of 84 ms occurred during world entry.
@@ -304,9 +314,3 @@ No pipeline wait was recorded in the stationary sample. The camera
 and draw count varied from the earlier control. Windows remained
 bright and the host reported eight dropped indirect executions per
 frame. This is a single short sample below the 30 FPS target.
-
-The local main branch contains the Vodka integration. The upstream
-repository is unchanged. Local logs, captures and frame data are under
-`/mnt/D/bittersweet-test-results/vodka/benchmark/` in `grid64-clean`,
-`scatter64b`, `packed64`, `guard64b` and `guard64warm`. Keep the
-live save folder `plane-off/data` separate from those test copies.

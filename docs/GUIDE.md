@@ -1,114 +1,131 @@
-# Windows runtime guide (upstream)
+# Running Bittersweet on Linux
 
-Every step below is a command to copy and paste, in order. You only need your own copy of the game's Xbox Series files in a folder. KLBF Lab includes no game files.
+Start with the [build and launch instructions](../README.md). Run the
+commands below in Bash from the repository root. They assume setup has
+already written the two environment files.
 
-In this guide the game files are in **`C:\Games\Title`** (the folder that holds the title executable and `shaders.rpf`). If yours are elsewhere, replace that path everywhere.
+## Check your configuration
 
-Open **PowerShell** (Start menu → type `PowerShell` → Enter) and paste each block. Wait for one block to finish before the next.
+```bash
+source .runtime/bittersweet.env
+source .runtime/prefix.env
+export SteamAppId=0 STEAM_COMPAT_APP_ID=0
+export VICTORY_GAME_DIR='Z:\games\Title'
+runtime="$PWD/target/x86_64-pc-windows-msvc/release/victory.exe"
 
----
-
-## 1. Check your PC (1 minute)
-
-- A recent graphics card with DirectX 12 (tested on AMD Radeon RX 9070 XT; other AMD and NVIDIA cards are being tested).
-- **32 GB of RAM**, or 16 GB plus a large page file (step 2). A run uses about 20 GB of memory.
-- About 15 GB of free disk space for the tools and the shader cache.
-
-## 2. Page file (only if you have 16 GB of RAM)
-
-Windows needs extra virtual memory. This opens the right settings window:
-
-```powershell
-SystemPropertiesPerformance.exe
+cargo run --locked -p bittersweet -- doctor
+"$PROTONPATH/proton" runinprefix "$runtime" config
 ```
 
-Then: **Advanced** tab → **Virtual memory: Change…** → tick **Automatically manage paging file size for all drives** (or untick it, pick your fastest drive, **Custom size**, Initial `32768`, Maximum `49152`) → **Set** → **OK** → restart the PC.
+Replace the example path with yours. The first command after the blank
+line reports what Linux detects. The second prints the paths that the
+Windows runtime sees. The diagnostic uses `runinprefix` so the output
+reaches the terminal on GE-Proton. Launch the game with `run` as shown
+in the README. Resolve missing game directories or policy warnings
+before launching. The launch command in the README passes the executable
+explicitly, so keep its path consistent with the configured game folder.
 
-## 3. Install the tools (10–20 minutes, once)
+| Setting | Use | Default or example |
+| --- | --- | --- |
+| `VICTORY_GAME_DIR` | Original title files | `Z:\games\Title` |
+| `VICTORY_DATA_DIR` | Saves and other persistent title data | `%LOCALAPPDATA%\victory\data` |
+| `VICTORY_CACHE_DIR` | Rebuildable runtime caches | `%LOCALAPPDATA%\victory\cache` |
+| `VICTORY_CONFIG` | Optional TOML configuration file | `victory.toml` in the working directory |
 
-Installs Git, Rust and the Microsoft C++ build tools, all from their official sources through `winget` (built into Windows 10/11):
+Use Linux paths for setup and Wine paths for the Windows runtime. Quote
+paths containing spaces. Preserve the filename case used on disk.
+To persist paths, copy [victory.example.toml](../victory.example.toml)
+to `victory.toml` and edit the copy. Environment variables take
+precedence over TOML. The shell still needs `VICTORY_GAME_DIR` if you
+use it to construct the executable name as in the README.
 
-```powershell
-winget install --id Git.Git -e --source winget
-winget install --id Rustlang.Rustup -e --source winget
-winget install --id Microsoft.VisualStudio.2022.BuildTools -e --source winget --override "--quiet --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+## Protect your saves
+
+The prefix is the directory passed to `--prefix`. Its `pfx` subdirectory
+holds Wine's Windows filesystem. With the default Proton user, the data
+folder is usually under
+`$WINEPREFIX/drive_c/users/steamuser/AppData/Local/victory/data`.
+Use the runtime's `config` output to confirm your actual location.
+
+1. Exit the game and wait for Proton to finish.
+2. Copy the entire data folder to a separate backup location. Keep older
+   backups until you have loaded the new save successfully.
+3. For experiments, point `VICTORY_DATA_DIR` at a working copy of that
+   folder. Keep the backup untouched.
+
+If the game asks you to choose another save, check the prefix, player
+and data directory first. A different prefix can look like an empty
+profile. Never delete the prefix as a shader troubleshooting step.
+
+## Updates
+
+Back up saves, then update a clean checkout and rebuild. If you installed
+a particular Proton release, use its directory in place of `auto` to keep
+that version. Use the same prefix as before.
+
+```bash
+git pull --ff-only
+cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p victory -j2
+./setup.sh --proton auto --prefix "$HOME/.local/share/bittersweet/prefix" --no-sysctl
 ```
 
-**Close PowerShell and open a new one** so the new tools are found.
+Repeat the [launch step](../README.md#3-launch) in a fresh shell. Setup
+rewrites the generated environment files. Apply personal overrides after
+sourcing them. Keep a separate record of any overrides you rely on.
 
-## 4. Download and build KLBF Lab (5–15 minutes)
+## Pipeline preparation
 
-```powershell
-cd $HOME
-git clone https://github.com/PastiiJay/klbf-lab
-cd klbf-lab
-cargo build --release
+A pipeline combines translated shaders with the graphics state needed
+for a draw or dispatch. The runtime can reuse cached translations and
+driver data across restarts, but it still creates pipeline objects.
+A second progress bar during loading can cover work specific to the scene.
+
+To prepare pipelines used by previous draws or dispatches, use the environment and variables
+from [Check your configuration](#check-your-configuration).
+
+```bash
+"$PROTONPATH/proton" run "$runtime" \
+  translate --pipelines --cache --early-only --jobs 1 \
+  "$VICTORY_GAME_DIR\\shaders.rpf"
 ```
 
-For the latest test build instead, use `git clone -b beta https://github.com/PastiiJay/klbf-lab`.
+Omit `--early-only` if you have no prior play history or want a broader pass. One worker conserves memory but
+can be slow. A new driver, translator build or shader setting can invalidate
+cache entries. Some pipelines first appear during play.
 
-## 5. Get AMD's FidelityFX SDK (for the faster Series S mode)
+## Radeon RX 5700
 
-Download **FidelityFX SDK v2.4.0** from AMD's official page: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/releases. Unzip it to **`C:\FidelityFX-SDK`**. Check that this file exists: `C:\FidelityFX-SDK\Kits\FidelityFX\signedbin\amd_fidelityfx_loader_dx12.dll`.
+Keep the generated asynchronous compute setting off. An earlier test with
+it enabled triggered a GPU reset. The RDNA1 profile uses a 64×36 diffuse
+lighting grid. To compare 80×45, set `VICTORY_AMBIENT_PROBE_GRID=80`
+after sourcing the environment. Neither grid guarantees a particular FPS.
 
-## 6. Settings (paste at the start of every PowerShell session)
+The following optional overrides reproduce the memory settings used
+on a 16 GB system with 8 GB of VRAM. Apply them before the launch command.
 
-```powershell
-cd $HOME\klbf-lab
-$env:VICTORY_SHADER_OPT = '0'
-$env:VICTORY_SKIP_PIPELINES = (Get-Content docs\klbf\skip-amd.txt -Raw).Trim()
-$env:VICTORY_LATE_WAIT = '1'
-$env:VICTORY_WIDE_BACK = '1'
-$env:VICTORY_PIPELINE_WAIT_MS = '24'
-$env:VICTORY_RELAY_COPY_QUEUE = '0'
-$env:VICTORY_FFX_DIR = 'C:\FidelityFX-SDK\Kits\FidelityFX\signedbin'
+```bash
+export VICTORY_TEXTURE_BUDGET_MB=2048
+export VICTORY_COMMIT_RESERVE_MB=2048
 ```
 
-If your graphics card stops responding about a minute after the game world starts loading, add `$env:VICTORY_LATE_WAIT = '0'`.
+The texture budget limits streaming work. Other allocations still use VRAM.
+The commit reserve leaves headroom for memory allocations. Both values
+differ in purpose from a cap on total process memory.
 
-## 7. Pre-build the shaders (10–20 minutes, once)
+## Troubleshooting
 
-This compiles all of the game's shaders for your graphics card ahead of time, so the game doesn't stutter or crash on them later:
+| Symptom | Check |
+| --- | --- |
+| The build cannot find DXC | Run `dxc --version` or set `DXC` to the full path of the Linux executable. |
+| Setup cannot find Proton | Pass the directory containing the executable, then source both generated files again. |
+| Unexpected GPU or fallback | Compare `doctor` with the runtime log's adapter and `automatic GPU compatibility profile`. |
+| Menus advance without input | Run `unset VICTORY_KEYS` before starting. |
+| Dark interiors | Check for `ready=true` and increasing ambient dispatch counts after loading. Some exposure defects remain. |
+| A driver reset or crash | Stop the run. Record the driver, Proton version, last scene and error messages before changing settings. |
 
-```powershell
-target\release\victory.exe translate --cache --pipelines --jobs 8 C:\Games\Title\shaders.rpf
-```
-
-If it crashes (the graphics driver sometimes does), **run the same line again**: it resumes where it stopped and remembers what crashed. It's done when it ends without a crash. Do it again after each KLBF Lab update.
-
-## 8. Play
-
-```powershell
-target\release\victory.exe run --console series-s C:\Games\Title\<title executable>.exe --execute
-```
-
-- **Plug in the controller before starting.**
-- On the stable build the start screen and menus can stay **black**: press **A** (or Enter) to get past them.
-- The first minutes in a new area are slow while shaders finish loading.
-- Saves work (autosave and manual).
-
-## Updating later
-
-```powershell
-cd $HOME\klbf-lab
-git pull
-cargo build --release
-```
-
-Then step 6, step 7 again, and step 8.
-
-## Something went wrong?
-
-| What you see | What to do |
-|---|---|
-| `amd_fidelityfx_loader_dx12.dll not found`, then a crash | Step 5, and check the path in `VICTORY_FFX_DIR` |
-| Crash about 3 seconds after start, black window | Not enough memory: step 2 (page file), close other programs |
-| `X3506` or `vs_5_1` in the log, black window | Old Windows shader compiler: copy the x64 `d3dcompiler_47.dll` from a recent Windows SDK (`Redist\D3D\x64`) next to `victory.exe` |
-| `error: unexpected argument '--cache'` | You built an old copy: redo step 4 |
-| Graphics card stops responding after ~1 min | `$env:VICTORY_LATE_WAIT = '0'` |
-
-Still stuck? Open an [issue](https://github.com/PastiiJay/klbf-lab/issues) with your graphics card, driver version, Windows version and the last lines PowerShell printed.
-
----
-
-Thanks to [@HishamMuhammed](https://github.com/HishamMuhammed), whose questions shaped this guide.
+For a runtime log, set `VICTORY_LOG_FILE` to an absolute writable Wine
+filename outside the checkout. For Proton logging set `PROTON_LOG=1`
+and check `$PROTON_LOG_DIR`. When [reporting a problem](https://github.com/Dany0443/bittersweet/issues),
+include the output of `git rev-parse --short HEAD`, hardware, driver and
+Proton versions, reproduction steps and relevant redacted log lines.
+Keep game files, saves, caches and shader dumps private.

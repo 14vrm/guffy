@@ -1,3 +1,5 @@
+> **Archive** · This document predates the Vodka integration. For current instructions, see the [Linux setup](../../README.md) and [compatibility report](../STATUS.md).
+
 # Ray tracing in this fork: what the title does and what has been built
 
 Status, 2026-11-25: **nothing is lit by ray tracing yet.** Most of the

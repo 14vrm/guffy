@@ -1,94 +1,97 @@
-# bittersweet
+# Bittersweet
 
-An experimental Linux/Proton compatibility layer for Xbox Series X|S titles,
-with a new [Vodka-based runtime](docs/vodka.md) on the local `main` branch.
-Bittersweet still handles Linux setup, Proton, configuration and launching.
-The runtime translates console graphics to D3D12 and VKD3D-Proton translates
-D3D12 to Vulkan. No game files are included.
+Bittersweet is an experimental Linux compatibility layer for Xbox Series X|S
+software. Its Vodka-based runtime translates console graphics to Direct3D 12.
+Proton and VKD3D-Proton run that workload on Vulkan. Bittersweet handles
+hardware detection, setup and configuration.
 
-**RX 5700 testing reached the end of the first mission and reloaded a
-Key Lento save. Interior exposure, reflections and frame pacing remain open.** See [validation notes](docs/vodka.md).
+**What works today?** On a Radeon RX 5700, testing reached the end of the
+first mission and loaded a save inside the Key Lento house. Interior lighting,
+reflections, save reliability and frame pacing still have known issues.
+[Check the tested hardware and limitations](docs/STATUS.md) before installing.
 
-## Build and run on Linux
+## Before you start
 
-Install Git, Python 3, Microsoft DirectX Shader Compiler (Linux x86_64
-`dxc` on PATH or set `DXC` to its absolute path), Rust through rustup, Clang/LLVM with LLD, and a working Vulkan
-driver. AMD testing uses RADV. Cross-compilation uses
-[cargo-xwin](https://github.com/rust-cross/cargo-xwin).
-Keep your game files outside this repository.
+- Use x86-64 Linux with a working Vulkan driver and a case-sensitive filesystem.
+  The tested setup used Mesa RADV and GE-Proton11-19.
+- Supply legally obtained title files in a directory **outside the checkout**.
+  The examples use a folder containing `game_scarlett_master.exe` and
+  `shaders.rpf`. Compatibility with other titles is unverified.
+- Install Bash, Git, Python 3, curl, jq, tar, sha512sum, [rustup](https://rustup.rs/),
+  Clang/LLVM and LLD. Install the Linux x86-64 build of
+  [DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler/releases).
+  Put `dxc` on your PATH or set `DXC` to its absolute filename.
+- Allow space for the build, Proton prefix and growing shader caches.
+  The first build downloads pinned dependencies from GitHub. You do not
+  need a separate Vodka installation.
+
+## 1. Build
+
+Run the following in Bash. Keep the repository root as your working directory
+for the remaining steps. Rustup reads the toolchain and target from
+[rust-toolchain.toml](rust-toolchain.toml).
 
 ```bash
-# Use the local checkout containing the Vodka runtime
-cd /mnt/D/bittersweet
-git switch main
+git clone https://github.com/Dany0443/bittersweet.git
+cd bittersweet
 cargo install --locked cargo-xwin
-cargo xwin build --target x86_64-pc-windows-msvc \
-  -p victory --release --locked -j2
+cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p victory -j2
 ```
 
-Prepare Proton and the host environment. Replace the Proton path with your
-installed GE-Proton11-19 x86_64 directory. Rerun setup after updating
-to refresh the generated environment. For a new installation, this creates the prefix outside the checkout.
+The executable is named `victory.exe`. A native Linux build of the
+`bittersweet` command provides host diagnostics only.
+
+## 2. Set up Proton once
+
+For a new installation, this downloads GE-Proton, verifies its checksum
+and initializes a Wine prefix outside the repository. The prefix holds
+the Windows environment, including the default save directory.
 
 ```bash
-./setup.sh --proton /path/to/GE-Proton \
-  --prefix "$HOME/.local/share/bittersweet/prefix" --init-prefix --no-sysctl
+./setup.sh --proton auto --prefix "$HOME/.local/share/bittersweet/prefix" \
+  --init-prefix --no-sysctl
+```
+
+To use an installed Proton version, replace `auto` with the absolute path
+to the directory containing its `proton` executable. Automatic downloads
+may select a different version from the one tested. For an existing
+installation, reuse the original prefix path and omit `--init-prefix`.
+[See the guide for updates and save backups](docs/GUIDE.md).
+
+## 3. Launch
+
+Run this block in each new shell from the repository root. Replace
+`Z:\games\Title` with the Wine path to your game folder. By default,
+Wine maps Linux `/games/Title` to `Z:\games\Title`.
+
+```bash
 source .runtime/bittersweet.env
 source .runtime/prefix.env
-```
-
-The RDNA1 NoMesh plan uses a 64×36 diffuse lighting grid and leaves
-async compute off. To use 80×45, export `VICTORY_AMBIENT_PROBE_GRID=80`
-after sourcing the environment.
-
-Set your game directory using Wine's Windows path format.
-`Z:\games\GTA6` below means `/games/GTA6` on Linux; replace it with your path.
-These are conservative test settings, not a fix for world-loading memory use.
-The texture limit caps background uploads in addition to the driver's VRAM
-budget. The commit reserve leaves headroom in physical RAM and Windows commit.
-
-```bash
-export VICTORY_GAME_DIR='Z:\games\GTA6'
+export VICTORY_GAME_DIR='Z:\games\Title'
 export SteamAppId=0 STEAM_COMPAT_APP_ID=0
-export VICTORY_TEXTURE_BUDGET_MB=2048 VICTORY_COMMIT_RESERVE_MB=2048
-export VICTORY_VSYNC=0
 unset VICTORY_KEYS
 
-"$PROTONPATH/proton" run \
-  "$PWD/target/x86_64-pc-windows-msvc/release/victory.exe" \
-  run "$VICTORY_GAME_DIR\\game_scarlett_master.exe" --console series-s --execute
+runtime="$PWD/target/x86_64-pc-windows-msvc/release/victory.exe"
+"$PROTONPATH/proton" run "$runtime" run \
+  "$VICTORY_GAME_DIR\\game_scarlett_master.exe" --console series-s --execute
 ```
 
-Select your player manually and use the menu to start. Leave `VICTORY_KEYS`
-unset: it injects timed input and can advance prompts or menu choices.
-First runs can stutter during shader compilation. Caches and
-saves default to the external Wine prefix; see
-[victory.example.toml](victory.example.toml) to configure their locations.
+Choose your player at the account prompt. Pipeline preparation can take
+several minutes and may resume when a save loads. Keep the prefix and
+cache between launches. If a save appears missing, **check the data path
+before starting a new game**.
 
-After rebuilding, you can warm pipelines observed in earlier runs before
-loading the world. Use the same Proton prefix and environment as above.
+On RDNA1, setup selects a 64×36 lighting grid and disables asynchronous
+compute. The runtime checks mesh shader support automatically.
+[Configuration and troubleshooting](docs/GUIDE.md) covers memory settings,
+logs and pipeline preparation.
 
-```bash
-"$PROTONPATH/proton" run \
-  "$PWD/target/x86_64-pc-windows-msvc/release/victory.exe" \
-  translate --pipelines --cache --early-only --jobs 1 \
-  "$VICTORY_GAME_DIR\\shaders.rpf"
-```
+## Further reading
 
-Leave out `--early-only` to attempt every pipeline in the archive. The
-first full compile can take longer, and the game can still create pipelines
-that only appear at runtime.
+- [Hardware, measured performance and known issues](docs/STATUS.md)
+- [Architecture](docs/architecture.md) and [Vodka implementation notes](docs/vodka.md)
+- [Changelog](CHANGELOG.md), [credits](CREDITS.md) and [asset policy](docs/asset-policy.md)
 
-For host checks run `cargo run -p bittersweet -- doctor`. Repeat the Cargo
-build and setup steps after local updates. Reuse the same prefix and omit
-`--init-prefix` for an initialized prefix.
-
-## Details
-
-[Runtime status](docs/STATUS.md) · [Architecture](docs/architecture.md) ·
-[Upstream Windows guide](docs/GUIDE.md) · [Credits](CREDITS.md) ·
-[Asset policy](docs/asset-policy.md)
-
-GPL-3.0-or-later; see [LICENSE](LICENSE). This independent project is not
-affiliated with the platform holder or publisher. Supply your own legally
-obtained title files. No retail binaries, game assets or console SDKs ship here.
+Bittersweet is an independent project distributed under
+[GPL-3.0-or-later](LICENSE). It is unaffiliated with the platform holder or
+publisher. No game files or console SDKs are included.

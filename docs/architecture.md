@@ -1,5 +1,9 @@
 # Architecture
 
+The Linux planner and configuration feed a new Windows runtime built from Vodka and Legacy. See [current data flow and dependencies](vodka.md).
+
+## Historical Bittersweet implementation before the Vodka port
+
 In diagnostics builds, selected character draws can copy bounded material
 records from their bound GPU buffer. Completion callbacks run after the
 submission fence and cancel on list reset. The next texture-queue pass

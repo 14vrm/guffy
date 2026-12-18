@@ -8,6 +8,15 @@ This file records where the code came from and which licence applies. It is
 kept in sync with the commit messages; when a fix is ported, the upstream
 repository and pull request number are named there too.
 
+## Vodka branch
+
+The runtime derives from [Vodka](https://github.com/skuza-oss/vodka)
+and [Vodka Legacy](https://github.com/cgz12345/vodka-legacy), GPL-3.0-or-later.
+See [revisions and PRs](docs/vodka.md), [Legacy contributor credits](https://github.com/cgz12345/vodka-legacy/blob/89e7e3bd9da594239dbc4f1847b14e68c8edd8ed/README.md#license--credits)
+and the upstream notices in the staged third-party directories. The
+ray-query miss path credits cicicitroen/pascal-gtx10. FidelityFX source
+is from AMD GPUOpen under its own MIT license.
+
 ## Provenance chain
 
 | Project | Role in this repository | Licence |

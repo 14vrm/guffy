@@ -46,6 +46,12 @@ mesh work into compute and vertex shaders. The compute pass expands
 geometry into reusable buffers. The vertex shader reads those buffers
 for rasterization. The runtime checks barycentric support independently.
 
+The [optional AMD pixel read filter](vodka.md#pengvin-and-nomesh-pixel-reads)
+uses the linked pixel shader's ISG1 read masks to limit attribute loads.
+The same output plan controls compute pruning when requested. Buffer
+offsets, signature rows and interpolation stay fixed. The filter switch
+participates in the shader cache key.
+
 The log entry `automatic GPU compatibility profile` reports these decisions.
 For diagnostics, `VICTORY_MESH_EMULATION=1` forces emulation even on a
 capable device. Leave it unset for automatic detection. The shader cache

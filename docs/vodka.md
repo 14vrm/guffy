@@ -830,3 +830,52 @@ compute wave32 trial. These counts describe the queue at the start of
 the wait. A blob hit still leaves driver work to do. The runs had
 different queue depths and driver cache histories, so the delay cannot
 be attributed to wave size alone.
+
+### PengVIn and NoMesh pixel reads
+
+[PengVIn](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b)
+was reviewed at `bd66bedcb0c35edd55cee7e90a3a0a9e207dce47`.
+Its 0.3.0 shader code selects compact mesh streams on GFX10.1 even
+though the README lists RDNA2 through RDNA4. Its native Vulkan path
+maps pixel reads back to mesh exports before assigning stream storage.
+Bittersweet keeps its D3D12 buffer layout and existing Proton launcher.
+
+With a runtime built from this revision, set
+`VICTORY_MESH_PIXEL_READS=1` after sourcing the environment to try
+the AMD NoMesh filter. Leave it unset for normal use. The unpack vertex
+shader reads each ordinary attribute through the last component the
+pixel shader needs. For example, an input that uses X and Z still
+loads Y so Z keeps its original index. The shader fills trailing
+unused components with zero. System values, half inputs and emulated
+barycentric corner inputs retain their original handling.
+
+Adding `VICTORY_MESH_PRUNE_OUTPUTS=1` also requests fewer compute
+exports. That path requires a compatible resource interface and the
+runtime DXIL validator. Verify activation in the log and the
+`mesh_pruned_draws_total` counter. A failed check retains the original
+compute shader. Prior runs of the prebuilt executable recorded zero
+pruned draws. The new switch has no effect in that executable.
+
+A native Linux replay used 150 mesh and pixel combinations and 60
+mesh-only pipelines from a GPU timing capture. Both trials attempted
+output pruning and retained the original shader when ineligible.
+The filter changed 127 pixel-shaded pairs and no mesh-only pairs.
+All 840 DXIL variants passed validation. All 210 vertex output
+signatures matched across trials. The 420 components replaced with
+constants were absent from the linked pixel read masks.
+
+| Static DXIL counts across the replay | Off | On |
+| --- | ---: | ---: |
+| Vertex raw buffer loads | 1,403 | 1,326 |
+| Vertex words requested | 4,637 | 4,217 |
+| Compute raw buffer stores | 1,644 | 1,587 |
+
+These totals count each pipeline once. Actual work varies with draw
+frequency and how the driver lowers the instructions. Gameplay FPS,
+lighting and geometry with the new translator remain unverified.
+
+Other PengVIn techniques need separate measurements. Bittersweet
+already has changed-only mesh constants. Its streaming allocator
+would need new demand counters before trying PengVIn's reserve growth
+policy. PengVIn's Vulkan command buffer allocation and Mesa patch
+depend on its native backend and were excluded.

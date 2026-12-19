@@ -526,3 +526,46 @@ of all 384 output stores in the changed shaders found matching constants
 and source byte offsets for in-range records. The counts give each shader
 equal weight. They do not measure frame time. The gameplay samples above
 used an earlier executable without this change.
+
+#### RX 5700 vertex read experiment
+
+The six changed pairs corresponded to five distinct vertex shaders in
+a VKD3D capture. To isolate the change with the existing executable, the
+test regrouped their SPIR-V word addresses according to the new DXIL
+read masks. It retained the per-read address clamps and used SPIR-V
+Tools to remove dead address calculations. All five modules passed
+Vulkan 1.3 validation. The control used the original five captures
+through the same VKD3D override mechanism. This experiment tests the
+read layout independently of the runtime build.
+
+Each trial used an isolated copy of the same bedroom save, a warm
+pipeline cache, 1280×720 rendering, 1920×1080 output and a 64×36 grid.
+Frame generation and async compute were off. The sample covers seconds
+74 through 104 in the frame log. Detailed GPU timestamps add overhead.
+
+| GPU timestamps enabled | View | FPS | 1% low | P99 ms | Mesh raster ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Packed | Window | 17.66 | 16.13 | 60.80 | 7.211 |
+| Original | Adjoining room | 15.17 | 13.58 | 71.70 | 10.021 |
+| Original | Window | 17.39 | 15.36 | 62.86 | 7.655 |
+
+The window samples had roughly 370 mesh raster stretches per frame.
+Their median raster times over five complete reporting intervals
+differed by 0.444 ms. The adjoining room had over 500 stretches per
+frame. The window comparison is one matched pair and cannot establish
+a repeatable FPS gain. All three runs recorded zero pipeline waits
+during sampling. The screenshots still showed bright windows.
+
+| GPU timestamps disabled | View | FPS | 1% low | P99 ms | GPU busy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Packed | Window | 19.04 | 15.98 | 57.51 | 98.9% |
+| Packed repeat | Window | 19.59 | 16.88 | 55.88 | 97.9% |
+| Original | Adjoining room | 16.75 | 14.47 | 64.39 | 97.1% |
+| Original repeat | Adjoining room | 16.87 | 13.09 | 63.33 | 98.3% |
+
+The camera differed between variants in all four unprofiled runs.
+These figures cannot establish a speedup. Pipeline waits stayed at zero
+during sampling, while the host still reported eight dropped indirect
+executions per frame. Both variants logged a suspend timeout after the
+window closed. The story slots matched the original save after each
+test. The 30 FPS target remains unmet.

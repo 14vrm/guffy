@@ -724,3 +724,35 @@ per frame in the control and eight in the modified run. The captures
 showed similar furniture, geometry and lighting. One pair cannot establish
 a performance gain or visual equivalence. Both runs logged a suspend
 timeout on window close after sampling.
+
+### Queue, geometry and allocation trials
+
+These 30-second RX 5700 living-room samples used the same manual save,
+1280×720 upscaled to 1920×1080, grid 64, async compute off and no
+generated frames. Each trial changed one setting from its control.
+
+| GPU timestamps | Trial | Median reported draws/frame | FPS | 1% low FPS | P99 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| On | Normal queues | 8,729 | 14.24 | 11.84 | 76.33 |
+| On | VKD3D single queue | 7,977 | 13.48 | 12.08 | 81.11 |
+| Off | Default | 8,831 | 15.70 | 13.60 | 68.45 |
+| Off | RADV legacy geometry | 8,933 | 15.22 | 13.38 | 70.03 |
+| Off | Small shadow buffers pooled | 9,011 | 15.43 | 11.64 | 69.83 |
+
+With `single_queue` added to `VKD3D_CONFIG`, median gaps behind copy
+waits fell from 4.13 to 2.22 ms per frame, but total inter-list gaps
+grew from 5.82 to 14.52 ms. Gaps within one submission accounted for
+11.21 ms. This run faced farther toward the kitchen. The other cameras
+also differed slightly. GPU timestamps add overhead, so compare only
+within each group. The `RADV_DEBUG=nongg` test used a separate cache,
+with monitoring reconnected before the indoor sample.
+
+[Vodka Legacy 0.8.9](https://github.com/cgz12345/vodka-legacy/commit/c09d2123e1c74e3af3d5d45b5c0fbc6f723f5f81)
+adopted a 7,500 MiB pooling threshold from lucabae's PR #169. Proton
+reported 7,936 MiB here. Setting `VICTORY_SHADOW_SLABS=1` on the
+existing runtime exercised the allocator that threshold would select.
+The memory log recorded 413 MiB live in 432 MiB of pooled space.
+Peak device use was 6.84 GiB versus 6.86 GiB by default. One 147.91 ms
+frame had zero pipeline wait. The sample does not establish its cause.
+Keep the 8,192 MiB default threshold and the existing opt-in on this
+adapter. None of the trials reached 30 FPS.

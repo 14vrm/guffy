@@ -10,6 +10,7 @@
 //!    dispatches).
 
 mod record;
+pub(crate) use record::ArgsHistory;
 
 use record::{PrepBindings, unchanged_extra};
 use std::sync::OnceLock;
@@ -537,42 +538,26 @@ pub(crate) fn scoped_barriers_enabled() -> bool {
         .get_or_init(|| std::env::var_os("VICTORY_MESH_SCOPED_BARRIERS").is_some_and(|v| v == "1"))
 }
 
-fn batch_args_barrier(list: &ID3D12GraphicsCommandList, items: &[PendingMeshDraw]) {
-    if scoped_barriers_enabled() {
-        let mut resources: [Option<&ID3D12Resource>; 8] = [None; 8];
-        let mut count = 0;
-        let mut known = true;
-        for item in items.iter().filter(|item| item.direct_groups == 0) {
-            let Some(res) = item.args_resource.as_ref() else {
-                known = false;
-                break;
-            };
-            if unsafe { res.GetDesc() }.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 == 0
-            {
-                continue;
-            }
-            let raw = windows::core::Interface::as_raw(res);
-            if resources[..count]
-                .iter()
-                .flatten()
-                .any(|r| windows::core::Interface::as_raw(*r) == raw)
-            {
-                continue;
-            }
-            if count == resources.len() {
-                known = false;
-                break;
-            }
-            resources[count] = Some(res);
-            count += 1;
-        }
-        if known {
-            scoped_uav_barriers(list, resources[..count].iter().flatten().copied());
+fn batch_args_barrier(
+    list: &ID3D12GraphicsCommandList,
+    items: &[PendingMeshDraw],
+    history: &mut ArgsHistory,
+) {
+    if scoped_barriers_enabled()
+        && let Some(resources) = history.plan(
+            items.iter().filter(|item| item.direct_groups == 0).map(|item| item.args_resource.as_ref()),
+            |res| windows::core::Interface::as_raw(res) as usize,
+            |res| unsafe { res.GetDesc() }.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0 != 0,
+        )
+    {
+        if resources[0].is_some() {
+            scoped_uav_barriers(list, resources.into_iter().flatten());
             record_stat(&STAT_SCOPED_BARRIERS, 1);
             crate::benchmark::mesh_scoped_barrier();
-            return;
         }
+        return;
     }
+    history.clear();
     uav_barrier_all(list);
     record_stat(&STAT_GLOBAL_BARRIERS, 1);
 }
@@ -805,6 +790,7 @@ pub(crate) fn flush_batch(
     list: &crate::host::HostList,
     items: &[PendingMeshDraw],
     tail_om: &[OmChange],
+    history: &mut ArgsHistory,
 ) {
     let _cpu = crate::benchmark::cpu_zone(crate::benchmark::CpuPhase::Mesh);
     if items.is_empty() {
@@ -905,7 +891,7 @@ pub(crate) fn flush_batch(
         }
         to_prep_uav.record(l);
         if has_indirect {
-            batch_args_barrier(l, items);
+            batch_args_barrier(l, items, history);
         }
 
         // Phase 1: Initialize `compact` header (and `indirect` for indirect draws) in ONE PSO bind.
@@ -996,7 +982,7 @@ pub(crate) fn flush_batch(
         to_ind_uav.record(l);
         // Flush any prior compute UAV writes into the title's indirect args buffer
         // before PREP_FAST reads `item.args_base` via root SRV (critical on AMD RDNA 1).
-        batch_args_barrier(l, items);
+        batch_args_barrier(l, items, history);
 
         unsafe {
             l.SetComputeRootSignature(&bufs.prep_fast_root);

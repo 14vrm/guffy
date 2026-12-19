@@ -50,9 +50,97 @@ pub(super) fn constant_update<'a>(
     Some((first as u32, &words[first..end]))
 }
 
+/// Argument resources are held by the command list. Only an internal ring
+/// split can carry this history forward, never a normal flush or a reset.
+#[derive(Default)]
+pub(crate) struct ArgsHistory {
+    ids: [usize; 8],
+    len: usize,
+}
+
+impl ArgsHistory {
+    pub(crate) fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Return the resources to order, or None for a global barrier. Unknown
+    /// buffers and overflow must never turn a required barrier into a skip.
+    pub(super) fn plan<T: Copy>(
+        &mut self,
+        args: impl Iterator<Item = Option<T>>,
+        id: impl Fn(T) -> usize,
+        writable: impl Fn(T) -> bool,
+    ) -> Option<[Option<T>; 8]> {
+        let mut pending = [None; 8];
+        let mut count = 0;
+        for arg in args {
+            let Some(resource) = arg else {
+                self.clear();
+                return None;
+            };
+            let key = id(resource);
+            if self.ids[..self.len].contains(&key) {
+                continue;
+            }
+            if self.len == self.ids.len() {
+                self.clear();
+                return None;
+            }
+            self.ids[self.len] = key;
+            self.len += 1;
+            if writable(resource) {
+                pending[count] = Some(resource);
+                count += 1;
+            }
+        }
+        Some(pending)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_ring_splits_reuse_argument_barriers() {
+        let mut history = ArgsHistory::default();
+        let probes = std::cell::Cell::new(0);
+        let mut batch = |ids: &[usize], split: bool| {
+            if !split {
+                history.clear();
+            }
+            history
+                .plan(
+                    ids.iter().copied().map(Some),
+                    |id| id,
+                    |id| {
+                        probes.set(probes.get() + 1);
+                        id != 4
+                    },
+                )
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(batch(&[1, 4, 1, 2], false), [1, 2]);
+        assert_eq!(batch(&[2, 3, 4, 1], true), [3]);
+        assert!(batch(&[1, 2], true).is_empty());
+        assert_eq!(probes.get(), 4);
+        assert_eq!(batch(&[2, 1], false), [2, 1]);
+    }
+
+    #[test]
+    fn unknown_or_overflow_requires_global_order_and_forgets_history() {
+        let mut history = ArgsHistory::default();
+        for invalid in [vec![Some(1), None], (1..=9).map(Some).collect()] {
+            assert!(history.plan(invalid.into_iter(), |n| n, |_| true).is_none());
+            let plan = history
+                .plan([Some(1)].into_iter(), |n| n, |_| true)
+                .unwrap();
+            assert_eq!(plan[0], Some(1));
+        }
+    }
 
     #[test]
     fn constants_replay_every_change_mask_with_one_write() {

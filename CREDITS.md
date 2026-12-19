@@ -6,6 +6,11 @@ Third-party components retain their own notices and licenses.
 
 ## Vodka runtime
 
+The scoped indirect argument barrier optimization adapts Sazory's
+[Vodka NoMesh LowSpec implementation](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf871a031eabcb18eff0236277ea45f32f).
+Bittersweet passes the resource history through internal ring splits
+and discards it at command boundaries.
+
 The streaming pool change uses the diagnosis in [Vodka issue 2950](https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730) with Bittersweet’s call redirection helper.
 
 The runtime derives from [Vodka](https://github.com/skuza-oss/vodka)

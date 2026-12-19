@@ -7668,6 +7668,7 @@ struct Deferred {
     mesh_emu_compact_read: u64,
     mesh_emu_batch: Vec<crate::mesh_emu::PendingMeshDraw>,
     mesh_emu_batch_mask: u64,
+    mesh_args_history: crate::mesh_emu::ArgsHistory,
     mesh_emu_om_tail: Vec<crate::mesh_emu::OmChange>,
 }
 
@@ -7798,6 +7799,7 @@ impl Deferred {
             mesh_emu_compact_read,
             mesh_emu_batch,
             mesh_emu_batch_mask,
+            mesh_args_history,
             mesh_emu_om_tail,
         } = self;
         ALIVE[6].fetch_sub(
@@ -7837,6 +7839,7 @@ impl Deferred {
         *mesh_emu_compact_read = 0;
         mesh_emu_batch.clear();
         *mesh_emu_batch_mask = 0;
+        mesh_args_history.clear();
         mesh_emu_om_tail.clear();
     }
 }
@@ -17246,6 +17249,9 @@ impl HostList {
             let mut items = std::mem::take(&mut d.mesh_emu_batch);
             let mut tail = std::mem::take(&mut d.mesh_emu_om_tail);
             d.mesh_emu_batch_mask = 0;
+            // The queued stages passed mesh_batch_safe and cannot write
+            // title UAVs. A ring split continues that same read-only run.
+            let mut history = std::mem::take(&mut d.mesh_args_history);
             drop(d);
             if !items.is_empty() || !tail.is_empty() {
                 self.trace_close(|| {
@@ -17256,12 +17262,13 @@ impl HostList {
                         tail.len()
                     )
                 });
-                crate::mesh_emu::flush_batch(self, &items, &tail);
+                crate::mesh_emu::flush_batch(self, &items, &tail, &mut history);
                 self.mesh_emu_flush_gen.fetch_add(1, Ordering::Relaxed);
             }
             items.clear();
             tail.clear();
             d = self.deferred();
+            d.mesh_args_history = history;
             if d.mesh_emu_batch.is_empty() && d.mesh_emu_batch.capacity() < items.capacity() {
                 d.mesh_emu_batch = items;
             }
@@ -17292,12 +17299,13 @@ impl HostList {
         if !self.mesh_emu_holding.swap(false, Ordering::Relaxed) {
             return;
         }
-        let (mut items, mut tail) = {
+        let (mut items, mut tail, mut history) = {
             let mut d = self.deferred();
             d.mesh_emu_batch_mask = 0;
             (
                 std::mem::take(&mut d.mesh_emu_batch),
                 std::mem::take(&mut d.mesh_emu_om_tail),
+                std::mem::take(&mut d.mesh_args_history),
             )
         };
         if !items.is_empty() || !tail.is_empty() {
@@ -17309,7 +17317,7 @@ impl HostList {
                     tail.len()
                 )
             });
-            crate::mesh_emu::flush_batch(self, &items, &tail);
+            crate::mesh_emu::flush_batch(self, &items, &tail, &mut history);
             self.mesh_emu_flush_gen.fetch_add(1, Ordering::Relaxed);
         }
         items.clear();

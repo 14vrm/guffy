@@ -691,3 +691,36 @@ rasterization and 1.81 ms for preparation. Gaps between command lists
 accounted for 5.82 ms, including 4.13 ms behind copy-queue waits.
 These timings include profiler overhead. Even eliminating all measured
 gaps would leave the instrumented workload above 33.33 ms per frame.
+
+### Removing repeated NoMesh cull writes
+
+The mesh compute prologue initializes each primitive slot to the culled
+value. The translator marks a first primitive export only if no primitive
+export can reach it, including through a loop. When constant folding
+proves that the marked store writes exactly the initial value, the
+optimizer removes that store. It retains the prologue, later exports and
+the indexed and fused paths.
+
+Native Linux replay of 20 mesh shaders produced 58 variants including
+available depth and packed layouts. Each lost one cull store and two
+conditional branches in both corner-index modes. All original and changed
+variants passed DXIL validation.
+
+For a separate runtime experiment, VKD3D loaded captured SPIR-V through
+the existing Proton executable. The modified modules omit the second
+identical cull store at the same address. The control uses unmodified
+modules through the same override path. This tests the store change in
+isolation. It does not run a rebuilt translator or explicitly remove
+the two DXIL branches.
+
+| Living room, 30 seconds | Modules loaded | Median draws/frame | FPS | 1% low FPS | P99 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original store | 622 | 8,924 | 15.75 | 13.67 | 68.23 |
+| Repeated store removed | 612 | 8,867 | 15.82 | 14.81 | 67.23 |
+
+Both samples had zero recorded pipeline waits. The cameras differed
+slightly and the runtime reported seven dropped indirect executions
+per frame in the control and eight in the modified run. The captures
+showed similar furniture, geometry and lighting. One pair cannot establish
+a performance gain or visual equivalence. Both runs logged a suspend
+timeout on window close after sampling.

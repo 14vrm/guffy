@@ -909,6 +909,36 @@ about 2,100 reported draws per frame versus about 7,300 in the kitchen.
 These indoor views cannot establish a wave size improvement. All three
 sessions logged a suspend timeout on window close.
 
+### Early command submission and cache space
+
+The same RX 5700 exterior test compared the default queue depth limit
+with `VICTORY_SEND_AS_PREPARED_MAX_INFLIGHT=0`. Zero allows the runtime
+to consider early submission at any queue depth. Dependency checks still
+apply. Both experimental runs submitted groups early, with no reported
+ordering violations or unsent dependencies.
+
+| Queue depth limit | Exterior FPS | Median ms | P95 ms |
+| --- | ---: | ---: | ---: |
+| Default A | 13.12 | 75.68 | 86.02 |
+| Default B | 13.05 | 75.15 | 87.62 |
+| Unlimited A | 13.06 | 74.40 | 94.90 |
+| Unlimited B | 12.86 | 74.98 | 97.86 |
+
+Keep the default. The median improved slightly but P95 frame times
+increased in both trials. The experimental indoor samples showed
+different views, so their FPS cannot be compared directly. A separate
+attempt stayed on a black loading screen with one draw per frame.
+It never split a submission. The cause remains unresolved.
+
+If the log says `dstorage store: insufficient or unknown free space`,
+existing decoded entries remain readable. The default reserve is 4 GiB
+on the cache filesystem, plus a 4 MiB margin and space for the next
+write. This is separate from shader and pipeline caches. In the second
+successful trial, restoring free space from 1.6 to 4.8 GiB allowed
+the DirectStorage index to grow by four records. Neither the loading
+stall nor a frame rate change can be attributed to cache space from
+these runs.
+
 ### PengVIn and NoMesh pixel reads
 
 [PengVIn](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b)

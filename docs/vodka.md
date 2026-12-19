@@ -756,3 +756,45 @@ Peak device use was 6.84 GiB versus 6.86 GiB by default. One 147.91 ms
 frame had zero pipeline wait. The sample does not establish its cause.
 Keep the 8,192 MiB default threshold and the existing opt-in on this
 adapter. None of the trials reached 30 FPS.
+
+### Experimental NoMesh vertex storage
+
+A runtime built with this change accepts `VICTORY_MESH_VERTEX_PLANES=1`
+at startup. Leave it unset for normal play. For records at least 16 words
+wide, the compute shader writes four adjacent words per vertex across
+the group before the next four words. The unpack shader uses the same
+layout for vertex and triangle corner attributes. The last plane uses
+only the remaining words. Buffer sizes, primitive records, vertex
+precision and draw capacity stay the same. Position guards and explicit
+output clearing retain the original layout.
+
+The switch participates in shader cache identity. Never replace only one
+stage of an existing pipeline. A mismatched reader would interpret the
+wrong words as geometry.
+
+On Linux, replaying 20 mesh and pixel shader pairs produced 98 variants
+per setting. All passed DXIL validation. A separate check compared the
+generated store addresses and selected input channels for group zero,
+using triangle indices 1, 64 and 127 for unpacking. All 378,624 checks
+matched the expected mapping. With position guards or clearing enabled,
+each run produced byte-identical shaders across the two settings.
+
+The RX 5700 RADV microbenchmark used two compute dispatches to write
+256 groups of 128 vertices and read three corners per triangle. Each
+trial alternated layouts for 160 pairs and discarded the first 40.
+The table gives median combined GPU time in microseconds.
+
+| Words per vertex | Original A | Planar A | Original B | Planar B |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 63.96 | 52.06 | 62.88 | 51.76 |
+| 28 | 72.04 | 56.24 | 72.28 | 55.94 |
+| 32 | 83.76 | 58.78 | 85.46 | 61.14 |
+| 33 | 86.86 | 60.24 | 87.06 | 62.80 |
+| 46 | 114.88 | 73.94 | 116.00 | 74.18 |
+
+Writes accounted for most of the improvement. Reads alone slowed down
+at 20, 28 and 33 words. Real exports can cross plane boundaries, raising
+the store count from 216 to 264 across the 20 full mesh shaders. The
+synthetic workload uses aligned writes and omits rasterization. In-game
+frame times and image quality still need a paired living room test with
+a runtime containing both shader changes.

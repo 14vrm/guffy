@@ -263,11 +263,13 @@ pub fn unpack_vertex_shader_indexed(
     unpack_vertex_shader_mode(emu, ps_dxil, true)
 }
 
-fn packed_invalid_mask(max_vertices: u32) -> Option<u32> {
+// In each ten-bit field, a power-of-two limit leaves only the high
+// index bits to check. The compute pass may also treat bit 9 as an index.
+pub(super) fn packed_invalid_mask(max_vertices: u32, index_mask: u32) -> Option<u32> {
     if !max_vertices.is_power_of_two() || max_vertices > 512 {
         return None;
     }
-    let lane = 0x1ff & !(max_vertices - 1);
+    let lane = index_mask & !(max_vertices - 1);
     Some(0x8000_0000 | lane | (lane << 10) | (lane << 20))
 }
 
@@ -386,7 +388,7 @@ fn unpack_vertex_shader_mode(
             )
         };
         let packed = s.m.extract(e, idx_load, 0);
-        let invalid_mask = packed_invalid_mask(emu.max_vertices);
+        let invalid_mask = packed_invalid_mask(emu.max_vertices, 0x1ff);
         let mut culled = if let Some(bits) = invalid_mask {
             let bits = s.m.i32(bits);
             let invalid = s.m.bin(e, Bin::And, packed, bits);
@@ -1658,29 +1660,31 @@ mod tests {
 
     #[test]
     fn packed_power_of_two_index_mask_matches_all_three_range_checks() {
-        for vertices in [1u32, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
-            let mask = packed_invalid_mask(vertices).unwrap();
-            let reference = |v: u32| {
-                v & 0x8000_0000 != 0 || (0..3).any(|k| (v >> (k * 10)) & 0x1ff >= vertices)
-            };
-            for lane in 0..3 {
-                for val in 0..1024 {
-                    let packed = val << (lane * 10);
-                    assert_eq!(packed & mask != 0, reference(packed));
-                    assert_eq!(
-                        (packed | 0x8000_0000) & mask != 0,
-                        reference(packed | 0x8000_0000)
-                    );
+        for index_mask in [0x1ff, 0x3ff] {
+            for vertices in [1u32, 2, 4, 8, 16, 32, 64, 128, 256, 512] {
+                let mask = packed_invalid_mask(vertices, index_mask).unwrap();
+                let reference = |v: u32| {
+                    v & 0x8000_0000 != 0 || (0..3).any(|k| (v >> (k * 10)) & index_mask >= vertices)
+                };
+                for lane in 0..3 {
+                    for val in 0..1024 {
+                        let packed = val << (lane * 10);
+                        assert_eq!(packed & mask != 0, reference(packed));
+                        assert_eq!(
+                            (packed | 0x8000_0000) & mask != 0,
+                            reference(packed | 0x8000_0000)
+                        );
+                    }
+                }
+                let mut rng = 1u32;
+                for _ in 0..65536 {
+                    rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                    assert_eq!(rng & mask != 0, reference(rng));
                 }
             }
-            let mut rng = 1u32;
-            for _ in 0..65536 {
-                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
-                assert_eq!(rng & mask != 0, reference(rng));
+            for v in [0, 3, 48, 63, 65, 511, 513, 1024] {
+                assert!(packed_invalid_mask(v, index_mask).is_none());
             }
-        }
-        for v in [0, 3, 48, 63, 65, 511, 513, 1024] {
-            assert!(packed_invalid_mask(v).is_none());
         }
     }
 

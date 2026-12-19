@@ -20398,17 +20398,29 @@ impl<'a> Lower<'a> {
         // exceeds `max_vertices` (using `corner_index_mask()`, so edge-flagged or
         // out-of-range corners never stretch garbage triangles across shadow maps).
         let z = self.s.m.i32(0);
-        let mut culled = self.s.m.cmp(c, pred::SLT, x, z);
-        let mask = self.s.m.i32(super::corner_index_mask());
-        let mv = self.s.m.i32(max_vertices);
+        let index_mask = super::corner_index_mask();
+        let invalid = super::mesh_emu::packed_invalid_mask(max_vertices, index_mask);
+        let mut culled = if let Some(bits) = invalid {
+            let bits = self.s.m.i32(bits);
+            let bad = self.s.m.bin(c, Bin::And, x, bits);
+            self.s.m.cmp(c, pred::NE, bad, z)
+        } else {
+            self.s.m.cmp(c, pred::SLT, x, z)
+        };
+        let write_indices = MESH_INDEX_ONLY.get() || MESH_FUSED_INDEX.get();
         let mut corners = [z; 3];
-        for k in 0..3u32 {
-            let shift = self.s.m.i32(10 * k);
-            let i = self.s.m.bin(c, Bin::LShr, x, shift);
-            let i = self.s.m.bin(c, Bin::And, i, mask);
-            let past = self.s.m.cmp(c, pred::IUGE, i, mv);
-            culled = self.s.m.bin(c, Bin::Or, culled, past);
-            corners[k as usize] = i;
+        if invalid.is_none() || write_indices {
+            let mask = self.s.m.i32(index_mask);
+            let mv = self.s.m.i32(max_vertices);
+            for (k, corner) in corners.iter_mut().enumerate() {
+                let shift = self.s.m.i32(10 * k as u32);
+                let i = self.s.m.bin(c, Bin::LShr, x, shift);
+                *corner = self.s.m.bin(c, Bin::And, i, mask);
+                if invalid.is_none() {
+                    let past = self.s.m.cmp(c, pred::IUGE, *corner, mv);
+                    culled = self.s.m.bin(c, Bin::Or, culled, past);
+                }
+            }
         }
         let cull_word = self.s.m.i32(0x8000_0000);
         let packed = self.s.m.select(c, culled, cull_word, x);
@@ -20429,7 +20441,7 @@ impl<'a> Lower<'a> {
                 &[uav, addr, undef, packed, undef, undef, undef, mask1, align4],
             );
         }
-        if MESH_INDEX_ONLY.get() || MESH_FUSED_INDEX.get() {
+        if write_indices {
             let first = self.mesh_ib_first_vertex();
             let c = self.cur;
             let sentinel = if MESH_VS_INDEXED.get() {

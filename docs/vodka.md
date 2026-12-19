@@ -1002,3 +1002,49 @@ already has changed-only mesh constants. Its streaming allocator
 would need new demand counters before trying PengVIn's reserve growth
 policy. PengVIn's Vulkan command buffer allocation and Mesa patch
 depend on its native backend and were excluded.
+
+#### Rebuilt NoMesh gameplay comparison
+
+A local Proton build of `0e3c02f` included the combined exports from
+`798f51d`. It used `VICTORY_MESH_VERTEX_PLANES=64`,
+`VICTORY_MESH_PIXEL_READS=1` and `VICTORY_MESH_PRUNE_OUTPUTS=1`.
+The RX 5700 ran the same Key Lento save under RADV with Series S,
+1280×720 upscaled to 1920×1080, grid 64, async compute off and frame
+generation off. Each run used a private copy of the save.
+
+| Scene and sample | Earlier build (FPS) | Rebuilt (FPS) |
+| --- | ---: | ---: |
+| Exterior, 80 intervals per warm run | 13.12 / 13.05 | 13.26 / 13.28 |
+| Kitchen, 30 seconds per run | 17.25 / 17.14 | 17.66 / 17.69 |
+| Kitchen, 1% low | 14.06 / 15.76 | 16.15 / 14.25 |
+
+The warm exterior average improved by 1.4% and the kitchen by 2.8%.
+The comparisons cover several changes together. The kitchen GPU was
+98% busy, with peak device memory of 6.69 GiB across the two samples.
+A different spawn in the bathroom averaged 30.10 FPS with a 23.38 FPS
+1% low. Its much lower draw count makes it a poor predictor of outdoor
+performance.
+
+With a fresh translation cache and existing pipeline descriptions,
+render preparation held the game for 234.8 seconds. Warm repeats took
+4.35 and 4.34 seconds for this phase. The second repeat recorded 10,286
+shader hits and zero misses through that checkpoint. The cold exterior
+averaged 11.93 FPS including a 617 ms hitch. No pipeline wait was
+recorded during that frame. Its cause remains open.
+
+Generated shaders contained the 64-vertex layout. Compute output pruning
+recorded zero active draws. The kitchen still reported eight dropped
+indirect draws per frame at the median. Captures showed the character,
+furniture and exterior geometry, with bright windows and dark interiors.
+Keep these switches experimental pending isolated tests and a longer
+route. All three exits logged a suspend timeout.
+
+### Shader translation CPU cost
+
+Change `621b4f2` processes a divergent branch region once when uniformity
+analysis first rules it out. A native Linux replay of seven large shaders
+in baseline, modified, modified, baseline order used 19.92, 18.21, 18.41
+and 20.15 seconds of user CPU time. All seven DXIL outputs matched byte
+for byte. The 8.6% CPU saving applies to this sample. The gameplay build
+above predates this change, so its effect on startup and hitches remains
+unmeasured.

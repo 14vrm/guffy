@@ -51,6 +51,20 @@ For diagnostics, `VICTORY_MESH_EMULATION=1` forces emulation even on a
 capable device. Leave it unset for automatic detection. The shader cache
 distinguishes translation modes.
 
+The [NoMesh recording preference](GUIDE.md#nomesh-recording) passes from
+the existing settings table through the F10 handler to the GPU command
+recorder. It only affects the emulated path. A batch can split internally
+when the slot ring fills. The recorder can carry the argument buffer
+history across that split because the queued stages must pass
+`mesh_batch_safe`. A normal flush consumes the history and a command list
+reset clears it. An unknown buffer or a ninth distinct buffer triggers a
+global barrier. No pointer from the history is dereferenced.
+
+The copy heap allocator tracks freed ranges separately from its unused
+suffix. If neither alone fits, a freed range ending at the suffix can
+extend into it. Any placement touching retired memory still requires
+a GPU clear. A caller without a clear source can only use fresh memory.
+
 ## Storage and build inputs
 
 | Data | Owner and lifetime |

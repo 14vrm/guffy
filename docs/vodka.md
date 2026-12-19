@@ -452,3 +452,37 @@ for a standalone Vulkan pipeline. RADV reported 4,191 instructions
 versus 4,345 before, with 100 vector registers in both cases. These are
 compiler statistics. Gameplay FPS and image quality with the new
 translator remain unverified.
+
+### LowSpec review and NoMesh recording
+
+The review covered [LowSpec v1.2.0](https://github.com/sazory28/vodka-nomesh-lowspec/tree/2d5d3ef3cffaa5dc53755e0056a90c2be2131a45)
+and the [original mesh change](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf871a031eabcb18eff0236277ea45f32f).
+Bittersweet already had preparation binding reuse, a 32 MiB texture
+block policy for tight budgets and persistent decompression caching.
+The new code reuses scoped argument barriers across internal ring splits,
+narrows changed constant uploads in both compute and raster stages, and
+reclaims contiguous copy heap space. It keeps the usual resolution,
+lighting, texture detail and synchronization fallback. The
+[F10 controls](GUIDE.md#nomesh-recording) default to the launch environment.
+
+Native Linux tests exercise the recording decisions, including every
+16-word change mask, a missing resource, history overflow and resets.
+The allocator test compares small heaps against a per-slot occupancy
+model. These tests do not execute the Windows command list or F10 UI.
+
+#### Baseline checks on the RX 5700
+
+Both runs used an existing guard-trimming executable, separate copies
+of the same save, 1280×720 rendering at 1920×1080 output, 64×36 probes,
+four storage workers, no frame generation and no runtime async compute.
+The two switches below existed in that executable before this change.
+
+| Existing switches | Spawn view | FPS | 1% low FPS | P99 ms | GPU busy |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Both off | Bathroom | 20.32 | 17.79 | 55.59 | 97.5% |
+| Root delta and scoped barriers | Kitchen | 19.93 | 18.46 | 53.61 | 97.6% |
+
+Each stationary sample covered 30 seconds with zero recorded pipeline
+waits. The different spawn views prevent an FPS comparison. Neither
+run exercised the new code. A runtime build containing the changes
+and a matched camera test are still needed to measure any benefit.

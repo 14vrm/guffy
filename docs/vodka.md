@@ -569,3 +569,33 @@ during sampling, while the host still reported eight dropped indirect
 executions per frame. Both variants logged a suspend timeout after the
 window closed. The story slots matched the original save after each
 test. The 30 FPS target remains unmet.
+
+#### Rechecking the window baseline without shader overrides
+
+The next three RX 5700 runs used the existing guard-trimming executable,
+the same starting save and the same resolution and grid. VKD3D shader
+overrides and detailed GPU timestamps were off. Linux DRM counters for
+the game process supplied graphics engine time. Engine counters can
+overlap and their sampling boundaries differ from frame boundaries.
+
+| RADV configuration | View | FPS | 1% low | P99 ms | Graphics ms/frame | GPU busy |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Default | Window | 18.94 | 15.25 | 57.29 | 49.66 | 97.5% |
+| Compute and geometry wave32 | Window | 18.91 | 14.43 | 59.08 | 49.05 | 98.4% |
+| Early NGG culling off | Adjoining room | 17.13 | 14.12 | 64.29 | 52.60 | 98.7% |
+
+The first two runs sampled seconds 74 through 104. The process-only
+`RADV_DEBUG=nonggc` trial used an isolated driver and pipeline cache
+and sampled seconds 186 through 216. All three runs had zero shader
+translation misses at startup. The default run loaded 2,681 pipelines
+with saved blobs. The isolated trial made 2,233 without blobs and took
+about 80 seconds to finish startup preparation versus about nine seconds
+with the warm default cache. A shader cache hit can still require
+driver pipeline compilation.
+
+The earlier 23.32 FPS window result did not reproduce. Neither shader
+overrides nor pipeline waits explain the entire gap. All three stationary
+samples recorded zero pipeline waits. The two window views were similar,
+and switching wave size did not recover the lost time. The culling trial
+had a different view, so it cannot establish a performance gain. Keep
+the normal RADV settings. The reason for the slowdown remains open.

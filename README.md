@@ -112,6 +112,7 @@ translation. They do not build the Windows executable or verify rendering under 
 
 - [Hardware, measured performance and known issues](docs/STATUS.md)
 - [Architecture](docs/architecture.md) and [Vodka implementation notes](docs/vodka.md)
+- [Investigate long gameplay pauses on Linux](docs/vodka.md#investigating-long-gameplay-pauses-on-linux) with `tasks/stall_watch.py`
 - [Changelog](CHANGELOG.md), [credits](CREDITS.md) and [asset policy](docs/asset-policy.md)
 
 Bittersweet is an independent project distributed under

@@ -640,3 +640,26 @@ and character geometry in these views, with bright windows as before.
 All three runs reported a suspend timeout after closing the window.
 This comparison isolates the shader operation in the prebuilt executable.
 A full build containing the translator change remains untested in gameplay.
+
+### Investigating long gameplay pauses on Linux
+
+Use `python3 tasks/stall_watch.py --pid "$game_pid" --gpu "$busy_path" > stalls.jsonl`
+during play. Set `game_pid` to the process owning the visible Vodka window
+and `busy_path` to the rendering GPU's `/sys/class/drm/cardN/device/gpu_busy_percent`.
+Live collection needs xdotool and an X11 or XWayland window. For an existing
+one-second title sample log, use `python3 tasks/stall_watch.py --csv samples.csv`.
+Required columns are `time` (HH:MM:SS), `fps`, `ms`, `draws` and `gpu_pct`.
+The per-frame benchmark CSV has a different format.
+
+The watcher flags four consecutive samples with unchanged title statistics,
+at least 100 draws and at most 5% GPU activity. These thresholds exclude
+lightweight loading screens and can miss pauses during low-draw scenes.
+A stationary scene can still trigger a false positive. The second JSON record
+marks recovery, a sample gap or the end of observation. Times are approximate.
+Use the frame CSV for frame times.
+
+Live alerts include a histogram of thread wait channels. Closing records
+sum process I/O bytes, major page faults and system-wide Linux pressure
+counters in microseconds when available. System pressure includes other
+processes. Correlate it with the runtime log before attributing a pause to
+streaming, shader compilation or memory contention.

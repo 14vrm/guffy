@@ -15,7 +15,7 @@
 //! Larger copies and failed placements fall back to committed buffers.
 //! Growth stays within twice the live bytes plus [`SLACK`] ([`may_grow`]).
 
-use std::collections::BTreeMap;
+mod ranges;
 use std::ffi::c_void;
 use std::sync::atomic::{
     AtomicBool, AtomicU32, AtomicU64,
@@ -268,9 +268,7 @@ enum PoolKind {
 struct ReuseHeap<H> {
     id: u64,
     heap: H,
-    size: u64,
-    zeroed_hwm: u64,
-    free: BTreeMap<u64, u64>,
+    ranges: ranges::Ranges,
     live_bytes: u64,
     free_bytes: u64,
     empty_since: Option<u64>,
@@ -278,47 +276,16 @@ struct ReuseHeap<H> {
 }
 
 impl<H> ReuseHeap<H> {
-    fn candidate(&self, bytes: u64, can_zero: bool) -> Option<u64> {
-        if self.size - self.zeroed_hwm >= bytes {
-            return Some(self.zeroed_hwm);
-        }
-        if !can_zero {
-            return None;
-        }
-        self.free
-            .iter()
-            .find_map(|(&at, &len)| (len >= bytes).then_some(at))
-    }
-
     fn take(&mut self, offset: u64, bytes: u64) -> bool {
-        let needs_zero = offset < self.zeroed_hwm;
-        if needs_zero {
-            let len = self.free.remove(&offset).unwrap();
-            if len > bytes {
-                self.free.insert(offset + bytes, len - bytes);
-            }
-        } else {
-            self.zeroed_hwm += bytes;
-        }
+        let needs_zero = self.ranges.take(offset, bytes);
         self.empty_since = None;
         self.live_bytes += bytes;
         self.free_bytes -= bytes;
         needs_zero
     }
 
-    fn give(&mut self, mut offset: u64, bytes: u64) {
-        let mut len = bytes;
-        if let Some((&at, &prev)) = self.free.range(..offset).next_back()
-            && at + prev == offset
-        {
-            self.free.remove(&at);
-            offset = at;
-            len += prev;
-        }
-        if let Some(next) = self.free.remove(&(offset + len)) {
-            len += next;
-        }
-        self.free.insert(offset, len);
+    fn give(&mut self, offset: u64, bytes: u64) {
+        self.ranges.give(offset, bytes);
         self.live_bytes -= bytes;
         self.free_bytes += bytes;
         if self.live_bytes == 0 {
@@ -396,7 +363,7 @@ impl<H: Clone> ReuseSlabs<H> {
             let (h, offset) = heaps
                 .iter_mut()
                 .filter(|h| h.free_bytes >= bytes)
-                .filter_map(|h| h.candidate(bytes, can_zero).map(|at| (h, at)))
+                .filter_map(|h| h.ranges.candidate(bytes, can_zero).map(|at| (h, at)))
                 .min_by_key(|(h, _)| h.free_bytes)?;
             let needs_zero = h.take(offset, bytes);
             counts.live.fetch_add(bytes, Relaxed);
@@ -443,9 +410,7 @@ impl<H: Clone> ReuseSlabs<H> {
         heaps.push(ReuseHeap {
             id: crate::host::fresh_id(),
             heap,
-            size: capacity,
-            zeroed_hwm: 0,
-            free: BTreeMap::new(),
+            ranges: ranges::Ranges::new(capacity),
             live_bytes: 0,
             free_bytes: capacity,
             empty_since: None,

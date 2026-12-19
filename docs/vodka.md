@@ -508,3 +508,21 @@ Each stationary sample covered 30 seconds with zero recorded pipeline
 waits. The different spawn views prevent an FPS comparison. Neither
 run exercised the new code. A runtime build containing the changes
 and a matched camera test are still needed to measure any benefit.
+
+### NoMesh vertex reads
+
+The unpack vertex shader reads attributes from the geometry produced by
+the compute pass. When adjacent attributes share a record and scalar
+type, the translator can split one attribute across two reads. For
+example, four consecutive three-component vectors fit into three
+four-word reads. The translator keeps the original layout whenever
+repacking would save zero reads. It never fills gaps between attributes.
+
+A native Linux replay of 20 mesh and pixel shader pairs from the bedroom
+profile produced 20 vertex shaders that passed DXIL validation. Six
+saved one raw buffer load each. The other 14 were byte-for-byte unchanged.
+The static load count fell from 195 to 189 across the sample. A comparison
+of all 384 output stores in the changed shaders found matching constants
+and source byte offsets for in-range records. The counts give each shader
+equal weight. They do not measure frame time. The gameplay samples above
+used an earlier executable without this change.

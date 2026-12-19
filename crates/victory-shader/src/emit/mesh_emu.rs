@@ -180,29 +180,61 @@ fn attribute_loads(plan: &[UnpackOutput]) -> (Vec<AttributeLoad>, Vec<Option<(us
     requests.sort_unstable();
     let mut loads: Vec<AttributeLoad> = Vec::new();
     let mut selected = vec![None; plan.len()];
-    for (base, float, offset, cols, id) in requests {
-        let end = u64::from(offset) + u64::from(cols);
-        if let Some(last) = loads.last_mut()
-            && last.base == base
-            && last.float == float
-            && offset >= last.offset
-            && u64::from(offset) <= u64::from(last.offset) + u64::from(last.cols)
-            && end <= u64::from(last.offset) + 4
-        {
-            let channel = (offset - last.offset) as u8;
-            last.cols = last.cols.max(channel + cols);
-            selected[id] = Some((loads.len() - 1, channel));
-        } else {
-            selected[id] = Some((loads.len(), 0));
+    let mut pending = requests.as_slice();
+    while let Some(&(base, float, start, _, _)) = pending.first() {
+        let first = loads.len();
+        let mut end = u64::from(start);
+        let mut count = 0;
+        for &(source, ty, offset, cols, id) in pending {
+            if source != base || ty != float || u64::from(offset) > end {
+                break;
+            }
+            end = end.max(u64::from(offset) + u64::from(cols));
+            count += 1;
+            if loads.len() > first
+                && let Some(last) = loads.last_mut()
+                && offset - last.offset <= u32::from(4 - cols)
+            {
+                let channel = (offset - last.offset) as u8;
+                last.cols = last.cols.max(channel + cols);
+                selected[id] = Some((loads.len() - 1, channel));
+            } else {
+                selected[id] = Some((loads.len(), 0));
+                loads.push(AttributeLoad {
+                    base,
+                    float,
+                    offset,
+                    cols,
+                });
+            }
+        }
+        let (span, rest) = pending.split_at(count);
+        pending = rest;
+        // Only split attributes across loads when it saves a read, e.g.
+        // four adjacent float3s can be served by three four-word reads.
+        if (end - u64::from(start)).div_ceil(4) >= (loads.len() - first) as u64 {
+            continue;
+        }
+        loads.truncate(first);
+        for &(_, _, offset, _, id) in span {
+            let relative = offset - start;
+            selected[id] = Some((first + (relative / 4) as usize, (relative % 4) as u8));
+        }
+        for offset in (u64::from(start)..end).step_by(4) {
             loads.push(AttributeLoad {
                 base,
                 float,
-                offset,
-                cols,
+                offset: offset as u32,
+                cols: (end - offset).min(4) as u8,
             });
         }
     }
     (loads, selected)
+}
+
+fn attribute_channel((index, first): (usize, u8), col: u8) -> (usize, u32) {
+    let lane = first + col;
+    (index + usize::from(lane / 4), u32::from(lane % 4))
 }
 
 /// Generates a `vs_6_6` DXIL container that unpacks `emu`'s raw buffer (`t0,
@@ -540,43 +572,40 @@ fn unpack_vertex_shader_mode(
             _ => 0,
         };
         let load_cols = out.sig.cols.min(avail).min(4);
-        if let Some((index, _)) = selected[id]
-            && loaded[index].is_none()
-        {
-            let load = loads[index];
-            let base = match load.base {
-                LoadBase::Vertex => v_base.expect("vertex base"),
-                LoadBase::Prim => p_base.expect("prim base"),
-                LoadBase::Corner(k) => corners[k as usize].expect("corner base"),
-            };
-            let addr = if load.offset == 0 {
-                base
-            } else {
-                let disp = s.m.i32(load.offset * 4);
-                s.m.bin(draw_bb, Bin::Add, base, disp)
-            };
-            let mask = s.m.i8((1u8 << load.cols) - 1);
-            loaded[index] = Some(s.op(
-                draw_bb,
-                if load.float {
-                    "rawBufferLoad.f32"
-                } else {
-                    "rawBufferLoad.i32"
-                },
-                Attr::ReadOnly,
-                if load.float { s.t.res_ret } else { int_ret },
-                139,
-                &[buf, addr, undef_i32, mask, align4],
-            ));
-        }
         for c in 0..out.sig.cols {
             let suffix = if out.sig.comp == 9 { ".f32" } else { ".i32" };
             let val = match selected[id] {
-                Some((index, channel)) if c < load_cols => s.m.extract(
-                    draw_bb,
-                    loaded[index].expect("attribute load"),
-                    u32::from(channel + c),
-                ),
+                Some(first) if c < load_cols => {
+                    let (index, channel) = attribute_channel(first, c);
+                    let value = *loaded[index].get_or_insert_with(|| {
+                        let load = loads[index];
+                        let base = match load.base {
+                            LoadBase::Vertex => v_base.expect("vertex base"),
+                            LoadBase::Prim => p_base.expect("prim base"),
+                            LoadBase::Corner(k) => corners[k as usize].expect("corner base"),
+                        };
+                        let addr = if load.offset == 0 {
+                            base
+                        } else {
+                            let disp = s.m.i32(load.offset * 4);
+                            s.m.bin(draw_bb, Bin::Add, base, disp)
+                        };
+                        let mask = s.m.i8((1u8 << load.cols) - 1);
+                        s.op(
+                            draw_bb,
+                            if load.float {
+                                "rawBufferLoad.f32"
+                            } else {
+                                "rawBufferLoad.i32"
+                            },
+                            Attr::ReadOnly,
+                            if load.float { s.t.res_ret } else { int_ret },
+                            139,
+                            &[buf, addr, undef_i32, mask, align4],
+                        )
+                    });
+                    s.m.extract(draw_bb, value, channel)
+                }
                 _ if out.sig.comp == 9 => zero_f,
                 _ => zero_i,
             };
@@ -1477,9 +1506,8 @@ mod tests {
         assert!(mask.retains(false, 20));
     }
 
-    #[test]
-    fn attribute_loads_coalesce_only_contiguous_matching_records() {
-        let output = |src, comp, cols| UnpackOutput {
+    fn output(src: OutputSource, comp: u8, cols: u8) -> UnpackOutput {
+        UnpackOutput {
             sig: SigElement {
                 name: "TEST".into(),
                 index: 0,
@@ -1493,7 +1521,46 @@ mod tests {
                 half: false,
             },
             src,
-        };
+        }
+    }
+
+    #[test]
+    fn packed_loads_reconstruct_straddling_and_overlapping_attributes() {
+        let requests = [(10, 3), (13, 3), (4, 3), (7, 3), (6, 4), (12, 4), (15, 2)];
+        let plan = requests.map(|(dword_offset, avail_cols)| {
+            output(
+                OutputSource::Vertex {
+                    dword_offset,
+                    avail_cols,
+                },
+                9,
+                4,
+            )
+        });
+        let (pair, _) = attribute_loads(&plan[..2]);
+        assert_eq!(pair.iter().map(|l| l.cols).collect::<Vec<_>>(), [3, 3]);
+        let (loads, selected) = attribute_loads(&plan);
+        assert_eq!(
+            loads.iter().map(|l| (l.offset, l.cols)).collect::<Vec<_>>(),
+            [(4, 4), (8, 4), (12, 4), (16, 1)]
+        );
+        for ((offset, cols), first) in requests.into_iter().zip(selected) {
+            for c in 0..cols {
+                let (index, channel) = attribute_channel(first.unwrap(), c);
+                assert!(channel < u32::from(loads[index].cols));
+                assert_eq!(loads[index].offset + channel, offset + u32::from(c));
+            }
+        }
+        let mut emu = sample_emu();
+        emu.vertex_dwords = 17;
+        let mask = output_mask(&emu, &plan).unwrap();
+        assert!(mask.vertex[4..].iter().all(|used| *used));
+        emu.vertex_dwords = 16;
+        assert!(output_mask(&emu, &plan).is_err());
+    }
+
+    #[test]
+    fn attribute_loads_coalesce_only_contiguous_matching_records() {
         let vertex = |offset, avail| OutputSource::Vertex {
             dword_offset: offset,
             avail_cols: avail,

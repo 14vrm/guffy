@@ -103,6 +103,8 @@ pub enum Target {
     /// (`victory_gpu::overlay::advisor::Mode`): 0 off, 1 auto (problems only,
     /// default), 2 always.
     PerfAlerts,
+    /// Live emulated mesh command recording policy.
+    MeshRecording,
     /// How strong one of the pad's sticks is (`victory_hle` `gameinput::sticks`).
     StickSensitivity(Stick),
     /// How one of the pad's sticks answers small moves: 0 linear, 1 quadratic.
@@ -145,6 +147,7 @@ impl Target {
             Target::HdrPeakNits => Some("the display's own"),
             Target::Fov(_) => Some("the title's own"),
             Target::RainFix => Some("launcher"),
+            Target::MeshRecording => Some("environment"),
             Target::PerfAlerts => Some("auto"),
             Target::StickCurve(_) => Some("linear"),
             Target::DrawScale
@@ -186,6 +189,7 @@ impl Target {
             | Target::PanelScale
             | Target::RainFix
             | Target::PerfAlerts
+            | Target::MeshRecording
             | Target::StickSensitivity(_)
             | Target::StickCurve(_) => false,
         }
@@ -1136,6 +1140,16 @@ pub const SETTINGS: &[Setting] = &[
         about: "Auto warns only when VRAM, memory or shader compiling hurts FPS (F11 hides it). Always shows what limits FPS at the top. Off: none.",
         target: Target::PerfAlerts,
         choices: PERF_ALERTS,
+        when: When::Now,
+        env: None,
+    },
+    Setting {
+        key: "mesh_recording",
+        page: Page::Picture,
+        label: "NoMesh recording",
+        about: "Try Bindings to send only changed root data. Scoped also reuses barriers. Experimental. Choose Off if geometry flickers.",
+        target: Target::MeshRecording,
+        choices: &[c("off", 0.0), c("bindings", 1.0), c("scoped", 2.0)],
         when: When::Now,
         env: None,
     },
@@ -2280,6 +2294,22 @@ mod tests {
             assert_eq!(choice.text, format!("{percent}%"));
             assert_eq!(choice.value, f64::from(percent) / 100.0);
         }
+    }
+
+    #[test]
+    fn mesh_recording_is_live_and_does_not_change_title_settings() {
+        let def = SETTINGS.iter().find(|s| s.key == "mesh_recording").unwrap();
+        assert_eq!(def.target, Target::MeshRecording);
+        assert_eq!(def.when, When::Now);
+        assert!(!def.target.in_block() && !def.at_launch() && !def.ini_only());
+        assert_eq!(def.env, None);
+        assert_eq!(
+            def.choices
+                .iter()
+                .map(|c| (c.text, c.value))
+                .collect::<Vec<_>>(),
+            [("off", 0.0), ("bindings", 1.0), ("scoped", 2.0)]
+        );
     }
 
     #[test]

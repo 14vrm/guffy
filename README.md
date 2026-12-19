@@ -86,6 +86,10 @@ compute. The runtime checks mesh shader support automatically.
 [Configuration and troubleshooting](docs/GUIDE.md) covers memory settings,
 logs and pipeline preparation.
 
+On builds with **F10 → Picture → NoMesh recording**, you can test
+[mesh command optimizations](docs/GUIDE.md#nomesh-recording) without
+changing the resolution or lighting settings.
+
 ## Run the Linux checks
 
 GitHub Actions runs these checks on Ubuntu for pull requests and pushes to

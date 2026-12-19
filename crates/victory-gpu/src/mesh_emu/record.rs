@@ -1,3 +1,29 @@
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Recording {
+    pub(super) delta: bool,
+    pub(super) scoped: bool,
+}
+
+impl Recording {
+    pub(super) fn resolve(value: Option<f64>, defaults: Self) -> Self {
+        match value {
+            Some(0.0) => Self {
+                delta: false,
+                scoped: false,
+            },
+            Some(1.0) => Self {
+                delta: true,
+                scoped: false,
+            },
+            Some(2.0) => Self {
+                delta: true,
+                scoped: true,
+            },
+            _ => defaults,
+        }
+    }
+}
+
 pub(super) struct PrepBindings<const N: usize> {
     previous: Option<([u32; N], u64)>,
 }
@@ -100,6 +126,26 @@ impl ArgsHistory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menu_overrides_both_flags_and_default_restores_the_environment() {
+        let defaults = Recording {
+            delta: false,
+            scoped: true,
+        };
+        for (value, delta, scoped) in [
+            (None, false, true),
+            (Some(0.0), false, false),
+            (Some(1.0), true, false),
+            (Some(2.0), true, true),
+            (Some(9.0), false, true),
+        ] {
+            assert_eq!(
+                Recording::resolve(value, defaults),
+                Recording { delta, scoped }
+            );
+        }
+    }
 
     #[test]
     fn only_ring_splits_reuse_argument_barriers() {

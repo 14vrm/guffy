@@ -346,6 +346,7 @@ fn env(s: &Setting) -> Option<(String, f64)> {
         | Target::RainFix
         | Target::StickSensitivity(_)
         | Target::StickCurve(_)
+        | Target::MeshRecording
         | Target::PerfAlerts => None,
         Target::DrawScale => parse_scale_env(&text, 0.20, 1.50),
         Target::CrowdDensity | Target::TrafficDensity => parse_scale_env(&text, 0.0, 1.50),
@@ -448,6 +449,7 @@ fn ours(target: Target, value: Option<f64>) {
         }
         Target::StickSensitivity(stick) => sticks::set_sensitivity(stick, value.unwrap_or(1.0)),
         Target::StickCurve(stick) => sticks::set_quadratic(stick, value == Some(1.0)),
+        Target::MeshRecording => victory_gpu::set_mesh_recording(value),
         Target::PerfAlerts => {
             use victory_gpu::overlay::advisor;
             advisor::set_mode(advisor::Mode::from_setting(value));
@@ -491,6 +493,7 @@ fn ours_status(def: &Setting) -> String {
         Target::Fov(_) => String::new(),
         Target::CrowdDensity => crate::population::crowd_status(),
         Target::TrafficDensity => crate::population::traffic_status(),
+        Target::MeshRecording => "Applies only to emulated mesh draws.".into(),
         Target::PerfAlerts => victory_gpu::overlay::advisor::status(),
         Target::StickSensitivity(_) | Target::StickCurve(_) => {
             if crate::mouselook::pad_screens_supported() {
@@ -939,6 +942,7 @@ unsafe fn get(block: *const u8, target: Target) -> Option<f64> {
             | Target::RainFix
             | Target::StickSensitivity(_)
             | Target::StickCurve(_)
+            | Target::MeshRecording
             | Target::PerfAlerts => None,
         }
     }
@@ -990,6 +994,7 @@ unsafe fn put(block: *mut u8, target: Target, v: f64) {
             | Target::RainFix
             | Target::StickSensitivity(_)
             | Target::StickCurve(_)
+            | Target::MeshRecording
             | Target::PerfAlerts => {}
         }
     }

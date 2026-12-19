@@ -532,10 +532,44 @@ pub(crate) fn pipeline_profile_enabled() -> bool {
     })
 }
 
+// Store both settings together. A draw queued before a live switch may lack
+// an argument resource, which always takes the global barrier fallback.
+static RECORDING: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn recording_defaults() -> record::Recording {
+    static DEFAULTS: OnceLock<record::Recording> = OnceLock::new();
+    *DEFAULTS.get_or_init(|| record::Recording {
+        delta: root_delta_enabled_for(std::env::var("VICTORY_MESH_ROOT_DELTA").ok().as_deref()),
+        scoped: std::env::var_os("VICTORY_MESH_SCOPED_BARRIERS").is_some_and(|v| v == "1"),
+    })
+}
+
+/// Apply the F10 mesh recording preference without changing shader identity.
+pub fn set_mesh_recording(value: Option<f64>) {
+    let policy = record::Recording::resolve(value, recording_defaults());
+    RECORDING.store(
+        4 | u8::from(policy.delta) | (u8::from(policy.scoped) << 1),
+        Ordering::Relaxed,
+    );
+}
+
+fn recording() -> record::Recording {
+    let bits = RECORDING.load(Ordering::Relaxed);
+    if bits == 0 {
+        return recording_defaults();
+    }
+    record::Recording {
+        delta: bits & 1 != 0,
+        scoped: bits & 2 != 0,
+    }
+}
+
 pub(crate) fn scoped_barriers_enabled() -> bool {
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED
-        .get_or_init(|| std::env::var_os("VICTORY_MESH_SCOPED_BARRIERS").is_some_and(|v| v == "1"))
+    recording().scoped
+}
+
+fn root_delta_enabled() -> bool {
+    recording().delta
 }
 
 fn batch_args_barrier(
@@ -560,13 +594,6 @@ fn batch_args_barrier(
     history.clear();
     uav_barrier_all(list);
     record_stat(&STAT_GLOBAL_BARRIERS, 1);
-}
-
-fn root_delta_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        root_delta_enabled_for(std::env::var("VICTORY_MESH_ROOT_DELTA").ok().as_deref())
-    })
 }
 
 fn root_delta_enabled_for(value: Option<&str>) -> bool {

@@ -112,6 +112,25 @@ The texture budget limits streaming work. Other allocations still use VRAM.
 The commit reserve leaves headroom for memory allocations. Both values
 differ in purpose from a cap on total process memory.
 
+## NoMesh recording
+
+In a runtime built with this feature, open **F10 → Picture → NoMesh
+recording**. The setting applies to emulated mesh draws and is saved as
+`mesh_recording` in the existing `[picture]` section of `settings.ini`.
+
+| Choice | Effect |
+| --- | --- |
+| Default | Follow `VICTORY_MESH_ROOT_DELTA` and `VICTORY_MESH_SCOPED_BARRIERS`. Both are off when unset. |
+| Off | Use standard binding updates and global barriers for indirect arguments. |
+| Bindings | Skip unchanged bindings and upload just the changed span of root constants. |
+| Scoped | Also restrict barriers to known argument buffers and reuse them across internal batch splits. |
+
+Start with **Bindings**. Compare the same stationary view after loading.
+**Scoped** is experimental. Return to **Off** if objects disappear or
+flicker. None of these choices adjusts rendering resolution, texture
+detail, lighting, frame generation or shader cache keys. Existing
+prebuilt executables may lack the menu entry.
+
 ## Troubleshooting
 
 | Symptom | Check |

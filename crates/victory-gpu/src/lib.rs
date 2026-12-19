@@ -105,6 +105,7 @@ pub mod list;
 mod loopreport;
 mod memory;
 mod mesh_emu;
+pub use mesh_emu::set_mesh_recording;
 #[cfg(feature = "diagnostics")]
 mod nullviews;
 pub mod object;

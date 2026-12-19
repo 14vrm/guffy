@@ -599,3 +599,44 @@ samples recorded zero pipeline waits. The two window views were similar,
 and switching wave size did not recover the lost time. The culling trial
 had a different view, so it cannot establish a performance gain. Keep
 the normal RADV settings. The reason for the slowdown remains open.
+
+### NoMesh triangle index checks
+
+The compute shader receives a packed word containing three triangle
+indices and a cull flag. For power-of-two vertex limits up to 512,
+the translator tests all out-of-range bits and the flag with a single
+mask. It preserves the configured interpretation of each field's edge
+bit. Other limits retain individual unsigned comparisons. Indexed
+output still extracts all three indices when writing the index buffer.
+
+Native Linux tests compared both edge modes against individual checks
+for all 1,024 field values in each position, with and without the cull
+flag, plus 65,536 mixed words per mode and limit. In a replay of 20
+profiled compute shaders, each had a limit of 128 and lost eight DXIL
+instructions. Buffer store counts were unchanged. All 58 generated
+variants passed DXIL validation in each edge mode, including depth-only
+and packed depth variants where available.
+
+To test the operation through the existing Proton executable, the
+experiment replaced the corresponding comparison sequence in 622
+captured compute modules. All passed SPIR-V validation for Vulkan 1.3
+with scalar block layout. The control used the same override mechanism
+with unmodified modules. Each sample covered seconds 74 through 104
+at 1280×720 internal and 1920×1080 output, with grid 64, async compute
+off, frame generation off and detailed GPU timestamps off.
+
+| Index check | View | Modules loaded | FPS | 1% low | P99 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Packed | Adjoining room | 612 | 16.79 | 14.63 | 63.48 |
+| Original | Window | 622 | 19.40 | 16.50 | 56.74 |
+| Packed repeat | Window | 612 | 19.04 | 16.26 | 58.10 |
+
+The two window runs differed slightly in camera position and draw count.
+The packed sample was 0.36 FPS slower. The static instruction reduction
+did not yield a measured FPS gain. The module counts are distinct VKD3D
+override log entries, which do not show how often a shader executed.
+No sample recorded pipeline waits. Screenshots showed intact furniture
+and character geometry in these views, with bright windows as before.
+All three runs reported a suspend timeout after closing the window.
+This comparison isolates the shader operation in the prebuilt executable.
+A full build containing the translator change remains untested in gameplay.

@@ -798,3 +798,35 @@ the store count from 216 to 264 across the 20 full mesh shaders. The
 synthetic workload uses aligned writes and omits rasterization. In-game
 frame times and image quality still need a paired living room test with
 a runtime containing both shader changes.
+
+### Compute wave size in the Key Lento living room
+
+The RX 5700 test used the existing Proton runtime, the game's own
+1280×720 to 1920×1080 upscaler, Series S, grid 64, async compute off and
+frame generation off. Each run loaded a copy of the same manual save
+and followed the same route through the sliding door. The 30-second
+samples started after exposure settled. The camera angles differ slightly.
+
+| RADV_PERFTEST in the game process | Median draws/frame | FPS | 1% low FPS | P99 ms | GPU busy | Peak device usage |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gpl` (setup default) | 9,031 | 15.61 | 14.18 | 69.21 | 98.45% | 6.83 GiB |
+| `cswave32` | 9,021 | 15.66 | 13.89 | 68.28 | 98.71% | 6.82 GiB |
+
+Keep the default. The difference is too small to establish a gain.
+Both samples recorded zero pipeline waits and eight dropped indirect
+executions per frame. The captures showed similar furniture, floor
+detail, lighting and shadows. Both runs timed out during suspension on
+window close. The manual slot passed checksum verification afterwards.
+
+For experiments, apply process-specific RADV options **after** sourcing
+the generated environment files. The AMD host plan sets `RADV_PERFTEST`
+when sourced. The compute option requests a preferred wave size.
+Individual shaders can still require a different size.
+
+At the render phase checkpoint, both runs loaded 7,302 pipeline blobs
+with zero translation misses. The runtime waited 3.56 seconds for 2,088
+queued pipelines in the control and 56.74 seconds for 3,816 in the first
+compute wave32 trial. These counts describe the queue at the start of
+the wait. A blob hit still leaves driver work to do. The runs had
+different queue depths and driver cache histories, so the delay cannot
+be attributed to wave size alone.

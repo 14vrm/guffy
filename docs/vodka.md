@@ -799,6 +799,34 @@ synthetic workload uses aligned writes and omits rasterization. In-game
 frame times and image quality still need a paired living room test with
 a runtime containing both shader changes.
 
+#### Testing smaller vertex groups
+
+With a runtime built from this revision, `VICTORY_MESH_VERTEX_PLANES=64`
+splits the four-word planes of eligible 128-vertex groups into two
+64-vertex blocks. Both shaders use the same addressing and keep the
+original buffer capacity. This mode uses the layout from mode `1` for
+other group sizes, records shorter than 24 words and records ending
+in three words. The same position guard and clear restrictions apply.
+Leave the variable unset for normal gameplay.
+
+The RX 5700 test compared 64-vertex blocks against mode `1` using the
+same synthetic workload as above. Four trials requested loop unrolling
+and alternated which layout ran first. Each entry shows the reduction
+in median combined write and read time across those trials.
+
+| Words per vertex | GPU time reduction |
+| ---: | ---: |
+| 28 | 0.9–1.2% |
+| 32 | 0.5–2.1% |
+| 46 | 0.9–1.8% |
+| 52 | 1.3–2.8% |
+| 56 | 1.0–3.0% |
+
+The 47-word case slowed down in three of four trials before excluding
+three-word tails. Results for 42 and 44 words were mixed. The benchmark
+omits rasterization and game shader arithmetic. Gameplay gains and
+image quality still need testing with the updated runtime.
+
 ### Compute wave size in the Key Lento living room
 
 The RX 5700 test used the existing Proton runtime, the game's own

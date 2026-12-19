@@ -158,21 +158,30 @@ struct AttributeLoad {
 #[derive(Clone, Copy)]
 pub(super) struct VertexPlanes {
     vertices: u32,
+    tiled: bool,
     words: u32,
     start: u32,
 }
 
 impl VertexPlanes {
     pub(super) fn requested(vertices: u32, words: u32, start: u32) -> Option<Self> {
+        let mode = std::env::var_os("VICTORY_MESH_VERTEX_PLANES")?;
         (words >= 16
-            && std::env::var_os("VICTORY_MESH_VERTEX_PLANES").is_some_and(|v| v == "1")
+            && (mode == "1" || mode == "64")
             && !mesh_position_guard_enabled()
             && !std::env::var_os("VICTORY_MESH_EMU_CLEAR").is_some_and(|v| v == "1"))
-        .then_some(Self {
-            vertices,
+        .then(|| Self::new(vertices, words, start, mode == "64"))
+    }
+
+    fn new(vertices: u32, words: u32, start: u32, split: bool) -> Self {
+        // The RX 5700 trials showed regressions with three-word tails.
+        let tiled = split && vertices == 128 && words >= 24 && words % 4 != 3;
+        Self {
+            vertices: if tiled { 64 } else { vertices },
+            tiled,
             words,
             start,
-        })
+        }
     }
 
     fn layout(self, slot: u32) -> (u32, u32) {
@@ -186,6 +195,19 @@ impl VertexPlanes {
 
     pub(super) fn address(self, s: &mut Shader, block: usize, group: V, vertex: V, slot: u32) -> V {
         let (offset, stride) = self.layout(slot);
+        // Keep the high vertex bits as the first vertex of the tile.
+        // Both producers and consumers share this byte address calculation.
+        let (group, vertex) = if self.tiled {
+            let mask = s.m.i32(63);
+            let local = s.m.bin(block, Bin::And, vertex, mask);
+            let high = s.m.i32(!63u32);
+            let first = s.m.bin(block, Bin::And, vertex, high);
+            let width = s.m.i32(self.words * 4);
+            let delta = s.m.bin(block, Bin::Mul, first, width);
+            (s.m.bin(block, Bin::Add, group, delta), local)
+        } else {
+            (group, vertex)
+        };
         let pitch = s.m.i32(stride);
         let rel = s.m.bin(block, Bin::Mul, vertex, pitch);
         let base = s.m.bin(block, Bin::Add, group, rel);
@@ -1693,6 +1715,7 @@ mod tests {
             for words in 16..=64 {
                 let layout = VertexPlanes {
                     vertices,
+                    tiled: false,
                     words,
                     start: 512,
                 };
@@ -1711,6 +1734,23 @@ mod tests {
                 }
                 assert!(occupied.into_iter().all(|x| x));
             }
+        }
+    }
+
+    #[test]
+    fn split_planes_keep_the_original_capacity_and_skip_short_or_uneven_records() {
+        for (vertices, words) in [(64, 32), (127, 32), (128, 20), (128, 31), (128, 47)] {
+            let layout = VertexPlanes::new(vertices, words, 512, true);
+            assert!(!layout.tiled);
+            assert_eq!(layout.vertices, vertices);
+        }
+        for words in [24, 25, 26, 32, 46, 52, 56] {
+            let layout = VertexPlanes::new(128, words, 512, true);
+            assert!(layout.tiled);
+            assert!(!VertexPlanes::new(128, words, 512, false).tiled);
+            let (last, stride) = layout.layout(words - 1);
+            assert_eq!(last + 63 * stride + 4, 512 + 64 * words * 4);
+            assert_eq!(layout.layout(4).0, 512 + 64 * 16);
         }
     }
 

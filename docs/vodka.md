@@ -1048,3 +1048,27 @@ and 20.15 seconds of user CPU time. All seven DXIL outputs matched byte
 for byte. The 8.6% CPU saving applies to this sample. The gameplay build
 above predates this change, so its effect on startup and hitches remains
 unmeasured.
+
+### Testing GPU faults on cutscene exit
+
+For a diagnostic run, set `VICTORY_SYNC_TEXTURE_VIEWS=1` after sourcing the
+runtime environment. Leave it unset for normal operation. When a submission
+needs to publish deferred texture views and previous flights are outstanding,
+the submitter waits for the relay to finish them before updating the slots.
+The wait runs at most once per submission, outside the texture registry locks.
+Look for `texture views: drained flights before publication` in the runtime
+log. The counter prints on the first drain and at powers of two.
+
+The RX 5700 fault report showed an invalid GPU read in a range reused for
+a 1024×1024 image. The address history alone cannot identify the reader.
+Holding the displaced image until its fence completes protects its lifetime,
+but an older list can still see a newly written descriptor. This experiment
+tests that possibility for deferred views only. It may increase streaming
+stalls. It leaves resolution, lighting, shader selection and save discovery
+unchanged.
+
+For comparison, keep the same executable, save, scene and graphics settings,
+then repeat with the switch unset. Keep VKD3D-Proton fault reporting enabled
+on both runs and save the runtime log, Proton stderr and kernel messages
+separately for each attempt. One successful transition cannot establish
+that an intermittent device loss is fixed.

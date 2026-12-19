@@ -827,6 +827,28 @@ three-word tails. Results for 42 and 44 words were mixed. The benchmark
 omits rasterization and game shader arithmetic. Gameplay gains and
 image quality still need testing with the updated runtime.
 
+#### Combining writes within a vertex plane
+
+Both experimental plane modes now combine adjacent writes from separate
+mesh exports to the same lane's four-word block. The translator preserves
+the channel order and skips gaps, overlapping writes and different
+buffers. It keeps each group inside one basic block and stops at
+intervening memory effects or wave operations.
+
+Across 20 full mesh shaders, this reduced static raw buffer stores from
+264 to 209 in the split layout. The normal layout used 216. The Linux
+replay validated 98 DXIL variants in each of the three layouts. Each
+plane mode passed 378,624 address checks and all 98 normal variants
+matched the prior translator byte for byte.
+
+A separate RX 5700 Vulkan test used synthetic values and the recorded
+word order before and after combining exports. Three runs alternated
+the two orders for 160 pairs per record size, discarding the first 40.
+Median combined write and read time fell by 2.8–3.4% at 47 words and
+0.5–1.0% at 33 words. At 28, 32 and 46 words the differences stayed
+within 0.3%. These results measure the memory pattern in isolation.
+The prebuilt game runtime lacks this change.
+
 ### Compute wave size in the Key Lento living room
 
 The RX 5700 test used the existing Proton runtime, the game's own

@@ -336,6 +336,7 @@ pub(crate) struct Module {
     /// depth prepass and G-buffer passes match bit-for-bit (`DepthFunc = EQUAL`).
     strict_outputs: Vec<u32>,
     initial_mesh_stores: Vec<u32>,
+    pub(super) plane_stores: std::collections::BTreeMap<u32, u32>,
     /// Host thread count after rounding to full waves, only for NoMesh compute.
     pub(super) mesh_dispatch_threads: Option<u32>,
     /// Allows contracting single-use same-block non-strict `fmul + fadd` into

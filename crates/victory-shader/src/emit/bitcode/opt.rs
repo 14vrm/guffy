@@ -2172,6 +2172,73 @@ impl Module {
         changed
     }
 
+    // Only generated NoMesh vertex exports are tagged. Within a plane,
+    // consecutive slots are adjacent dwords owned by this lane. Collect
+    // writes until a memory access, wave operation or block boundary.
+    fn combine_plane_stores(&mut self) {
+        let slots = std::mem::take(&mut self.plane_stores);
+        let effects = self.effects();
+        let mut groups = std::collections::BTreeMap::new();
+        let mut run = 0;
+        for block in &self.blocks {
+            run += 1;
+            for &id in &block.body {
+                if let Some(&slot) = slots.get(&id) {
+                    groups
+                        .entry((run, slot / 4))
+                        .or_insert_with(Vec::new)
+                        .push((slot, id));
+                } else if self.class(&effects, id) != Effect::Pure {
+                    run += 1;
+                }
+            }
+        }
+        let mut removed = std::collections::BTreeSet::new();
+        'group: for mut writes in groups.into_values().filter(|w| w.len() > 1) {
+            // Emit at the last store so all source values dominate it.
+            let last = writes.last().unwrap().1;
+            writes.sort_unstable();
+            let (start, first) = writes[0];
+            let Op::Call(f, args) = &self.insts[first as usize].op else {
+                continue;
+            };
+            if self.funcs[*f as usize].name != "dx.op.rawBufferStore.i32" {
+                continue;
+            }
+            let mut combined = args.clone();
+            let mut count = 0;
+            for &(slot, id) in &writes {
+                let Op::Call(g, args) = &self.insts[id as usize].op else {
+                    continue 'group;
+                };
+                // Gaps, overlapping exports and different UAVs stay separate.
+                if f != g || combined[1] != args[1] || slot - start != count {
+                    continue 'group;
+                }
+                let Some(mask @ (1 | 3 | 7 | 15)) = self.int_value(args[8]) else {
+                    continue 'group;
+                };
+                let len = mask.count_ones();
+                if slot % 4 + len > 4 {
+                    continue 'group;
+                }
+                let dst = 4 + count as usize;
+                combined[dst..dst + len as usize].copy_from_slice(&args[4..4 + len as usize]);
+                count += len;
+            }
+            let func = *f;
+            combined[8] = self.i8((1 << count) - 1);
+            self.insts[last as usize].op = Op::Call(func, combined);
+            removed.extend(writes.iter().map(|&(_, i)| i).filter(|&i| i != last));
+        }
+        if !removed.is_empty() {
+            for block in &mut self.blocks {
+                block.body.retain(|id| !removed.contains(id));
+            }
+            self.drop_dead();
+        }
+    }
+
     fn optimise_with_profile_and_branches(
         &mut self,
         passes: u32,
@@ -2259,6 +2326,9 @@ impl Module {
                 self.merge_linear_blocks();
                 self.merge(passes, cfg);
             }
+        }
+        if !self.plane_stores.is_empty() && passes & DEAD != 0 {
+            self.combine_plane_stores();
         }
         if passes & (GUARDS | DEAD) == (GUARDS | DEAD) && !self.blocks.is_empty() {
             self.drop_dead();
@@ -14278,6 +14348,59 @@ mod tests {
                 .iter()
                 .any(|&i| { matches!(s.m.insts[i as usize].op, Op::Store(_, v) if v == loaded) })
         );
+    }
+
+    #[test]
+    fn plane_writes_follow_slot_order_without_crossing_memory_operations() {
+        for (slots, expected) in [
+            (vec![2, 1, 3, 0], 1),
+            (vec![0, 2], 2),
+            (vec![0, 0, 1], 3),
+            (vec![3, 4], 2),
+            (vec![0, 4, 1], 2),
+            (vec![0, 99, 1], 3),
+        ] {
+            let mut s = Shader::new(false);
+            let b = s.entry;
+            let handle = s.emu_uav_handle();
+            let undef = s.m.undef(s.t.i32);
+            let mask = s.m.i8(1);
+            let align = s.m.i32(4);
+            for slot in slots {
+                let addr = s.m.i32(slot * 4);
+                let value = s.m.i32(slot + 10);
+                let store = s.op(
+                    b,
+                    "rawBufferStore.i32",
+                    Attr::NoUnwind,
+                    s.t.void,
+                    140,
+                    &[handle, addr, undef, value, undef, undef, undef, mask, align],
+                );
+                if slot != 99
+                    && let V::Inst(id) = store
+                {
+                    s.m.plane_stores.insert(id, slot);
+                }
+            }
+            s.m.terminate(b, Term::Ret);
+            s.m.combine_plane_stores();
+            let stores = calls(&s.m, b, "dx.op.rawBufferStore.i32");
+            assert_eq!(stores.len(), expected);
+            if expected == 1 {
+                let V::Inst(id) = stores[0] else { panic!() };
+                let Op::Call(_, args) = &s.m.insts[id as usize].op else {
+                    panic!()
+                };
+                assert_eq!(
+                    args[4..9]
+                        .iter()
+                        .map(|&v| s.m.int_value(v).unwrap())
+                        .collect::<Vec<_>>(),
+                    [10, 11, 12, 13, 15]
+                );
+            }
+        }
     }
 
     #[test]

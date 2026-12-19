@@ -20680,7 +20680,7 @@ impl<'a> Lower<'a> {
             let v2 = if len > 2 { converted[idx + 2].1 } else { undef };
             let v3 = if len > 3 { converted[idx + 3].1 } else { undef };
             let mask = self.s.m.i8((1u8 << len) - 1);
-            self.s.op(
+            let store = self.s.op(
                 c,
                 "rawBufferStore.i32",
                 Attr::NoUnwind,
@@ -20688,6 +20688,11 @@ impl<'a> Lower<'a> {
                 140,
                 &[uav, addr, undef, v0, v1, v2, v3, mask, align4],
             );
+            if planes.is_some()
+                && let V::Inst(id) = store
+            {
+                self.s.m.plane_stores.insert(id, start_slot);
+            }
             idx += len;
         }
         self.end_guarded(at, &[]);

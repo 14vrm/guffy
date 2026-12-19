@@ -453,6 +453,28 @@ versus 4,345 before, with 100 vector registers in both cases. These are
 compiler statistics. Gameplay FPS and image quality with the new
 translator remain unverified.
 
+#### In-game check of the clamp operation
+
+A follow-up used the existing guard-trimming executable with GPU
+timestamps, 1280×720 rendering, 1920×1080 output and the earlier
+Key Lento bedroom save. VKD3D logged loading one SPIR-V override
+in each trial. Both used the original runtime descriptor layout.
+The test changed only the 50 clamp sites in the experimental module.
+This exercises the shader operation independently of the Windows build.
+
+| Override | View | Shader ms | FPS | 1% low FPS | P99 ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Original capture | Window | 2.205 | 17.01 | 14.93 | 63.87 |
+| Revised clamps | Adjoining room | 2.118 | 15.12 | 13.74 | 72.12 |
+
+Each run covered 30 stationary seconds. Shader time is the median of
+five complete GPU timing intervals with one dispatch per frame. Both
+runs reported zero pipeline waits. Both views showed bright windows.
+The camera varied between loads and the adjoining room had substantially
+more mesh work. Even the two original-shader window runs differed in
+shader time (2.003 ms without an override versus 2.205 ms with one).
+No speedup can be attributed to the change from these samples.
+
 ### LowSpec review and NoMesh recording
 
 The review covered [LowSpec v1.2.0](https://github.com/sazory28/vodka-nomesh-lowspec/tree/2d5d3ef3cffaa5dc53755e0056a90c2be2131a45)

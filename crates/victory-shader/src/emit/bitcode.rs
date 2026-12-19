@@ -335,6 +335,7 @@ pub(crate) struct Module {
     /// (`SV_Position`, `SV_Depth*`, `SV_ClipDistance`, `SV_CullDistance`) so
     /// depth prepass and G-buffer passes match bit-for-bit (`DepthFunc = EQUAL`).
     strict_outputs: Vec<u32>,
+    initial_mesh_stores: Vec<u32>,
     /// Allows contracting single-use same-block non-strict `fmul + fadd` into
     /// `dx.op.tertiary.f32(FMad)` during optimisation (enabled by `Shader::finish`).
     allow_fmad_contract: bool,
@@ -569,6 +570,12 @@ impl Module {
     /// instructions and fast-math algebraic folding in [`Module::optimise`].
     pub fn set_fast_fp(&mut self, on: bool) {
         self.fast_fp = on;
+    }
+
+    pub(super) fn mark_initial_mesh_store(&mut self, store: V) {
+        if let V::Inst(id) = store {
+            self.initial_mesh_stores.push(id);
+        }
     }
 
     /// Marks output signature IDs whose backward dataflow cone must stay

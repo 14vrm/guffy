@@ -1423,6 +1423,66 @@ struct MeshEmuState {
     vals: Option<MeshEmuVals>,
 }
 
+// A prior primitive export can replace the prologue sentinel. Include back
+// edges, even those that lead back to the current export itself.
+fn first_primitive_export(p: &Program, exports: &[Export], (b, i): Site) -> bool {
+    let mut seen = vec![false; p.blocks.len()];
+    let mut work = p.blocks[b].preds.clone();
+    while let Some(pred) = work.pop() {
+        if !std::mem::replace(&mut seen[pred], true) {
+            work.extend_from_slice(&p.blocks[pred].preds);
+        }
+    }
+    !exports.iter().any(|e| {
+        let (block, index) = e.site;
+        e.target == Target::Primitive && (seen[block] || (block == b && index < i))
+    })
+}
+
+#[test]
+fn initial_mesh_store_excludes_reachable_writes_and_back_edges() {
+    let block = |preds| crate::ir::Block {
+        offset: 0,
+        preds,
+        phis: vec![],
+        insts: vec![],
+        exit: Exit::End,
+    };
+    let mut p = Program {
+        wave64: false,
+        vgprs: 1,
+        inputs: vec![],
+        blocks: vec![
+            block(vec![]),
+            block(vec![0]),
+            block(vec![0]),
+            block(vec![1, 2]),
+        ],
+    };
+    let export = |site, target| Export {
+        site,
+        target,
+        values: [None; 4],
+        compressed: false,
+        done: false,
+    };
+    let exports = [
+        export((0, 0), Target::Null),
+        export((1, 0), Target::Primitive),
+        export((2, 1), Target::Primitive),
+        export((2, 2), Target::Primitive),
+        export((3, 0), Target::Primitive),
+    ];
+    assert!(first_primitive_export(&p, &exports, (1, 0)));
+    assert!(first_primitive_export(&p, &exports, (2, 1)));
+    assert!(!first_primitive_export(&p, &exports, (2, 2)));
+    assert!(!first_primitive_export(&p, &exports, (3, 0)));
+    p.blocks[1].preds.push(3);
+    assert!(!first_primitive_export(&p, &exports, (1, 0)));
+    p.blocks[2].preds.push(2);
+    assert!(!first_primitive_export(&p, &exports, (2, 1)));
+}
+
 fn pack_offsets(sigs: &[SigElement]) -> (Vec<u32>, u32) {
     let mut offsets = Vec::with_capacity(sigs.len());
     let mut next = 0u32;
@@ -20432,7 +20492,7 @@ impl<'a> Lower<'a> {
         let align4 = self.s.m.i32(4);
         let void = self.s.t.void;
         if !MESH_VS_INDEXED.get() {
-            self.s.op(
+            let store = self.s.op(
                 c,
                 "rawBufferStore.i32",
                 Attr::NoUnwind,
@@ -20440,6 +20500,9 @@ impl<'a> Lower<'a> {
                 140,
                 &[uav, addr, undef, packed, undef, undef, undef, mask1, align4],
             );
+            if !write_indices && first_primitive_export(self.x.p, &self.x.io.exports, e.site) {
+                self.s.m.mark_initial_mesh_store(store);
+            }
         }
         if write_indices {
             let first = self.mesh_ib_first_vertex();

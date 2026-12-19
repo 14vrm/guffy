@@ -2151,6 +2151,27 @@ impl Module {
         self.optimise_with_profile_and_branches(passes, profile, branches);
     }
 
+    // Only the first per-lane primitive export can rely on the prologue
+    // fill. Its packed word may become constant only after folding.
+    fn remove_initial_mesh_culls(&mut self) -> bool {
+        let mut changed = false;
+        for &id in &self.initial_mesh_stores {
+            if let Op::Call(f, args) = &self.insts[id as usize].op
+                && self.funcs[*f as usize].name == "dx.op.rawBufferStore.i32"
+                && self.int_value(args[4]) == Some(i64::from(i32::MIN))
+            {
+                for block in &mut self.blocks {
+                    if let Some(pos) = block.body.iter().position(|&inst| inst == id) {
+                        block.body.remove(pos);
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     fn optimise_with_profile_and_branches(
         &mut self,
         passes: u32,
@@ -2179,6 +2200,7 @@ impl Module {
                     changed |= self.simplify_select_trees();
                     changed |= self.narrow_guarded_selects();
                     changed |= self.prune();
+                    changed |= self.remove_initial_mesh_culls();
                     if branches == AmdBranches::Classifier {
                         changed |= self.branch_on_plain_conditions();
                     }
@@ -14235,6 +14257,38 @@ mod tests {
                 .iter()
                 .any(|&i| { matches!(s.m.insts[i as usize].op, Op::Store(_, v) if v == loaded) })
         );
+    }
+
+    #[test]
+    fn only_initial_mesh_stores_of_the_cull_word_are_redundant() {
+        let mut s = Shader::new(false);
+        let b = s.entry;
+        let handle = s.emu_uav_handle();
+        let zero = s.m.i32(0);
+        let cull = s.m.i32(0x8000_0000);
+        let one = s.m.i8(1);
+        let four = s.m.i32(4);
+        let undef = s.m.undef(s.t.i32);
+        let mut keep = vec![];
+        for (value, initial) in [(cull, false), (cull, true), (zero, true), (cull, false)] {
+            let store = s.op(
+                b,
+                "rawBufferStore.i32",
+                Attr::NoUnwind,
+                s.t.void,
+                140,
+                &[handle, zero, undef, value, undef, undef, undef, one, four],
+            );
+            if initial {
+                s.m.mark_initial_mesh_store(store);
+            }
+            if !initial || value != cull {
+                keep.push(store);
+            }
+        }
+        s.m.terminate(b, Term::Ret);
+        s.m.optimise(FOLD | DEAD);
+        assert_eq!(calls(&s.m, b, "dx.op.rawBufferStore.i32"), keep);
     }
 
     #[test]

@@ -29,9 +29,55 @@ pub(super) fn unchanged_extra<T: Eq>(
     same_pipeline && previous.as_ref() == Some(&current)
 }
 
+/// One contiguous update, even when the changed words are disjoint.
+/// A different root parameter or layout always starts with a full write.
+pub(super) fn constant_update<'a>(
+    previous: Option<(u32, &[u32])>,
+    param: u32,
+    words: &'a [u32],
+) -> Option<(u32, &'a [u32])> {
+    if words.is_empty() {
+        return None;
+    }
+    let Some((_, old)) = previous.filter(|(p, v)| *p == param && v.len() == words.len()) else {
+        return Some((0, words));
+    };
+    let first = words.iter().zip(old).position(|(a, b)| a != b)?;
+    let mut end = words.len();
+    while end > first + 1 && words[end - 1] == old[end - 1] {
+        end -= 1;
+    }
+    Some((first as u32, &words[first..end]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn constants_replay_every_change_mask_with_one_write() {
+        let old = [7u32; 16];
+        for mask in 0u32..=0xffff {
+            let words: [u32; 16] = std::array::from_fn(|i| old[i] + ((mask >> i) & 1));
+            let mut replay = old;
+            if let Some((offset, changed)) = constant_update(Some((3, &old)), 3, &words) {
+                assert_eq!(offset, mask.trailing_zeros());
+                let end = offset as usize + changed.len();
+                assert_eq!(end, (32 - mask.leading_zeros()) as usize);
+                replay[offset as usize..end].copy_from_slice(changed);
+            }
+            assert_eq!(replay, words);
+        }
+    }
+
+    #[test]
+    fn new_parameter_or_size_forces_complete_update() {
+        let words = [1, 2, 3];
+        for previous in [None, Some((1, &words[..])), Some((2, &words[..2]))] {
+            assert_eq!(constant_update(previous, 2, &words), Some((0, &words[..])));
+        }
+        assert_eq!(constant_update(None, 0, &[]), None);
+    }
 
     #[test]
     fn prep_root_replay_across_pipeline_switches() {

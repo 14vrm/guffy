@@ -1090,10 +1090,20 @@ pub(crate) fn flush_batch(
                 .map(|p| &p.cs_binding);
             if !same
                 && let Some((param, vals)) = &item.cs_binding.user_data
-                && !previous.is_some_and(|p| same_user_data(p, &item.cs_binding))
+                && let Some((offset, words)) = record::constant_update(
+                    previous
+                        .and_then(|p| p.user_data.as_ref())
+                        .map(|(key, data)| (*key, data.as_slice())),
+                    *param,
+                    vals.as_slice(),
+                )
             {
-                let s = vals.as_slice();
-                l.SetComputeRoot32BitConstants(*param, s.len() as u32, s.as_ptr().cast(), 0);
+                l.SetComputeRoot32BitConstants(
+                    *param,
+                    words.len() as u32,
+                    words.as_ptr().cast(),
+                    offset,
+                );
             }
             let previous_views = previous.map(|p| p.views.as_slice());
             for (i, view @ &(param, kind, va)) in item
@@ -1343,10 +1353,20 @@ pub(crate) fn flush_batch(
             for (index, stage) in stages.iter().enumerate().filter(|_| !same) {
                 let prior = previous.and_then(|p| p.get(index));
                 if let Some((param, vals)) = &stage.user_data
-                    && !prior.is_some_and(|p| same_user_data(p, stage))
+                    && let Some((offset, words)) = record::constant_update(
+                        prior
+                            .and_then(|p| p.user_data.as_ref())
+                            .map(|(key, data)| (*key, data.as_slice())),
+                        *param,
+                        vals.as_slice(),
+                    )
                 {
-                    let s = vals.as_slice();
-                    l.SetGraphicsRoot32BitConstants(*param, s.len() as u32, s.as_ptr().cast(), 0);
+                    l.SetGraphicsRoot32BitConstants(
+                        *param,
+                        words.len() as u32,
+                        words.as_ptr().cast(),
+                        offset,
+                    );
                 }
                 let previous_views = prior.map(|p| p.views.as_slice());
                 for (i, view @ &(param, kind, va)) in stage.views.as_slice().iter().enumerate() {

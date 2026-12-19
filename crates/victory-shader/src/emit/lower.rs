@@ -9549,6 +9549,7 @@ impl<'a> Lower<'a> {
         }
         let e = self.s.entry;
         let i32t = self.s.t.i32;
+        self.s.m.mesh_dispatch_threads = Some(threads);
         let uav = self.s.emu_uav_handle();
         let k0 = self.s.m.i32(0);
         let local_group = self.s.op(e, "groupId.i32", Attr::ReadNone, i32t, 94, &[k0]);

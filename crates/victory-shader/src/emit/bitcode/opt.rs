@@ -4633,6 +4633,27 @@ impl Module {
             }
             Op::Call(f, ref args) => {
                 let name = self.funcs[f as usize].name.as_str();
+                // The NoMesh host dispatches at most 65,535 groups in X.
+                // Bound only its local IDs. The guest group base added later
+                // and addresses loaded from guest buffers remain unknown.
+                if bits == 32
+                    && let Some(threads @ 1..=1024) = self.mesh_dispatch_threads
+                {
+                    match (name, args.as_slice()) {
+                        ("dx.op.groupId.i32", &[op, axis])
+                            if self.int_value(op) == Some(94)
+                                && self.int_value(axis) == Some(0) =>
+                        {
+                            return 65_534;
+                        }
+                        ("dx.op.flattenedThreadIdInGroup.i32", &[op])
+                            if self.int_value(op) == Some(96) =>
+                        {
+                            return u64::from(threads - 1);
+                        }
+                        _ => {}
+                    }
+                }
                 if name == "dx.op.legacyF32ToF16"
                     && args.first().and_then(|&op| self.int_value(op)) == Some(130)
                 {
@@ -15307,6 +15328,57 @@ mod tests {
                 .any(|&i| { matches!(m.insts[i as usize].op, Op::Store(_, v) if v == aligned) })
         );
         assert!(matches!(instruction(&m, u), Op::Bin(Bin::And, v, _) if *v == unknown));
+    }
+
+    #[test]
+    fn mesh_dispatch_bounds_only_remove_proven_address_clamps() {
+        for (threads, stride, extra, redundant) in [
+            (Some(128), 24_576, 0, true),
+            (Some(128), 32_768, 0, true),
+            (Some(128), 32_772, 0, false),
+            (Some(128), 24_576, 0x7000_0000, false),
+            (Some(128), 131_072, 0, false),
+            (None, 24_576, 0, false),
+            (Some(0), 24_576, 0, false),
+            (Some(1025), 24_576, 0, false),
+        ] {
+            let mut m = Module {
+                mesh_dispatch_threads: threads,
+                ..Module::default()
+            };
+            let b = m.new_block();
+            let t = m.int(32);
+            let ptr = m.global("address", t, 3);
+            let x = m.i32(0);
+            let group = m.emit_dx_op(b, "groupId.i32", Attr::ReadNone, t, 94, &[x]);
+            let flat = m.emit_dx_op(
+                b,
+                "flattenedThreadIdInGroup.i32",
+                Attr::ReadNone,
+                t,
+                96,
+                &[],
+            );
+            let stride = m.i32(stride);
+            let pitch = m.i32(188);
+            let start = m.i32(512 + extra);
+            let base = m.bin(b, Bin::Mul, group, stride);
+            let rel = m.bin(b, Bin::Mul, flat, pitch);
+            let offset = m.bin(b, Bin::Add, rel, start);
+            let addr = m.bin(b, Bin::Add, base, offset);
+            let limit = m.i32(0x7fff_ffc0);
+            let clamp = m.emit_dx_op(b, "binary.i32", Attr::ReadNone, t, 40, &[addr, limit]);
+            m.store(b, ptr, clamp);
+            m.terminate(b, Term::Ret);
+            m.optimise(INT_RANGE | DEAD);
+            let expected = if redundant { addr } else { clamp };
+            assert!(
+                m.blocks[b]
+                    .body
+                    .iter()
+                    .any(|&i| matches!(m.insts[i as usize].op, Op::Store(_, v) if v == expected))
+            );
+        }
     }
 
     #[test]

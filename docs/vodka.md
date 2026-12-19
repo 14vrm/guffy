@@ -859,6 +859,34 @@ the wait. A blob hit still leaves driver work to do. The runs had
 different queue depths and driver cache histories, so the delay cannot
 be attributed to wave size alone.
 
+### Pixel wave size at Key Lento
+
+The RX 5700 ran the prebuilt Proton runtime at 1280×720 upscaled to
+1920×1080 with grid 64, async compute off and no generated frames.
+Three runs read identical copies of the same manual slot. The opening
+exterior camera matched across runs. The following short samples cover
+80 frame intervals starting ten frames after the first nonzero dropped
+draw counter. All three samples recorded zero pipeline waits.
+
+| RADV preference | Exterior FPS | Median ms | P95 ms | Render pipeline wait during loading |
+| --- | ---: | ---: | ---: | ---: |
+| Default A | 13.12 | 75.68 | 86.02 | 3.92 s |
+| Pixel wave32 | 12.96 | 75.89 | 88.20 | 28.78 s |
+| Default B | 13.05 | 75.15 | 87.62 | 3.47 s |
+
+Keep the default. The short exterior samples show no gain from adding
+`pswave32` to `RADV_PERFTEST`. Cache histories and queue depths varied.
+An earlier wave32 attempt exited during loading after advancing the
+account picker while pipelines were still preparing. The retry waited
+for the startup cache checkpoint. The cause of the exit remains unknown.
+
+The two 30-second kitchen controls averaged 17.25 and 17.14 FPS with
+P99 frame times of 62.60 and 62.92 ms. The wave32 run spawned in the
+bathroom with a black mirror and dark lighting. Its 29.87 FPS covers
+about 2,100 reported draws per frame versus about 7,300 in the kitchen.
+These indoor views cannot establish a wave size improvement. All three
+sessions logged a suspend timeout on window close.
+
 ### PengVIn and NoMesh pixel reads
 
 [PengVIn](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b)

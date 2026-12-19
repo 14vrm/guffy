@@ -318,22 +318,27 @@ thread_local! {
 /// bytes; the waits for the card the fetches added and their microseconds.
 pub(crate) static CARD_STATS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
 
-/// [`CARD_STATS`], taken; then the copies in the card's memory, their
-/// bytes and their "before" twins' bytes.
-pub(crate) fn card_stats() -> [u64; 10] {
-    let mut out = [0u64; 10];
-    for (i, stat) in CARD_STATS.iter().enumerate() {
-        out[i] = stat.swap(0, Ordering::Relaxed);
-    }
-    out[7] = CARDED
+/// Drain the copy counters even when debug logging is disabled.
+pub(crate) fn card_stats() -> [u64; 7] {
+    CARD_STATS
+        .each_ref()
+        .map(|stat| stat.swap(0, Ordering::Relaxed))
+}
+
+pub(crate) fn card_copy_bytes() -> [u64; 2] {
+    CARD_BYTES
+        .each_ref()
+        .map(|bytes| bytes.load(Ordering::Relaxed))
+}
+
+/// Only scan weak references when the debug event will be recorded.
+pub(crate) fn live_card_copies() -> usize {
+    CARDED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .iter()
         .filter(|w| w.strong_count() > 0)
-        .count() as u64;
-    out[8] = CARD_BYTES[0].load(Ordering::Relaxed);
-    out[9] = CARD_BYTES[1].load(Ordering::Relaxed);
-    out
+        .count()
 }
 
 /// The bytes of the hashes kept on the card for a copy of `size` bytes: 16

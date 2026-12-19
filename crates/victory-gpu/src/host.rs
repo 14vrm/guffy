@@ -25,6 +25,7 @@ use crate::heapfeed::heap_scatter_enabled as heap_scatter_on;
 use crate::hostmem::Pool;
 
 mod cardwait;
+mod report_window;
 pub(crate) mod sendprep;
 mod sweepfree;
 
@@ -21244,10 +21245,8 @@ fn hitch_copy_samples_straddle_the_second_counter_reset() {
 struct Meter {
     since: std::time::Instant,
     frames: u32,
-    #[cfg(feature = "diagnostics")]
-    copy_stats_frames: u64,
     drawn: u64,
-    logged: std::time::Instant,
+    report: report_window::ReportWindow,
     /// When the frame before was presented, and the times between
     /// presents since the last logged line, in microseconds
     /// ([`Meter::intervals_line`]).
@@ -21266,10 +21265,8 @@ impl Meter {
         Meter {
             since: now,
             frames: 0,
-            #[cfg(feature = "diagnostics")]
-            copy_stats_frames: 0,
             drawn: crate::draw::drawn(),
-            logged: now,
+            report: report_window::ReportWindow::new(now),
             presented: None,
             intervals: Vec::new(),
             prep_copies: HitchCopies::default(),
@@ -21381,10 +21378,6 @@ impl Meter {
         #[cfg(feature = "diagnostics")]
         crate::copystat::presented();
         self.frames += 1;
-        #[cfg(feature = "diagnostics")]
-        {
-            self.copy_stats_frames += 1;
-        }
         self.plots.frame();
         crate::list::thin_frame(now);
         crate::overlay::perf::frame();
@@ -21394,6 +21387,7 @@ impl Meter {
             return;
         }
         let drawn = crate::draw::drawn();
+        let report = self.report.record(now, self.frames);
         let frames = f64::from(self.frames);
         let fps = frames / elapsed.as_secs_f64();
         let ms = elapsed.as_secs_f64() * 1000.0 / frames;
@@ -21594,31 +21588,35 @@ impl Meter {
             #[cfg(feature = "diagnostics")]
             crate::tableslots::line(frames);
         }
-        // Passes over the heap's buffer views for shaders that pick them by index.
-        let picked = crate::draw::HEAP_BUFFER_PASSES.swap(0, Ordering::Relaxed) as f64 / frames;
-        let picked_ms =
-            crate::draw::HEAP_BUFFER_MICROS.swap(0, Ordering::Relaxed) as f64 / 1e3 / frames;
-        let picked_owed = crate::draw::HEAP_PASS_OWED.swap(0, Ordering::Relaxed) as f64 / frames;
-        let picked_settle_waits =
-            crate::draw::HEAP_PASS_SETTLE_WAITS.swap(0, Ordering::Relaxed) as f64 / frames;
-        let picked_settle_ms =
-            crate::draw::HEAP_PASS_SETTLE_MICROS.swap(0, Ordering::Relaxed) as f64 / 1e3 / frames;
-        let [picked_views, picked_copies] = [0, 1]
-            .map(|i| crate::draw::HEAP_PASS_VIEWS[i].swap(0, Ordering::Relaxed) as f64 / frames);
-        // Copies between depth textures and their colour twins, each way.
-        let [twin_to_depth, twin_to_colour] =
-            [2, 3].map(|i| crate::resource::TWINS[i].swap(0, Ordering::Relaxed) as f64 / frames);
-        // Depth planes drawn from their twins.
-        let planes = crate::resource::PLANES[0].swap(0, Ordering::Relaxed) as f64 / frames;
-        // Copies in the card's memory (`crate::shadow::cards`).
-        let card = crate::shadow::card_stats();
-        #[cfg(feature = "diagnostics")]
-        let slow = crate::watch::slow_asks();
-        // Over the same frames as the counts above.
-        #[cfg(feature = "diagnostics")]
-        let drops = crate::pipeline::take_drops();
-        if self.logged.elapsed() >= std::time::Duration::from_secs(5) {
-            self.logged = std::time::Instant::now();
+        if let Some(frames) = report {
+            // Passes over the heap's buffer views for shaders that pick them by index.
+            let picked = crate::draw::HEAP_BUFFER_PASSES.swap(0, Ordering::Relaxed) as f64 / frames;
+            let picked_ms =
+                crate::draw::HEAP_BUFFER_MICROS.swap(0, Ordering::Relaxed) as f64 / 1e3 / frames;
+            let picked_owed =
+                crate::draw::HEAP_PASS_OWED.swap(0, Ordering::Relaxed) as f64 / frames;
+            let picked_settle_waits =
+                crate::draw::HEAP_PASS_SETTLE_WAITS.swap(0, Ordering::Relaxed) as f64 / frames;
+            let picked_settle_ms = crate::draw::HEAP_PASS_SETTLE_MICROS.swap(0, Ordering::Relaxed)
+                as f64
+                / 1e3
+                / frames;
+            let [picked_views, picked_copies] = [0, 1].map(|i| {
+                crate::draw::HEAP_PASS_VIEWS[i].swap(0, Ordering::Relaxed) as f64 / frames
+            });
+            // Copies between depth textures and their colour twins, each way.
+            let [twin_to_depth, twin_to_colour] = [2, 3]
+                .map(|i| crate::resource::TWINS[i].swap(0, Ordering::Relaxed) as f64 / frames);
+            // Depth planes drawn from their twins.
+            let planes = crate::resource::PLANES[0].swap(0, Ordering::Relaxed) as f64 / frames;
+            // Copies in the card's memory (`crate::shadow::cards`).
+            let card = crate::shadow::card_stats();
+            let [live_bytes, before_bytes] = crate::shadow::card_copy_bytes();
+            #[cfg(feature = "diagnostics")]
+            let slow = crate::watch::slow_asks();
+            // Over the same frames as the counts above.
+            #[cfg(feature = "diagnostics")]
+            let drops = crate::pipeline::take_drops();
             self.intervals_line();
             crate::benchmark::report_presents();
             crate::submitahead::line(frames);
@@ -21661,9 +21659,9 @@ impl Meter {
                     "host copies in the card's memory: {} copies {} MB, their bytes from before {} MB; per frame: \
                      {:.1} MB sent up in {:.0} ranges, {:.0} pieces compared on the card, {:.0} of them fetched \
                      ({:.1} MB) with {:.1} more waits for the card ({:.1} ms)",
-                    card[7],
-                    card[8] >> 20,
-                    card[9] >> 20,
+                    crate::shadow::live_card_copies(),
+                    live_bytes >> 20,
+                    before_bytes >> 20,
                     per_frame(0) / 1e6,
                     per_frame(1),
                     per_frame(2),
@@ -21747,7 +21745,7 @@ impl Meter {
             #[cfg(feature = "diagnostics")]
             {
                 crate::mesh_emu::report(frames);
-                crate::copystat::log(std::mem::take(&mut self.copy_stats_frames) as f64);
+                crate::copystat::log(frames);
                 let reports = ON_REPORT.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 for report in reports {
                     report();

@@ -255,6 +255,25 @@ impl Alike {
     }
 }
 
+// The analysis starts with all branches uniform and only removes facts.
+// A newly divergent branch excludes its region once, even if later rounds
+// remove more values. Overlapping regions can only clear the same bits.
+fn exclude_divergent_regions(
+    all: &mut [bool],
+    regions: &[(usize, Vec<bool>)],
+    previous: &[bool],
+    together: &[bool],
+) {
+    for (d, region) in regions {
+        debug_assert!(previous[*d] || !together[*d]);
+        if previous[*d] && !together[*d] {
+            for (whole, &inside) in all.iter_mut().zip(region) {
+                *whole &= !inside;
+            }
+        }
+    }
+}
+
 /// The analysis of `p` as `st` structures it. `own_reads`: `v_readfirstlane` results that are
 /// the lane's own value by another rule (a waterfall loop's descriptor dwords), which differ
 /// from lane to lane. `None` with an indirect exit.
@@ -421,21 +440,13 @@ pub(super) fn find(p: &Program, st: &Structured, own_reads: &[Value]) -> Option<
                 _ => true,
             })
             .collect();
+        exclude_divergent_regions(&mut a.all, &a.regions, &a.together, &together);
         a.together = together;
         a.left_together = a
             .loops
             .iter()
             .map(|l| l.exits.iter().all(|&e| a.together[e]))
             .collect();
-        let mut all = vec![true; n];
-        for (d, region) in &a.regions {
-            if !a.together[*d] {
-                for b in (0..n).filter(|&b| region[b]) {
-                    all[b] = false;
-                }
-            }
-        }
-        a.all = all;
         let mut struck: Vec<Value> = Vec::new();
         for &b in &order {
             let block = &p.blocks[b];
@@ -695,4 +706,28 @@ fn scalar_math_propagates_through_vgprs_without_marking_lane_inputs_uniform() {
     let insts = &program.blocks[0].insts;
     assert!(alike.holds(insts[2].read(Reg::V(138)).unwrap(), 0));
     assert!(!alike.holds(insts[5].read(Reg::V(139)).unwrap(), 0));
+}
+
+#[cfg(test)]
+#[test]
+fn incremental_regions_match_full_recomputation() {
+    let regions = vec![
+        (0, vec![false, true, true, false]),
+        (1, vec![false, false, true, true]),
+        (2, vec![true, false, false, false]),
+    ];
+    for a in 0..16u8 {
+        for b in 0..16u8 {
+            let mut previous = [true; 4];
+            let mut all = [true; 4];
+            for bits in [a, a & b, a & b, 0] {
+                let together = std::array::from_fn(|i| bits & (1 << i) != 0);
+                exclude_divergent_regions(&mut all, &regions, &previous, &together);
+                for i in 0..4 {
+                    assert_eq!(all[i], regions.iter().all(|(d, r)| together[*d] || !r[i]));
+                }
+                previous = together;
+            }
+        }
+    }
 }

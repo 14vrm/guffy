@@ -663,3 +663,31 @@ sum process I/O bytes, major page faults and system-wide Linux pressure
 counters in microseconds when available. System pressure includes other
 processes. Correlate it with the runtime log before attributing a pause to
 streaming, shader compilation or memory contention.
+
+### Key Lento living room on the RX 5700
+
+The December 19 comparison used the same prebuilt guard-trimming runtime
+and isolated copies of one manual save. Walk from the balcony through the
+sliding door, stop beside the couch facing the bedroom and let exposure
+settle. Each sample covers 30 stationary seconds at 1280×720 upscaled to
+1920×1080, Series S, grid 64, async compute off and frame generation off.
+
+| Mesh path | Median reported draws/frame | FPS | 1% low FPS | P99 ms | GPU busy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 8,831 | 15.70 | 13.60 | 68.45 | 98.6% |
+| Primitive compaction | 8,299 | 15.92 | 13.65 | 68.19 | 98.3% |
+
+The compaction camera faced farther right and included less of the kitchen.
+The smaller draw count makes the small FPS difference inconclusive.
+`VICTORY_MESH_EMU_COMPACT=1` increased the reported mesh pool from 262
+to 324 MiB. Keep the default. Both runs recorded zero pipeline waits and
+roughly eight dropped indirect executions per frame. The visible impact
+of the dropped work remains unknown.
+
+A separate run with `VICTORY_CARD_TIMES=1` averaged 14.24 FPS at a
+median 8,729 reported draws/frame. Median GPU timings across complete
+reporting intervals were 14.62 ms for mesh compute, 9.12 ms for mesh
+rasterization and 1.81 ms for preparation. Gaps between command lists
+accounted for 5.82 ms, including 4.13 ms behind copy-queue waits.
+These timings include profiler overhead. Even eliminating all measured
+gaps would leave the instrumented workload above 33.33 ms per frame.

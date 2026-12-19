@@ -874,6 +874,21 @@ These totals count each pipeline once. Actual work varies with draw
 frequency and how the driver lowers the instructions. Gameplay FPS,
 lighting and geometry with the new translator remain unverified.
 
+A second replay used 292 pipelines captured at the Key Lento balcony.
+The filter changed 194 pairs. All 1,168 compute and vertex variants
+passed DXIL validation. All vertex output signatures matched, and the
+pixel read masks excluded all 678 components replaced with constants.
+Static vertex raw buffer loads fell from 2,202 to 2,092 and compute
+raw buffer stores fell from 2,562 to 2,480.
+
+The RX 5700 capture used the earlier executable with GPU timing enabled,
+Series S, 720p upscaled to 1080p, grid 64 and frame generation off.
+Over 381 frame intervals it averaged 12.74 FPS with 97.4% GPU utilization
+and no recorded pipeline waits. The existing compute pruning option
+recorded zero pruned draws. The executable lacked the pixel read filter.
+Keep both options off by default pending a same-scene gameplay comparison
+with a runtime that includes the filter.
+
 Other PengVIn techniques need separate measurements. Bittersweet
 already has changed-only mesh constants. Its streaming allocator
 would need new demand counters before trying PengVIn's reserve growth

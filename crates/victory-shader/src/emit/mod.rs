@@ -2658,6 +2658,13 @@ fn psv_interps(
 
 /// The rows of an `ISG1`/`OSG1` part.
 fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
+    parse_signature(part, false)
+}
+
+fn parse_signature(
+    part: &[u8],
+    input_reads: bool,
+) -> Result<Vec<container::SigElement>, ShaderError> {
     use crate::dxbc::u32_at;
     let count = u32_at(part, 0)? as usize;
     let base = u32_at(part, 4)? as usize;
@@ -2741,7 +2748,18 @@ fn signature(part: &[u8]) -> Result<Vec<container::SigElement>, ShaderError> {
             row: (register != u32::MAX).then_some(register),
             col: mask.trailing_zeros().min(3) as u8,
             cols: mask.count_ones().max(1) as u8,
-            usage: 0,
+            // ISG1 records reads in register coordinates. OSG1 has the
+            // opposite convention and is never parsed as an input here.
+            usage: if input_reads {
+                let read = part[at + 25];
+                if mask == 0 || mask > 15 || read & !mask != 0 {
+                    0xf
+                } else {
+                    read >> mask.trailing_zeros()
+                }
+            } else {
+                0
+            },
             half: (4..=6).contains(&raw),
         });
     }

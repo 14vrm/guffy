@@ -6,6 +6,12 @@ Third-party components retain their own notices and licenses.
 
 ## Vodka runtime
 
+The experimental NoMesh pixel read filter takes its approach from
+[PengVIn](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b)
+0.3.0, GPL-3.0-or-later, commit `9293224623de3e6800214d2cdaad20cc475cdb5d`.
+The reference is `crates/pengvin-shader/src/spirv/mesh_stream.rs`.
+Bittersweet implements the filter using DXIL input signatures.
+
 The scoped indirect argument barrier optimization adapts Sazory's
 [Vodka NoMesh LowSpec implementation](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf871a031eabcb18eff0236277ea45f32f).
 Bittersweet passes the resource history through internal ring splits

@@ -828,6 +828,32 @@ pub(super) fn vertex_plan(
     Ok(plan)
 }
 
+// Keep signature rows, interpolation and buffer offsets stable. Only the
+// unread suffix can go: sparse reads still need the original channel indices.
+fn trim_pixel_input(src: OutputSource, input: &SigElement) -> OutputSource {
+    if input.kind != 0 || input.half || input.row.is_none() {
+        return src;
+    }
+    let width = (u8::BITS - input.usage.leading_zeros()) as u8;
+    match src {
+        OutputSource::Vertex {
+            dword_offset,
+            avail_cols,
+        } => OutputSource::Vertex {
+            dword_offset,
+            avail_cols: avail_cols.min(width),
+        },
+        OutputSource::Prim {
+            dword_offset,
+            avail_cols,
+        } => OutputSource::Prim {
+            dword_offset,
+            avail_cols: avail_cols.min(width),
+        },
+        _ => src,
+    }
+}
+
 fn build_output_plan(
     emu: &MeshEmu,
     ps_dxil: Option<&[u8]>,
@@ -846,8 +872,10 @@ fn build_output_plan(
 
     if let Some(ps_bytes) = ps_dxil {
         let c = Container::parse(ps_bytes)?;
+        let trim = super::lower::host_is_amd()
+            && std::env::var_os("VICTORY_MESH_PIXEL_READS").is_some_and(|v| v == "1");
         let ps_inputs = match c.part(FourCC::ISG1) {
-            Some(part) => super::signature(part.data)?,
+            Some(part) => super::parse_signature(part.data, trim)?,
             None => Vec::new(),
         };
         let ps_interps = c
@@ -987,6 +1015,7 @@ fn build_output_plan(
                 _ => OutputSource::Zero,
             };
 
+            let src = if trim { trim_pixel_input(src, pi) } else { src };
             let ps_interp = ps_interps
                 .iter()
                 .find(|&&(r, c, k, _)| r == row && c == pi.col && k == pi.kind)
@@ -1614,6 +1643,48 @@ mod tests {
             },
             src,
         }
+    }
+
+    #[test]
+    fn pixel_reads_preserve_register_offsets_sparse_lanes_and_system_values() {
+        let vertex = OutputSource::Vertex {
+            dword_offset: 4,
+            avail_cols: 3,
+        };
+        let mut input = output(vertex, 9, 3).sig;
+        input.col = 1;
+        for (usage, width) in [(0, 0), (1, 1), (2, 2), (5, 3)] {
+            input.usage = usage;
+            let bytes = super::super::container::signature(&[input.clone()], true);
+            let parsed = super::super::parse_signature(&bytes, true)
+                .unwrap()
+                .remove(0);
+            assert_eq!(parsed.usage, usage);
+            assert_eq!(super::super::signature(&bytes).unwrap()[0].usage, 0);
+            let src = trim_pixel_input(vertex, &parsed);
+            assert!(
+                matches!(src, OutputSource::Vertex { dword_offset: 4, avail_cols } if avail_cols == width)
+            );
+            let mut emu = sample_emu();
+            emu.vertex_dwords = 7;
+            let mask = output_mask(&emu, &[output(src, 9, 3)]).unwrap();
+            assert_eq!(
+                mask.vertex[4..].iter().filter(|&&x| x).count(),
+                width as usize
+            );
+        }
+        input.usage = 0;
+        input.kind = 3;
+        assert!(matches!(
+            trim_pixel_input(vertex, &input),
+            OutputSource::Vertex { avail_cols: 3, .. }
+        ));
+        input.kind = 0;
+        input.half = true;
+        assert!(matches!(
+            trim_pixel_input(vertex, &input),
+            OutputSource::Vertex { avail_cols: 3, .. }
+        ));
     }
 
     #[test]

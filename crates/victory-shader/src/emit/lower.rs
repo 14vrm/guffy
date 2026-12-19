@@ -1273,6 +1273,7 @@ pub(super) fn computed_with_readers(p: &Program, readers: &Readers, v: Value, de
 }
 
 struct MeshEmuVals {
+    planes: Option<super::mesh_emu::VertexPlanes>,
     uav: V,
     local_group: V,
     group_base: V,
@@ -9566,6 +9567,11 @@ impl<'a> Lower<'a> {
         m.max_vertices = max_vertices;
         m.max_primitives = max_primitives;
         m.vals = Some(MeshEmuVals {
+            planes: super::mesh_emu::VertexPlanes::requested(
+                max_vertices,
+                m.vertex_dwords,
+                index_bytes,
+            ),
             uav,
             local_group,
             group_base,
@@ -9761,6 +9767,7 @@ impl<'a> Lower<'a> {
         vs.slots = slots;
         let m = self.mesh_emu.as_mut().expect("mesh emu");
         m.vals = Some(MeshEmuVals {
+            planes: None,
             uav: buf,
             local_group,
             group_base,
@@ -20626,15 +20633,22 @@ impl<'a> Lower<'a> {
             self.end_guarded(at, &[]);
             return Ok(());
         }
-        let stride = self.s.m.i32(stride_bytes);
-        let rel = self.s.m.bin(c, Bin::Mul, flat, stride);
-        let off = if base_offset == 0 {
-            rel
+        let planes = if primitive {
+            None
         } else {
-            let base_k = self.s.m.i32(base_offset);
-            self.s.m.bin(c, Bin::Add, base_k, rel)
+            self.mesh_emu_vals().planes
         };
-        let rec_base = self.s.m.bin(c, Bin::Add, group_base, off);
+        let rec_base = planes.is_none().then(|| {
+            let stride = self.s.m.i32(stride_bytes);
+            let rel = self.s.m.bin(c, Bin::Mul, flat, stride);
+            let off = if base_offset == 0 {
+                rel
+            } else {
+                let base_k = self.s.m.i32(base_offset);
+                self.s.m.bin(c, Bin::Add, base_k, rel)
+            };
+            self.s.m.bin(c, Bin::Add, group_base, off)
+        });
         let undef = self.s.m.undef(self.s.t.i32);
         let align4 = self.s.m.i32(4);
         let void = self.s.t.void;
@@ -20643,16 +20657,22 @@ impl<'a> Lower<'a> {
             let start_slot = converted[idx].0;
             let mut len = 1usize;
             while len < 4
+                && (planes.is_none() || start_slot % 4 + (len as u32) < 4)
                 && idx + len < converted.len()
                 && converted[idx + len].0 == start_slot + len as u32
             {
                 len += 1;
             }
-            let addr = if start_slot == 0 {
-                rec_base
+            let addr = if let Some(layout) = planes {
+                layout.address(&mut self.s, c, group_base, flat, start_slot)
             } else {
-                let disp = self.s.m.i32(start_slot * 4);
-                self.s.m.bin(c, Bin::Add, rec_base, disp)
+                let rec_base = rec_base.unwrap();
+                if start_slot == 0 {
+                    rec_base
+                } else {
+                    let disp = self.s.m.i32(start_slot * 4);
+                    self.s.m.bin(c, Bin::Add, rec_base, disp)
+                }
             };
             let v0 = converted[idx].1;
             let v1 = if len > 1 { converted[idx + 1].1 } else { undef };

@@ -22,7 +22,7 @@
 
 use std::collections::BTreeMap;
 
-use super::bitcode::{Attr, Bin, Cast, Term, pred};
+use super::bitcode::{Attr, Bin, Cast, Term, V, pred};
 use super::container::SigElement;
 use super::shader::Shader;
 use crate::ShaderError;
@@ -153,7 +153,55 @@ struct AttributeLoad {
     cols: u8,
 }
 
+// Four adjacent words of every vertex form one plane. A short final
+// plane has no padding, so group sizes and indirect capacities stay fixed.
+#[derive(Clone, Copy)]
+pub(super) struct VertexPlanes {
+    vertices: u32,
+    words: u32,
+    start: u32,
+}
+
+impl VertexPlanes {
+    pub(super) fn requested(vertices: u32, words: u32, start: u32) -> Option<Self> {
+        (words >= 16
+            && std::env::var_os("VICTORY_MESH_VERTEX_PLANES").is_some_and(|v| v == "1")
+            && !mesh_position_guard_enabled()
+            && !std::env::var_os("VICTORY_MESH_EMU_CLEAR").is_some_and(|v| v == "1"))
+        .then_some(Self {
+            vertices,
+            words,
+            start,
+        })
+    }
+
+    fn layout(self, slot: u32) -> (u32, u32) {
+        let first = slot & !3;
+        let stride = (self.words - first).min(4);
+        (
+            self.start + 4 * (first * self.vertices + slot % 4),
+            stride * 4,
+        )
+    }
+
+    pub(super) fn address(self, s: &mut Shader, block: usize, group: V, vertex: V, slot: u32) -> V {
+        let (offset, stride) = self.layout(slot);
+        let pitch = s.m.i32(stride);
+        let rel = s.m.bin(block, Bin::Mul, vertex, pitch);
+        let base = s.m.bin(block, Bin::Add, group, rel);
+        let offset = s.m.i32(offset);
+        s.m.bin(block, Bin::Add, base, offset)
+    }
+}
+
 fn attribute_loads(plan: &[UnpackOutput]) -> (Vec<AttributeLoad>, Vec<Option<(usize, u8)>>) {
+    plan_loads(plan, false)
+}
+
+fn plan_loads(
+    plan: &[UnpackOutput],
+    planes: bool,
+) -> (Vec<AttributeLoad>, Vec<Option<(usize, u8)>>) {
     let mut requests = Vec::new();
     for (id, out) in plan.iter().enumerate() {
         let (base, offset, avail) = match out.src {
@@ -210,9 +258,12 @@ fn attribute_loads(plan: &[UnpackOutput]) -> (Vec<AttributeLoad>, Vec<Option<(us
         }
         let (span, rest) = pending.split_at(count);
         pending = rest;
-        // Only split attributes across loads when it saves a read, e.g.
+        let planar = planes && base != LoadBase::Prim;
+        let start = if planar { start & !3 } else { start };
+        // Planar reads must stop at each four-word boundary. Otherwise
+        // only split attributes across loads when it saves a read, e.g.
         // four adjacent float3s can be served by three four-word reads.
-        if (end - u64::from(start)).div_ceil(4) >= (loads.len() - first) as u64 {
+        if !planar && (end - u64::from(start)).div_ceil(4) >= (loads.len() - first) as u64 {
             continue;
         }
         loads.truncate(first);
@@ -499,7 +550,8 @@ fn unpack_vertex_shader_mode(
         .iter()
         .any(|o| matches!(o.src, OutputSource::Prim { .. }));
 
-    let v_base = if needs_vert {
+    let planes = VertexPlanes::requested(emu.max_vertices, emu.vertex_dwords, emu.index_bytes());
+    let vertex = if needs_vert {
         let v_idx = if let Some(local) = indexed_vertex {
             local
         } else {
@@ -509,14 +561,17 @@ fn unpack_vertex_shader_mode(
             let mask = s.m.i32(0x1FF);
             s.m.bin(draw_bb, Bin::And, shifted, mask)
         };
+        Some(v_idx)
+    } else {
+        None
+    };
+    let v_base = vertex.filter(|_| planes.is_none()).map(|v_idx| {
         let v_stride = s.m.i32(emu.vertex_stride_bytes());
         let v_rel = s.m.bin(draw_bb, Bin::Mul, v_idx, v_stride);
         let v_off_base = s.m.i32(emu.vertex_offset_bytes());
         let v_off = s.m.bin(draw_bb, Bin::Add, v_off_base, v_rel);
-        Some(s.m.bin(draw_bb, Bin::Add, group_base, v_off))
-    } else {
-        None
-    };
+        s.m.bin(draw_bb, Bin::Add, group_base, v_off)
+    });
 
     let p_base = if needs_prim {
         let p_stride = s.m.i32(emu.prim_stride_bytes());
@@ -530,9 +585,10 @@ fn unpack_vertex_shader_mode(
 
     let mut corners = [None; 3];
     for k in 0..3 {
-        if !plan
-            .iter()
-            .any(|o| matches!(o.src, OutputSource::Corner { k: c, .. } if c == k))
+        if planes.is_some()
+            || !plan
+                .iter()
+                .any(|o| matches!(o.src, OutputSource::Corner { k: c, .. } if c == k))
         {
             continue;
         }
@@ -544,7 +600,21 @@ fn unpack_vertex_shader_mode(
     }
     let zero_f = s.m.f32(0);
     let align4 = s.m.i32(4);
-    let (loads, selected) = attribute_loads(&plan);
+    let (loads, selected) = plan_loads(&plan, planes.is_some());
+    if planes.is_some()
+        && loads.iter().any(|load| {
+            load.base != LoadBase::Prim
+                && load
+                    .offset
+                    .checked_add(u32::from(load.cols))
+                    .is_none_or(|end| end > emu.vertex_dwords)
+        })
+    {
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh plane load exceeds the vertex record",
+        });
+    }
     let mut loaded = vec![None; loads.len()];
     for (id, out) in plan.iter().enumerate() {
         if let OutputSource::Weights = out.src {
@@ -581,16 +651,36 @@ fn unpack_vertex_shader_mode(
                     let (index, channel) = attribute_channel(first, c);
                     let value = *loaded[index].get_or_insert_with(|| {
                         let load = loads[index];
-                        let base = match load.base {
-                            LoadBase::Vertex => v_base.expect("vertex base"),
-                            LoadBase::Prim => p_base.expect("prim base"),
-                            LoadBase::Corner(k) => corners[k as usize].expect("corner base"),
-                        };
-                        let addr = if load.offset == 0 {
-                            base
-                        } else {
-                            let disp = s.m.i32(load.offset * 4);
-                            s.m.bin(draw_bb, Bin::Add, base, disp)
+                        let addr = match (planes, load.base) {
+                            (Some(layout), LoadBase::Vertex) => layout.address(
+                                &mut s,
+                                draw_bb,
+                                group_base,
+                                vertex.unwrap(),
+                                load.offset,
+                            ),
+                            (Some(layout), LoadBase::Corner(k)) => layout.address(
+                                &mut s,
+                                draw_bb,
+                                group_base,
+                                indices[k as usize],
+                                load.offset,
+                            ),
+                            _ => {
+                                let base = match load.base {
+                                    LoadBase::Vertex => v_base.expect("vertex base"),
+                                    LoadBase::Prim => p_base.expect("prim base"),
+                                    LoadBase::Corner(k) => {
+                                        corners[k as usize].expect("corner base")
+                                    }
+                                };
+                                if load.offset == 0 {
+                                    base
+                                } else {
+                                    let disp = s.m.i32(load.offset * 4);
+                                    s.m.bin(draw_bb, Bin::Add, base, disp)
+                                }
+                            }
                         };
                         let mask = s.m.i8((1u8 << load.cols) - 1);
                         s.op(
@@ -1523,6 +1613,101 @@ mod tests {
                 half: false,
             },
             src,
+        }
+    }
+
+    #[test]
+    fn vertex_planes_cover_each_word_once_without_padding() {
+        for vertices in [1, 3, 31, 32, 63, 128, 255, 256] {
+            for words in 16..=64 {
+                let layout = VertexPlanes {
+                    vertices,
+                    words,
+                    start: 512,
+                };
+                let mut occupied = vec![false; (vertices * words) as usize];
+                for slot in 0..words {
+                    let (offset, pitch) = layout.layout(slot);
+                    for vertex in 0..vertices {
+                        let address = offset + vertex * pitch;
+                        assert_eq!(address % 4, 0);
+                        let index = ((address - layout.start) / 4) as usize;
+                        assert!(!std::mem::replace(&mut occupied[index], true));
+                        if slot % 4 != 3 && slot + 1 < words {
+                            assert_eq!(layout.layout(slot + 1), (offset + 4, pitch));
+                        }
+                    }
+                }
+                assert!(occupied.into_iter().all(|x| x));
+            }
+        }
+    }
+
+    #[test]
+    fn planar_reads_preserve_corner_and_vertex_channels_across_boundaries() {
+        for words in 16..=64 {
+            let mut plan = Vec::new();
+            for offset in (0..words).rev() {
+                let cols = (words - offset).min(4) as u8;
+                plan.push(output(
+                    OutputSource::Vertex {
+                        dword_offset: offset,
+                        avail_cols: cols,
+                    },
+                    9,
+                    4,
+                ));
+                plan.push(output(
+                    OutputSource::Corner {
+                        k: offset % 3,
+                        dword_offset: offset,
+                        avail_cols: cols,
+                    },
+                    5,
+                    4,
+                ));
+            }
+            plan.push(output(
+                OutputSource::Prim {
+                    dword_offset: 3,
+                    avail_cols: 4,
+                },
+                9,
+                4,
+            ));
+            let (loads, selected) = plan_loads(&plan, true);
+            for (id, first) in selected.into_iter().enumerate() {
+                let (base, offset, cols) = match plan[id].src {
+                    OutputSource::Vertex {
+                        dword_offset,
+                        avail_cols,
+                    } => (LoadBase::Vertex, dword_offset, avail_cols),
+                    OutputSource::Corner {
+                        k,
+                        dword_offset,
+                        avail_cols,
+                    } => (LoadBase::Corner(k), dword_offset, avail_cols),
+                    OutputSource::Prim {
+                        dword_offset,
+                        avail_cols,
+                    } => (LoadBase::Prim, dword_offset, avail_cols),
+                    _ => unreachable!(),
+                };
+                for col in 0..cols {
+                    let (index, lane) = attribute_channel(first.unwrap(), col);
+                    let load = loads[index];
+                    assert_eq!(load.base, base);
+                    assert_eq!(load.float, plan[id].sig.comp == 9);
+                    assert!(lane < u32::from(load.cols));
+                    assert_eq!(load.offset + lane, offset + u32::from(col));
+                    if base == LoadBase::Prim {
+                        assert_eq!((load.offset, load.cols), (3, 4));
+                    } else {
+                        assert!(load.offset % 4 + u32::from(load.cols) <= 4);
+                        assert!(load.offset + u32::from(load.cols) <= words);
+                    }
+                }
+            }
         }
     }
 

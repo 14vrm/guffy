@@ -833,6 +833,7 @@ pub(crate) fn flush_batch(
         apply_om(list, tail_om);
         return;
     }
+    crate::benchmark::mesh_batch(items.len());
     record_stat(&STAT_FLUSHES, 1);
     record_stat(&STAT_FLUSH_ITEMS, items.len() as u64);
     let Some(bufs) = buffers() else {
@@ -1956,7 +1957,10 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
         h.adapter_memory(),
         h.video_memory_groups().map_or(0, |groups| groups[0][0]),
     );
-    let preferred_ring = mesh_ring_size(memory);
+    let preferred_ring = record::ring_preference(
+        std::env::var("VICTORY_MESH_RING_SLOTS").ok().as_deref(),
+        mesh_ring_size(memory),
+    );
     let mut chosen = None;
     let mut candidates = Vec::new();
     for size in custom_bytes

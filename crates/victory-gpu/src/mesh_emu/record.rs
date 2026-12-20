@@ -123,6 +123,27 @@ impl ArgsHistory {
     }
 }
 
+/// An explicit preference changes only the first allocation attempt.
+/// Budget checks and smaller fallback rings still apply.
+pub(super) fn ring_preference(value: Option<&str>, automatic: usize) -> usize {
+    match value {
+        Some("64") => 64,
+        Some("32") => 32,
+        _ => automatic,
+    }
+}
+
+#[test]
+fn ring_preference_requires_a_supported_size() {
+    for automatic in [32, 64] {
+        for input in [None, Some(""), Some("0"), Some("33"), Some("128")] {
+            assert_eq!(ring_preference(input, automatic), automatic);
+        }
+        assert_eq!(ring_preference(Some("32"), automatic), 32);
+        assert_eq!(ring_preference(Some("64"), automatic), 64);
+    }
+}
+
 /// Prefer a free slot in the active ring. Smaller pools leave high bits
 /// clear, so a zero bit alone does not prove the slot exists.
 pub(crate) fn vacant_slot(occupied: u64, slots: usize) -> Option<usize> {

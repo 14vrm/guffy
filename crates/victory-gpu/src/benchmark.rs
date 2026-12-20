@@ -102,6 +102,8 @@ fn successful_present_counts_exclude_nonzero_status() {
 static FAST: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MESH_SCOPED: AtomicU64 = AtomicU64::new(0);
+static MESH_BATCHES: AtomicU64 = AtomicU64::new(0);
+static MESH_BATCH_ITEMS: AtomicU64 = AtomicU64::new(0);
 static MESH_SLOT_REUSED: AtomicU64 = AtomicU64::new(0);
 static MESH_PRUNED: AtomicU64 = AtomicU64::new(0);
 static MESH_INDEXED: AtomicU64 = AtomicU64::new(0);
@@ -277,6 +279,12 @@ pub(crate) fn mesh_pruned_draw() {
         MESH_PRUNED.fetch_add(1, Relaxed);
     }
 }
+pub(crate) fn mesh_batch(items: usize) {
+    if capture_requested() {
+        MESH_BATCHES.fetch_add(1, Relaxed);
+        MESH_BATCH_ITEMS.fetch_add(items as u64, Relaxed);
+    }
+}
 pub(crate) fn mesh_slot_reused() {
     if capture_requested() {
         MESH_SLOT_REUSED.fetch_add(1, Relaxed);
@@ -308,7 +316,7 @@ fn capture() -> Option<&'static Mutex<Capture>> {
                 return None;
             }
         });
-        if writeln!(file, "elapsed_us,window,frame_us,local_used_bytes,local_budget_bytes,shared_used_bytes,fast_draws_total,dropped_draws_total,mesh_scoped_barriers_total,mesh_pruned_draws_total,mesh_indexed_draws_total,mesh_fused_draws_total,native_present_ok_total,generated_present_ok_total,present_nonzero_total,submission_prepare_us,submission_pre_prepare_us,submission_wait_us,present_call_us,framegen_call_us,thin_wait_us,reflex_wait_us,pacer_wait_us,heapfeed_us,pso_wait_us,mesh_indexed_direct_total,mesh_slot_reused_total").and_then(|_| file.flush()).is_err() {
+        if writeln!(file, "elapsed_us,window,frame_us,local_used_bytes,local_budget_bytes,shared_used_bytes,fast_draws_total,dropped_draws_total,mesh_scoped_barriers_total,mesh_pruned_draws_total,mesh_indexed_draws_total,mesh_fused_draws_total,native_present_ok_total,generated_present_ok_total,present_nonzero_total,submission_prepare_us,submission_pre_prepare_us,submission_wait_us,present_call_us,framegen_call_us,thin_wait_us,reflex_wait_us,pacer_wait_us,heapfeed_us,pso_wait_us,mesh_indexed_direct_total,mesh_slot_reused_total,mesh_batches_total,mesh_batch_items_total").and_then(|_| file.flush()).is_err() {
             tracing::warn!(?path, "benchmark CSV header could not be written");
             return None;
         }
@@ -378,7 +386,10 @@ pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u6
         } else {
             write!(c.file, ",,,,,,,,,,")?;
         }
-        writeln!(c.file, ",{direct},{}", MESH_SLOT_REUSED.load(Relaxed))
+        let reused = MESH_SLOT_REUSED.load(Relaxed);
+        let batches = MESH_BATCHES.load(Relaxed);
+        let items = MESH_BATCH_ITEMS.load(Relaxed);
+        writeln!(c.file, ",{direct},{reused},{batches},{items}")
     })();
     if written
         .and_then(|_| if sample { c.file.flush() } else { Ok(()) })

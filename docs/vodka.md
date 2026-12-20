@@ -1310,3 +1310,36 @@ executions per frame and zero pipeline waits. The car scene improved
 by 9.0% on average, but one frame still exceeded 100 ms. The control
 also had more major page faults. These short runs do not establish
 long-session stability or sustained 30 FPS.
+
+### NoMesh ring capacity on 8 GiB GPUs
+
+With slot reuse enabled, `VICTORY_MESH_RING_SLOTS=64` allows a larger
+batch before a ring split. Set it to `32` to prefer the smaller ring.
+Unset or unrecognized values keep automatic sizing. The runtime still
+checks the pool against the memory allowance and tries smaller rings
+if needed. Check the actual `ring` and `pool_mb` in the runtime log
+after loading the world. This setting does not change shader identity.
+
+In the frame CSV, divide the change in `mesh_batch_items_total` by the
+change in `mesh_batches_total` over the same interval to get mean draws
+per nonempty batch. Both counters measure recorded work. GPU completion
+can lag behind recording.
+
+One RX 5700 pair used the same executable, save, cache, scene windows
+and graphics settings as the slot reuse trial. Each slot retained its
+8 MiB output buffer and the same dispatch capacity. The 64-slot run
+came first. The two runs used 524 and 262 MiB of mesh scratch space.
+
+| Scene | Slots | Batches/frame | Draws/batch | FPS | 1% low FPS | P99 ms | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Motel | 32 | 195.99 | 26.04 | 16.70 | 6.49 | 154.14 | 6.15 |
+| Motel | 64 | 117.39 | 43.45 | 17.22 | 8.57 | 113.87 | 6.36 |
+| Parked car | 32 | 211.26 | 24.75 | 18.22 | 12.43 | 65.81 | 6.18 |
+| Parked car | 64 | 138.94 | 37.76 | 18.93 | 13.78 | 59.20 | 6.33 |
+
+The parked-car samples recorded 5,228 and 5,246 mesh draws per frame
+at 32 and 64 slots respectively. Neither recorded pipeline waits.
+The 32-slot sample also had 327 major page faults versus four at 64
+slots. The 3.9% FPS difference needs replication. Automatic sizing
+continues to prefer 32 slots on 8 GiB GPUs until longer streaming tests
+establish the impact of the extra 262 MiB.

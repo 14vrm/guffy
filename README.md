@@ -88,6 +88,11 @@ On these cards with at least 7,936 MiB of reported VRAM, setup prefers
 a [64-slot mesh pool](docs/vodka.md#nomesh-ring-capacity-on-8-gib-gpus).
 Set `VICTORY_MESH_RING_SLOTS=32` after loading the environment for a
 smaller pool. Set `VICTORY_MESH_FILL_BATCH=0` to disable slot reuse.
+
+The RDNA1 NoMesh profile also stabilizes indirect lighting and preserves
+more of its color in dark areas. See [Legacy rendering options](docs/vodka.md#legacy-0810-rendering-options)
+for the individual lighting switches and optional wide dispatch modes.
+
 [Configuration and troubleshooting](docs/GUIDE.md) covers memory settings,
 logs and pipeline preparation.
 

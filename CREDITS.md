@@ -31,6 +31,11 @@ and the upstream notices in the staged third-party directories. The
 ray-query miss path credits cicicitroen/pascal-gtx10. FidelityFX source
 is from AMD GPUOpen under its own MIT license.
 
+[Legacy 0.8.10](https://github.com/cgz12345/vodka-legacy/commit/1302003b44fac401577b1c48031dca028a91a6cf)
+contributed bounded mesh dispatches and ambient filters. Thanks to
+vinsent0loy for the [underwater mask diagnosis](https://github.com/cgz12345/vodka-legacy/issues/178)
+and lucabae for the [frame generation fence wait](https://github.com/cgz12345/vodka-legacy/pull/169).
+
 ## Provenance chain
 
 | Project | Role in this repository | Licence |

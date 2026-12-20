@@ -84,6 +84,15 @@ unchanged. The frame CSV counts reassigned draws in
 `mesh_slot_reused_total`. Multiple reassignments can happen within a
 single batch, so the count does not measure eliminated flushes.
 
+The [bounded dispatch planner](vodka.md#legacy-0810-rendering-options)
+splits eligible single-record indirect work into consecutive ranges. The
+PREP_FAST kernel subtracts the starting group from the indirect count.
+The compute shader receives the same offset for the original group ID.
+Only this map-free path can combine ranges into wider allocations. The
+ordinary group limit still applies to direct draws and mapped dispatches.
+The ambient build compiles separate KEEP and RAISE variants for Wine,
+sharing unaffected passes across lighting settings.
+
 The experimental ordered NoMesh path builds an index buffer in primitive
 order so adjacent triangles can reuse vertices. Wine requires explicit
 selection, batching enabled and legacy compaction disabled. The indexed

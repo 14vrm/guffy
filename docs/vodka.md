@@ -1371,3 +1371,51 @@ misses and 12,004 cumulative misses by the render checkpoint. The
 next launch recorded zero and 39, respectively. At the latter checkpoint
 it loaded 10,336 pipeline blobs and created four without a cached blob.
 Keep the existing cache directory between runs.
+
+### Legacy 0.8.10 rendering options
+
+Based on [cgz12345/vodka-legacy v0.8.10](https://github.com/cgz12345/vodka-legacy/releases/tag/v0.8.10)
+at `1302003b44fac401577b1c48031dca028a91a6cf`. The development tip
+`3d6289895650a88d9d88827d4c1ee025b8b8a058` at review time added
+documentation. Bittersweet uses its own setup and launch workflow.
+
+Setup enables these switches on RDNA1 with NoMesh. For an existing
+environment, set each variable after loading the environment and before
+launch. Set either to `0` to compare against the earlier behavior.
+
+- `VICTORY_AMBIENT_STABLE=1` limits an isolated bright sample and
+  cushions a sudden drop in mean lighting. It checks frame numbers,
+  camera motion and a 100 ms history window. A persistent light can
+  reach full intensity on the next frame.
+- `VICTORY_AMBIENT_TINTED_FILL=1` uses luminance to add missing light
+  while retaining more of the original bounce color.
+
+For missing geometry in large indirect draws, test one of the following
+profiles at a time. Restart between tests. These modes leave the game's
+resolution and texture settings alone.
+
+| Environment setting | Eligible batched work | Preferred output allocation on an 8 GiB RDNA1 GPU |
+| --- | --- | --- |
+| No overrides | One original range | 64 × 8 MiB |
+| `VICTORY_MESH_WIDE=2` | One dispatch covering four ranges | 8 × 32 MiB |
+| `VICTORY_MESH_WIDE=1` | Two dispatches covering four ranges | 16 × 16 MiB |
+| `VICTORY_MESH_INDIRECT_SPLIT=4` | Four original ranges | 64 × 8 MiB |
+| `VICTORY_MESH_HALF_CHUNKS=1` | Up to eight half ranges | 64 × 8 MiB |
+
+`VICTORY_MESH_INDIRECT_SPLIT=2` requests two ordinary ranges.
+Value `0` keeps one range and `1` retains the full diagnostic sweep.
+An explicit output size or group cap prevents wide allocation. Allocation
+can fall back to smaller slots under memory pressure. The compact and
+indexed paths use immediate dispatches for split work. Multi-record draws
+and shaders that cannot safely rebase group IDs retain their original path.
+
+`VICTORY_UNDERWATER_GUARD=1` clears the transmission tile mask and
+bypasses the affected composite to preserve the existing HDR image.
+This workaround can change underwater effects. It defaults on only for
+Wave64-only devices in non-RT miss mode. Set it to `0` to disable it.
+The RX 5700 supports Wave32 and keeps the original passes by default.
+
+Frame generation waits now use a private fence event with a polling
+fallback. This has no effect with frame generation off. Vendor-specific
+Vega, Intel and NVIDIA workarounds and experimental local shadow isolation
+were outside the RX 5700 port.

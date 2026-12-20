@@ -1419,3 +1419,26 @@ Frame generation waits now use a private fence event with a polling
 fallback. This has no effect with frame generation off. Vendor-specific
 Vega, Intel and NVIDIA workarounds and experimental local shadow isolation
 were outside the RX 5700 port.
+
+#### RX 5700 Wayland comparison
+
+One warm run per mode on December 20, 2026 used identical save copies,
+Series S, 1080p output, a 64×36 probe grid and both ambient filters.
+Frame generation, async compute and indexed unpack were off. The motel
+window covers seconds 1 to 7 after the dropped-draw counter first rose.
+The parked-car window covers seconds 20 to 50. Both runs recorded zero
+shader misses at the render checkpoint.
+
+| Mesh pool | Motel FPS | Parked FPS | Parked 1% low | Parked P99 | Peak local usage while parked |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 64 slots, 524 MiB | 17.51 | 18.91 | 12.92 | 62.53 ms | 6.31 GiB |
+| Wide, 257 MiB | 13.75 | 14.37 | 2.16 | 95.02 ms | 6.22 GiB |
+
+The wide run included a 1.93 s stall while parked. The 64-slot run had
+a 2.44 s hitch at scene entry before the sample windows. Neither hitch
+showed a pipeline wait. Parked mesh batches averaged 704 per frame with
+wide dispatch and 137 with 64 slots. Both modes still reported eight
+dropped draws per sampled frame. The comparison changes both coverage
+and pool shape. It cannot isolate their individual costs or establish
+a speedup over the previous runtime. Indoor lighting, underwater effects
+and mission stability still need separate testing.

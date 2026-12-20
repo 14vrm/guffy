@@ -84,7 +84,10 @@ before starting a new game**.
 On RDNA1, setup selects a 64×36 lighting grid and disables asynchronous
 compute. The runtime checks mesh shader support automatically. For RDNA1
 without native mesh shaders, setup also enables [mesh batch slot reuse](docs/vodka.md#reusing-vacant-mesh-slots).
-Set `VICTORY_MESH_FILL_BATCH=0` after loading the environment to disable it.
+On these cards with at least 7,936 MiB of reported VRAM, setup prefers
+a [64-slot mesh pool](docs/vodka.md#nomesh-ring-capacity-on-8-gib-gpus).
+Set `VICTORY_MESH_RING_SLOTS=32` after loading the environment for a
+smaller pool. Set `VICTORY_MESH_FILL_BATCH=0` to disable slot reuse.
 [Configuration and troubleshooting](docs/GUIDE.md) covers memory settings,
 logs and pipeline preparation.
 

@@ -223,6 +223,12 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         put!("VICTORY_ASYNC_COMPUTE", "0");
         put!("VICTORY_AMBIENT_PROBE_GRID", "64");
         put!("VICTORY_MESH_FILL_BATCH", "1");
+        // Navi 10 can report 8176 MiB after firmware reservations. Allow
+        // up to 256 MiB of reserved VRAM on nominal 8 GiB cards. Unknown
+        // and smaller adapters retain automatic sizing.
+        if profile.vram_mb >= 8192 - 256 {
+            put!("VICTORY_MESH_RING_SLOTS", "64");
+        }
     }
 
     if matches!(
@@ -412,6 +418,27 @@ mod tests {
         assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some("1"));
         assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
         assert!(!get("VKD3D_CONFIG").is_some_and(|v| v.contains("no_upload_hvv")));
+    }
+
+    #[test]
+    fn large_mesh_ring_requires_rdna1_and_reported_vram() {
+        for (device, vram, expected) in [
+            (0x731f, 0, None),
+            (0x731f, 6144, None),
+            (0x731f, 7935, None),
+            (0x731f, 7936, Some("64")),
+            (0x731f, 8176, Some("64")),
+            (0x731f, 8192, Some("64")),
+            (0x7480, 8192, None),
+            (0x744c, 24576, None),
+        ] {
+            let plan = plan_for_ids(0x1002, device, vram, Path::new("/tmp/bs"));
+            let slots = plan
+                .env
+                .iter()
+                .find(|(k, _)| k == "VICTORY_MESH_RING_SLOTS");
+            assert_eq!(slots.map(|(_, v)| v.as_str()), expected);
+        }
     }
 
     #[test]

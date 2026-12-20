@@ -1313,6 +1313,11 @@ long-session stability or sustained 30 FPS.
 
 ### NoMesh ring capacity on 8 GiB GPUs
 
+The RDNA1 NoMesh profile sets `VICTORY_MESH_RING_SLOTS=64` when the
+host reports at least 7,936 MiB of VRAM. This allows for 256 MiB of
+reserved memory on an 8 GiB card. The RX 5700 reported 8,176 MiB here.
+Smaller cards and unknown capacities retain automatic sizing.
+
 With slot reuse enabled, `VICTORY_MESH_RING_SLOTS=64` allows a larger
 batch before a ring split. Set it to `32` to prefer the smaller ring.
 Unset or unrecognized values keep automatic sizing. The runtime still
@@ -1340,6 +1345,7 @@ came first. The two runs used 524 and 262 MiB of mesh scratch space.
 The parked-car samples recorded 5,228 and 5,246 mesh draws per frame
 at 32 and 64 slots respectively. Neither recorded pipeline waits.
 The 32-slot sample also had 327 major page faults versus four at 64
-slots. The 3.9% FPS difference needs replication. Automatic sizing
-continues to prefer 32 slots on 8 GiB GPUs until longer streaming tests
-establish the impact of the extra 262 MiB.
+slots. The 3.9% FPS difference needs replication. Longer streaming
+tests are still needed to assess the extra 262 MiB. If memory pressure
+causes stalls, use `VICTORY_MESH_RING_SLOTS=32` to compare the same scene
+without changing resolution, draw capacity per slot or lighting.

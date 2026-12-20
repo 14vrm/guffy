@@ -1122,3 +1122,50 @@ usage. The normal configuration had a 72.93 ms worst frame and 97.4%
 GPU utilization. Both exits logged a suspend timeout. This single pair
 supports keeping fault reporting for diagnosis. It shows no consistent
 gameplay FPS advantage. Neither run reproduced the mission transition.
+
+### RX 5700 shader comparison
+
+These short Series S runs used the same default save, 720p internal
+resolution, 1080p output, grid 64, no frame generation, and deferred
+texture synchronization. The exterior sample covers 80 frames after
+the first ten frames of the scene. Kitchen samples use seconds 72 to
+95 of the frame log, the shared interval available for all four runs.
+
+| Shader pack | Exterior FPS | Kitchen FPS | Kitchen 1% low | Kitchen P99 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Existing pack, run 1 | 12.73 | 16.48 | 10.99 | 88.21 |
+| Existing pack, run 2 | 12.40 | 16.61 | 14.46 | 65.81 |
+| LowSpec four gather shaders | 12.47 | 16.51 | 14.98 | 66.00 |
+| Gather plus composite and tile compute | 12.73 | 16.20 | 8.71 | 97.00 |
+
+All 14 variants from [LowSpec 1.3.0](https://github.com/sazory28/vodka-nomesh-lowspec/commit/7f70ea5c9d32fb05abf90fb1df5ceb73c3862969)
+passed DXIL validation. The two heap sizes were compiled separately.
+Only the million-slot layout ran. The seventh shader changes adaptive
+probe generation and was excluded from these comparisons. The six
+replacements produced six shader cache misses at startup. Neither
+test showed a repeatable advantage over the controls. No pipeline
+waits were recorded in the kitchen samples. The replacements remain
+outside the distribution.
+
+A separate experiment grouped four mesh preparation records per
+dispatch. A Vulkan comparison matched all 1,024 test records, but one
+run crashed after the exterior scene. Another averaged 16.33 FPS over
+30 seconds in the kitchen against 16.62 FPS with scalar preparation.
+The runtime retains scalar preparation.
+
+### Experimental Wine view lifetime check
+
+Set `VICTORY_VIEW_AGE=1` in the launch environment to test the
+[view creation fence check](architecture.md). It defaults to off and
+does not change the pipeline cache identity. The RX 5700 test kept
+`VICTORY_SYNC_TEXTURE_VIEWS=1` enabled in both builds and used the
+existing shader pack. Through the render checkpoint the experimental
+build reported 10,547 shader hits, zero misses and 8,291 cached pipelines.
+
+Over seconds 72 to 102, the control averaged 16.62 FPS with a 13.46 FPS
+1% low. View tracking averaged 16.33 FPS with a 9.48 FPS 1% low. Both
+recorded zero pipeline waits. The exterior measured 12.40 and 12.34 FPS
+respectively. A short run cannot establish whether the extra checks
+prevent mission crashes. No GPU fault appeared in the test log, but
+the title timed out suspending on exit. Test with a backed-up save and
+check that saving and resuming work before relying on this mode.

@@ -1072,3 +1072,26 @@ then repeat with the switch unset. Keep VKD3D-Proton fault reporting enabled
 on both runs and save the runtime log, Proton stderr and kernel messages
 separately for each attempt. One successful transition cannot establish
 that an intermittent device loss is fixed.
+
+### AMD shader settings under Proton
+
+Profiling the pipeline workers on the RX 5700 traced repeated Wine
+environment lookups to the BVH fence check in the instruction translator.
+From `2877bec` onward, each lowering pass reads the BVH fence and integer
+lowering settings once. The AMD defaults, explicit overrides and shader
+cache key inputs are unchanged. Builds using source-based translation
+keys can still require a one-time rebuild after source changes.
+
+A GE-Proton 11-19 replay compared `9d3bd04` and `2877bec` on the same
+two large shaders, in baseline, modified, modified, baseline order.
+
+| Workers | Baseline seconds | Modified seconds |
+| --- | ---: | ---: |
+| One, sum of translation times | 2.87 / 2.80 | 2.35 / 2.32 |
+| Six, wall time for six copies of the pair | 8.85 / 9.76 | 4.51 / 4.51 |
+
+Every worker produced identical DXIL in all four trials. A separate
+native Linux comparison matched seven larger shader outputs across
+builds, with inconsistent timing under concurrent load. The six-worker
+test repeats the same inputs to measure contention. Its 51.5% reduction
+in elapsed time does not predict full startup time or gameplay FPS.

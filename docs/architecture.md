@@ -71,6 +71,14 @@ suffix. If neither alone fits, a freed range ending at the suffix can
 extend into it. Any placement touching retired memory still requires
 a GPU clear. A caller without a clear source can only use fresh memory.
 
+With `VICTORY_VIEW_AGE=1`, each hosted texture tracks the first creation
+of each resolved shader view. A recording thread previews new views in
+a private CPU descriptor heap outside the texture registry lock. Before
+publishing a slot, the registry checks the current resource and mip range
+against the completed submission number. Unknown or busy entries stay
+in the existing hold queue for retry. The history dies with the resource.
+This check operates independently of the optional deferred update drain.
+
 ## Storage and build inputs
 
 | Data | Owner and lifetime |

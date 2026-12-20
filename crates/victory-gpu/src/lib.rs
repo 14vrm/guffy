@@ -145,6 +145,7 @@ pub mod texevents;
 mod texlevels;
 mod texture;
 mod titleviews;
+mod view_age;
 #[cfg(feature = "diagnostics")]
 pub use stall::ticks;
 pub mod streamed;

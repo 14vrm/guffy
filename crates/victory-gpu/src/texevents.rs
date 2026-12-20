@@ -488,6 +488,7 @@ pub(crate) struct Hosted {
     /// not drained yet): a list of a submission before it may run before
     /// the copy ([`hold`]).
     sent: AtomicU64,
+    pub(crate) views: Option<Box<crate::view_age::ViewAges>>,
     /// Copies into it queued and not drained yet.
     queued: std::sync::atomic::AtomicU32,
     /// Its entry left the registry (released, or replaced by a later event
@@ -758,6 +759,7 @@ impl Hosted {
             ready: AtomicBool::new(false),
             unlanded: AtomicBool::new(false),
             sent: AtomicU64::new(0),
+            views: watch_views().then(Box::default),
             queued: Default::default(),
             left: AtomicBool::new(false),
             entries: Default::default(),
@@ -819,6 +821,7 @@ impl Hosted {
             ready: AtomicBool::new(false),
             unlanded: AtomicBool::new(false),
             sent: AtomicU64::new(0),
+            views: watch_views().then(Box::default),
             queued: Default::default(),
             left: AtomicBool::new(false),
             entries: Default::default(),
@@ -1020,7 +1023,12 @@ impl Hosted {
     /// order).
     fn copied_before_any_reader(&self) -> bool {
         let sent = self.sent.load(Relaxed);
-        sent != 0 && crate::host::finished() + 1 >= sent
+        if sent == 0 {
+            return false;
+        }
+        let finished = crate::host::finished();
+        finished.saturating_add(1) >= sent
+            && self.views.as_ref().is_none_or(|v| v.drained(finished))
     }
 }
 
@@ -2988,6 +2996,11 @@ fn exposure(new: &Hosted) -> Option<bool> {
     (!new.copied_before_any_reader()).then(|| crate::host::finished() >= crate::host::started())
 }
 
+fn watch_views() -> bool {
+    static WATCH: OnceLock<bool> = OnceLock::new();
+    *WATCH.get_or_init(|| std::env::var("VICTORY_VIEW_AGE").as_deref() == Ok("1"))
+}
+
 /// Counts a write that came while a list could run before the copy (a
 /// making or a hold begun), apart when nothing ran.
 fn exposed(class: usize, early: Option<bool>) {
@@ -3157,6 +3170,16 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, reason: HoldFor) -> Hold 
     }
     let address = address(desc);
     let new_key = crate::resource::placed_desc_key(resource);
+    // Device calls must happen outside the registry. Recheck the exact
+    // resource and clamped mip words under the lock before publication.
+    if watch_views()
+        && let Ok((hosted, words)) = with_registry(|r| find(r, view)).texture
+    {
+        if hosted.unlanded() {
+            crate::mips::needed(&hosted);
+        }
+        crate::descriptor::host::preview_view(&hosted, &words);
+    }
     let Some((texture, found)) = with_registry(|r| {
         // What the slot is made of if it is made: read under the lock the
         // decision is taken under.
@@ -3290,13 +3313,18 @@ pub(crate) fn hold(handle: u64, key: u64, view: &View, reason: HoldFor) -> Hold 
         #[cfg(not(feature = "diagnostics"))]
         let diag = ();
         // Held on what it shows (below), or made of `texture` and noted so.
-        let early = if class == SHOWED_SAME {
+        let young = matches!(&texture.texture, Ok((hosted, words))
+            if hosted.views.as_ref().is_some_and(|v| !v.ready(words, crate::host::finished())));
+        let early = if young {
+            Some(crate::host::finished() >= crate::host::started())
+        } else if class == SHOWED_SAME {
             None
         } else {
             exposure(&new)
         };
-        let keep =
-            early.is_some() && matches!(class, SHOWED_IN_PLACE | SHOWED_MOVED | SHOWED_NOTHING);
+        let keep = young
+            || (early.is_some()
+                && matches!(class, SHOWED_IN_PLACE | SHOWED_MOVED | SHOWED_NOTHING));
         if !keep {
             r.show(handle, view, &texture, position);
         }

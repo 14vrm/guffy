@@ -5470,6 +5470,54 @@ fn write_batch_srv(
     Some(cached.shape)
 }
 
+fn event_srv(
+    texture: &ID3D12Resource,
+    words: &[u32; 10],
+) -> Option<D3D12_SHADER_RESOURCE_VIEW_DESC> {
+    let mut desc = srv_desc(words);
+    // SAFETY: the hosted texture stays live through descriptor construction.
+    let shape = unsafe { texture.GetDesc() };
+    if !fits(&shape, Some(&mut desc.Format), false, &[])
+        || !in_texture_desc(&shape, &view_words(&desc), 4, false)
+    {
+        return None;
+    }
+    Some(desc)
+}
+
+pub(crate) fn preview_view(hosted: &crate::texevents::Hosted, words: &[u32; 10]) {
+    let Some(views) = &hosted.views else { return };
+    if views.stamp(words).is_some() {
+        return;
+    }
+    let Some(texture) = hosted.made() else {
+        if hosted.unmade() {
+            views.record(*words, 0);
+        }
+        return;
+    };
+    let Some(desc) = event_srv(texture, words) else {
+        views.record(*words, 0);
+        return;
+    };
+    let Some(host) = host() else { return };
+    thread_local! {
+        static SLOT: std::cell::Cell<Option<ViewShadow>> = const { std::cell::Cell::new(None) };
+    }
+    SLOT.with(|slot| {
+        let Some(heap) = slot.take().or_else(|| srv_scratch(&host.device)) else {
+            return;
+        };
+        // SAFETY: the scratch heap is CPU-only and exclusive even on reentry.
+        unsafe {
+            host.device
+                .CreateShaderResourceView(texture, Some(&desc), heap.at(0))
+        };
+        views.record(*words, crate::host::started());
+        slot.set(Some(heap));
+    });
+}
+
 /// [`make_event`] of what the registry had for the view when it was read
 /// (`crate::texevents` `lookup`; a title slot's making: what
 /// `crate::texevents::hold` judged).
@@ -5517,16 +5565,11 @@ fn make_event_found(
         crate::residency::settle(texture);
     };
     let create = |cpu| {
-        let mut desc = srv_desc(&words);
-        // SAFETY: the hosted texture stays live through descriptor construction.
-        let shape = unsafe { texture.GetDesc() };
-        if !fits(&shape, Some(&mut desc.Format), false, &[])
-            || !in_texture_desc(&shape, &view_words(&desc), 4, false)
-        {
+        let Some(desc) = event_srv(texture, &words) else {
             #[cfg(feature = "diagnostics")]
             crate::nullviews::made(crate::nullviews::REFUSED);
             return None;
-        }
+        };
         prepare();
         // SAFETY: a live texture and a slot of our heap.
         unsafe {
@@ -5563,6 +5606,9 @@ fn make_event_found(
     } else {
         create(at)?
     };
+    if let Some(views) = &hosted.views {
+        views.record(words, crate::host::started());
+    }
     crate::shows::wrote(at, Some(texture), "as a view of a placed texture");
     Some((Some(texture.clone()), hosted, shape))
 }

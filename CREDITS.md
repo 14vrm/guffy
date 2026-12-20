@@ -6,6 +6,11 @@ Third-party components retain their own notices and licenses.
 
 ## Vodka runtime
 
+The experimental texture view checks adapt the view lifetime work from
+[Vodka PR 2424](https://github.com/skuza-oss/vodka/pull/2424) as integrated in
+[0.8.1](https://github.com/skuza-oss/vodka/commit/da4549a766325faecbd58d7c0b830b1614d2b44b).
+Bittersweet uses its own descriptor scratch storage and hold queue.
+
 The experimental NoMesh pixel read filter takes its approach from
 [PengVIn](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b)
 0.3.0, GPL-3.0-or-later, commit `9293224623de3e6800214d2cdaad20cc475cdb5d`.

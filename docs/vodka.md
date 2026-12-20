@@ -1272,3 +1272,41 @@ sample recorded 529 major page faults against four in the control.
 The 1% low needs repeated measurements before drawing conclusions.
 Keep the default unpack path. These samples do not establish cutscene
 stability or resolve the longer pauses reported during play.
+
+### Reusing vacant mesh slots
+
+The RDNA1 NoMesh setup profile enables `VICTORY_MESH_FILL_BATCH=1`.
+Other profiles keep the existing behavior. Set the variable to `0`
+after loading the environment to restore the original flush policy.
+The runtime can use a spare slot in a partially filled batch when
+concurrent recording causes a collision. The 32-slot pool on the RX 5700
+still occupied 262 MiB. This setting is independent of ordered indexing
+and the F10 recording preference.
+
+A profiling run with the original policy recorded 10.84 ms of mesh
+rasterization, 8.95 ms of mesh compute and 1.30 ms of mesh preparation
+per frame across 318 parked-car frames. Four complete GPU reports
+covered those frames. The comparisons below omit GPU timestamps.
+
+The same build of `1f3dab2` ran on native Wayland with Series S,
+1280×720 upscaled to 1920×1080, grid 64, no frame generation, async
+compute off and ordered indexing off. Each run used a copy of the
+same save. The motel and parked-car intervals use the timing method
+above. All sampled windows measured 1920×1080.
+
+| Scene | Slot reuse | FPS | 1% low FPS | P99 ms | Worst ms | Peak local GiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Motel | Off | 15.36 | 7.93 | 126.05 | 126.05 | 6.02 |
+| Motel | On, first run | 17.01 | 8.89 | 110.99 | 114.00 | 6.09 |
+| Motel | On, repeat | 16.55 | 8.00 | 125.01 | 125.01 | 6.19 |
+| Parked car | Off | 16.85 | 11.85 | 71.29 | 93.71 | 6.12 |
+| Parked car | On, repeat | 18.37 | 13.32 | 59.00 | 102.87 | 6.18 |
+
+The first optimized run spawned on the walkway, so its 18.66 FPS
+walkway sample has no matching control. The matched car runs reported
+median draw counts of 6,204 and 6,228 per frame. Slot reuse reassigned
+1,409 draws per frame. Both runs reported eight dropped indirect
+executions per frame and zero pipeline waits. The car scene improved
+by 9.0% on average, but one frame still exceeded 100 ms. The control
+also had more major page faults. These short runs do not establish
+long-session stability or sustained 30 FPS.

@@ -222,6 +222,7 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         put!("VICTORY_LAZY_COMPUTE", "0");
         put!("VICTORY_ASYNC_COMPUTE", "0");
         put!("VICTORY_AMBIENT_PROBE_GRID", "64");
+        put!("VICTORY_MESH_FILL_BATCH", "1");
     }
 
     if matches!(
@@ -432,6 +433,7 @@ mod tests {
                 "VICTORY_LOOP_EXIT",
                 "VICTORY_JOIN_EDGES",
                 "VICTORY_LAZY_PIPELINES",
+                "VICTORY_MESH_FILL_BATCH",
             ] {
                 assert_eq!(get(key), (device == 0x731f).then_some("1"));
             }

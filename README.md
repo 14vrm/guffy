@@ -82,7 +82,9 @@ cache between launches. If a save appears missing, **check the data path
 before starting a new game**.
 
 On RDNA1, setup selects a 64×36 lighting grid and disables asynchronous
-compute. The runtime checks mesh shader support automatically.
+compute. The runtime checks mesh shader support automatically. For RDNA1
+without native mesh shaders, setup also enables [mesh batch slot reuse](docs/vodka.md#reusing-vacant-mesh-slots).
+Set `VICTORY_MESH_FILL_BATCH=0` after loading the environment to disable it.
 [Configuration and troubleshooting](docs/GUIDE.md) covers memory settings,
 logs and pipeline preparation.
 

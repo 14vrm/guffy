@@ -1095,3 +1095,30 @@ native Linux comparison matched seven larger shader outputs across
 builds, with inconsistent timing under concurrent load. The six-worker
 test repeats the same inputs to measure contention. Its 51.5% reduction
 in elapsed time does not predict full startup time or gameplay FPS.
+
+#### Warm startup and VKD3D-Proton fault reporting
+
+Two RX 5700 runs of `2877bec` used copies of the same save, GE-Proton
+11-19, Series S, grid 64, 1280×720 upscaled to 1920×1080 and
+`VICTORY_SYNC_TEXTURE_VIEWS=1`. Frame generation and async compute were
+off. The only requested VKD3D configuration change was the `fault` flag.
+Each configuration selected a distinct pipeline blob directory. Both
+directories had previously compiled entries, with different coverage.
+
+| VKD3D_CONFIG | Start to startup checkpoint | Render preparation wait | Shader hits / misses | Exterior FPS | Kitchen FPS | Kitchen 1% low |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `no_upload_hvv,fault` | 81.18 s | 45.72 s | 10,507 / 0 | 12.58 | 16.87 | 13.80 |
+| `no_upload_hvv` | 11.31 s | 4.23 s | 10,511 / 40 | 12.73 | 16.71 | 14.77 |
+
+Startup timing begins at the first runtime log entry. The game reports
+the render preparation wait separately. Shader counts are cumulative
+through render preparation. In a seven-second sample during the slower
+startup, 13,272 of 13,838 pipeline worker samples were in RADV despite
+the shader cache hits. Cache hits alone cannot establish startup speed.
+
+The exterior samples cover 80 frame intervals each. The kitchen samples
+cover 30 seconds each, with no pipeline waits and 6.33 GiB peak device
+usage. The normal configuration had a 72.93 ms worst frame and 97.4%
+GPU utilization. Both exits logged a suspend timeout. This single pair
+supports keeping fault reporting for diagnosis. It shows no consistent
+gameplay FPS advantage. Neither run reproduced the mission transition.

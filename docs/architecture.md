@@ -66,6 +66,17 @@ history across that split because the queued stages must pass
 reset clears it. An unknown buffer or a ninth distinct buffer triggers a
 global barrier. No pointer from the history is dereferenced.
 
+Concurrent command lists advance one shared slot counter. A list can
+receive the same slot twice before its deferred batch fills. With
+`VICTORY_MESH_FILL_BATCH=1`, the recorder first checks for a vacant
+slot in that batch's allocated ring. It chooses the slot before binding
+any buffer address. The normal transition masks track the final choice.
+A full ring or the configured batch limit still forces a flush. Draw
+order, resource sizes, synchronization rules and shader identity stay
+unchanged. The frame CSV counts reassigned draws in
+`mesh_slot_reused_total`. Multiple reassignments can happen within a
+single batch, so the count does not measure eliminated flushes.
+
 The experimental ordered NoMesh path builds an index buffer in primitive
 order so adjacent triangles can reuse vertices. Wine requires explicit
 selection, batching enabled and legacy compaction disabled. The indexed

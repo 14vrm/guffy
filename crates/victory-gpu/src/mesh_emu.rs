@@ -599,6 +599,16 @@ fn root_delta_enabled_for(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
+pub(crate) fn spare_batch_slot(occupied: u64) -> Option<usize> {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    let enabled = ENABLED
+        .get_or_init(|| std::env::var_os("VICTORY_MESH_FILL_BATCH").is_some_and(|v| v == "1"));
+    if !enabled {
+        return None;
+    }
+    record::vacant_slot(occupied, buffers()?.slot_count())
+}
+
 pub(crate) fn batch_limit() -> usize {
     static LIMIT: OnceLock<usize> = OnceLock::new();
     *LIMIT.get_or_init(|| {

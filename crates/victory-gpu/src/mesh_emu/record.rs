@@ -123,6 +123,31 @@ impl ArgsHistory {
     }
 }
 
+/// Prefer a free slot in the active ring. Smaller pools leave high bits
+/// clear, so a zero bit alone does not prove the slot exists.
+pub(crate) fn vacant_slot(occupied: u64, slots: usize) -> Option<usize> {
+    let slot = occupied.trailing_ones() as usize;
+    (slot < slots).then_some(slot)
+}
+
+#[test]
+fn vacancy_stays_inside_allocated_ring() {
+    for slots in [8, 16, 32, 64] {
+        let full = u64::MAX >> (64 - slots);
+        assert_eq!(vacant_slot(full, slots), None);
+        for index in 0..slots {
+            let occupied = full ^ (1u64 << index);
+            assert_eq!(vacant_slot(occupied, slots), Some(index));
+        }
+        let mut occupied = 0;
+        while let Some(i) = vacant_slot(occupied, slots) {
+            assert_eq!(occupied & (1 << i), 0);
+            occupied |= 1 << i;
+        }
+        assert_eq!(occupied, full);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

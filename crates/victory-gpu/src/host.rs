@@ -17263,11 +17263,20 @@ impl HostList {
     /// [`HostList::flush_mesh_emu`]. Automatically flushes first if the slot
     /// would collide or the batch reached `RING` items.
     pub(crate) fn mesh_emu_push(&self, mut item: crate::mesh_emu::PendingMeshDraw) {
-        let bit = 1u64 << item.slot_index;
         let mut d = self.deferred();
-        if (d.mesh_emu_batch_mask & bit) != 0
-            || d.mesh_emu_batch.len() >= crate::mesh_emu::batch_limit()
+        let full = d.mesh_emu_batch.len() >= crate::mesh_emu::batch_limit();
+        // Other recording threads advance the shared ring. A collision here
+        // can precede exhaustion. No slot address has been bound yet, and
+        // flush_batch tracks transitions using the final slot index.
+        if !full
+            && d.mesh_emu_batch_mask & (1u64 << item.slot_index) != 0
+            && let Some(slot) = crate::mesh_emu::spare_batch_slot(d.mesh_emu_batch_mask)
         {
+            item.slot_index = slot;
+            crate::benchmark::mesh_slot_reused();
+        }
+        let bit = 1u64 << item.slot_index;
+        if full || d.mesh_emu_batch_mask & bit != 0 {
             let mut items = std::mem::take(&mut d.mesh_emu_batch);
             let mut tail = std::mem::take(&mut d.mesh_emu_om_tail);
             d.mesh_emu_batch_mask = 0;

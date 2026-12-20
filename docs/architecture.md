@@ -75,6 +75,15 @@ require the argument preparation pipeline for indirect draws. If that
 pipeline cannot be created, neither consumer is enabled. Each batch
 still checks the index buffer capacity before selecting the indexed path.
 
+Ordered indexing keeps three indices per primitive, including three
+zeroes for culled triangles. For direct work the CPU knows the exact
+index count and calls `DrawIndexedInstanced` without writing or reading
+an indirect draw header. Indirect work still uses the GPU count.
+The frame log includes direct ordered draws in both
+`mesh_indexed_direct_total` and the aggregate `mesh_indexed_draws_total`.
+Legacy compaction emits a variable number of indices and always needs
+the GPU count.
+
 The copy heap allocator tracks freed ranges separately from its unused
 suffix. If neither alone fits, a freed range ending at the suffix can
 extend into it. Any placement touching retired memory still requires

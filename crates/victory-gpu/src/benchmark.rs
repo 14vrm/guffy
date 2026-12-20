@@ -104,6 +104,7 @@ static DROPPED: AtomicU64 = AtomicU64::new(0);
 static MESH_SCOPED: AtomicU64 = AtomicU64::new(0);
 static MESH_PRUNED: AtomicU64 = AtomicU64::new(0);
 static MESH_INDEXED: AtomicU64 = AtomicU64::new(0);
+static MESH_INDEXED_DIRECT: AtomicU64 = AtomicU64::new(0);
 static MESH_FUSED: AtomicU64 = AtomicU64::new(0);
 const CPU_NAMES: [&str; 12] = [
     "submission",
@@ -275,9 +276,14 @@ pub(crate) fn mesh_pruned_draw() {
         MESH_PRUNED.fetch_add(1, Relaxed);
     }
 }
-pub(crate) fn mesh_indexed_draw() {
+pub(crate) fn mesh_indexed_draw(direct: bool) {
     if capture_requested() {
-        MESH_INDEXED.fetch_add(1, Relaxed);
+        let counter = if direct {
+            &MESH_INDEXED_DIRECT
+        } else {
+            &MESH_INDEXED
+        };
+        counter.fetch_add(1, Relaxed);
     }
 }
 pub(crate) fn mesh_fused_draw() {
@@ -296,7 +302,7 @@ fn capture() -> Option<&'static Mutex<Capture>> {
                 return None;
             }
         });
-        if writeln!(file, "elapsed_us,window,frame_us,local_used_bytes,local_budget_bytes,shared_used_bytes,fast_draws_total,dropped_draws_total,mesh_scoped_barriers_total,mesh_pruned_draws_total,mesh_indexed_draws_total,mesh_fused_draws_total,native_present_ok_total,generated_present_ok_total,present_nonzero_total,submission_prepare_us,submission_pre_prepare_us,submission_wait_us,present_call_us,framegen_call_us,thin_wait_us,reflex_wait_us,pacer_wait_us,heapfeed_us,pso_wait_us").and_then(|_| file.flush()).is_err() {
+        if writeln!(file, "elapsed_us,window,frame_us,local_used_bytes,local_budget_bytes,shared_used_bytes,fast_draws_total,dropped_draws_total,mesh_scoped_barriers_total,mesh_pruned_draws_total,mesh_indexed_draws_total,mesh_fused_draws_total,native_present_ok_total,generated_present_ok_total,present_nonzero_total,submission_prepare_us,submission_pre_prepare_us,submission_wait_us,present_call_us,framegen_call_us,thin_wait_us,reflex_wait_us,pacer_wait_us,heapfeed_us,pso_wait_us,mesh_indexed_direct_total").and_then(|_| file.flush()).is_err() {
             tracing::warn!(?path, "benchmark CSV header could not be written");
             return None;
         }
@@ -328,7 +334,8 @@ pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u6
     let dropped = DROPPED.load(Relaxed);
     let scoped = MESH_SCOPED.load(Relaxed);
     let pruned = MESH_PRUNED.load(Relaxed);
-    let indexed = MESH_INDEXED.load(Relaxed);
+    let direct = MESH_INDEXED_DIRECT.load(Relaxed);
+    let indexed = MESH_INDEXED.load(Relaxed) + direct;
     let fused = MESH_FUSED.load(Relaxed);
     let native = NATIVE_PRESENT.load(Relaxed);
     let generated = GENERATED_PRESENT.load(Relaxed);
@@ -365,7 +372,7 @@ pub(crate) fn record(window: usize, now: Instant, interval: Duration, hitch: [u6
         } else {
             write!(c.file, ",,,,,,,,,,")?;
         }
-        writeln!(c.file)
+        writeln!(c.file, ",{direct}")
     })();
     if written
         .and_then(|_| if sample { c.file.flush() } else { Ok(()) })

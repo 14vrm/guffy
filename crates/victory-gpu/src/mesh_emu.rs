@@ -1403,7 +1403,7 @@ pub(crate) fn flush_batch(
             if indexed_draw(item) {
                 if ordered(item) {
                     record_stat(&STAT_INDEXED_UNPACK, 1);
-                    crate::benchmark::mesh_indexed_draw();
+                    crate::benchmark::mesh_indexed_draw(item.direct_groups != 0);
                 }
                 note_dred(list, || {
                     format!(
@@ -1422,6 +1422,10 @@ pub(crate) fn flush_batch(
                 l.IASetIndexBuffer(Some(&ibv));
                 if item.fused_index_param.is_some() {
                     crate::benchmark::mesh_fused_draw();
+                }
+                // Ordered draws keep a degenerate triangle for each culled primitive.
+                // compact_fits bounded this count before the batch was submitted.
+                if ordered(item) && item.direct_groups != 0 {
                     l.DrawIndexedInstanced(
                         item.direct_groups * item.max_primitives * 3,
                         1,
@@ -1879,14 +1883,8 @@ void main(uint3 gtid : SV_DispatchThreadID) {
     uint total_prims = direct_prims != 0u ? direct_prims : out_comp.Load(20);
     uint limit = (max_compact_indices / 3u) * 3u;
     uint tri = gtid.x;
-    if (tri == 0u) {
-        uint count = min(total_prims * 3u, limit);
-        if (direct_prims != 0u) {
-            out_comp.Store4(0, uint4(count, 1u, 0u, 0u));
-            out_comp.Store3(16, uint3(0u, total_prims, 0u));
-        } else {
-            out_comp.Store(0, count);
-        }
+    if (direct_prims == 0u && tri == 0u) {
+        out_comp.Store(0, min(total_prims * 3u, limit));
     }
     if (tri >= total_prims || tri >= limit / 3u) return;
     uint g = tri / max_primitives;
@@ -3459,7 +3457,7 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                         Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R32_UINT,
                     };
                     list.IASetIndexBuffer(Some(&ibv));
-                    if direct && inline_indices {
+                    if direct && indexed {
                         list.DrawIndexedInstanced(groups * emu.max_primitives * 3, 1, 0, 0, 0);
                     } else {
                         list.ExecuteIndirect(&bufs.draw_indexed_sig, 1, &slot.compact, 0, None, 0);
@@ -3630,7 +3628,7 @@ void main(uint3 group : SV_GroupID, uint3 lane : SV_GroupThreadID) {
                 2
             };
             if indexed {
-                if i % 4 != 0 || !inline_indices {
+                if i % 4 != 0 {
                     assert_eq!(&result[..6], &[groups * 64 * 3, 1, 0, 0, 0, groups * 64]);
                 }
                 for g in 0..groups {

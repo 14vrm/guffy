@@ -52,6 +52,13 @@ The same output plan controls compute pruning when requested. Buffer
 offsets, signature rows and interpolation stay fixed. The filter switch
 participates in the shader cache key.
 
+The split NoMesh pipeline uses unpromoted resource bindings. The
+optional pruned compute variant must disable binding promotion during
+translation too. It has a separate cache key that includes the mesh
+layout and linked pixel shader. The runtime still checks the resource
+interface, output layout and DXIL before creating the replacement
+pipeline. Any failure leaves the original compute shader in place.
+
 The log entry `automatic GPU compatibility profile` reports these decisions.
 For diagnostics, `VICTORY_MESH_EMULATION=1` forces emulation even on a
 capable device. Leave it unset for automatic detection. The shader cache

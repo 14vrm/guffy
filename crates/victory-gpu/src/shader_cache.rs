@@ -772,13 +772,16 @@ pub(crate) fn mesh_output_pruned_shader(
     ps: Option<&[u8]>,
 ) -> Result<HostShader, String> {
     let translate = |c: &[u8]| {
-        victory_shader::emit::translate_mesh_output_pruned(c, emu, ps).map_err(|e| e.to_string())
+        // The split mesh pipeline rejects promoted bindings and retries with
+        // LeanStages::All. Use that same layout for its compute replacement.
+        emit::with_promote_cbvs_disabled(|| emit::translate_mesh_output_pruned(c, emu, ps))
+            .map_err(|e| e.to_string())
     };
     if CACHE.disk.get().is_none() {
         return translate(container);
     }
     let scope = mesh_vertex_scope(&victory_shader::emit::rules_for(container), emu, ps);
-    translation_scoped(container, "mesh-output-pruned.dxil", &scope, translate)
+    translation_scoped(container, "mesh-output-pruned-lean.dxil", &scope, translate)
 }
 
 pub(crate) fn mesh_fused_index_shader(

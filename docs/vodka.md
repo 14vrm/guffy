@@ -105,6 +105,19 @@ measures seconds 60 through 90.
 python3 tasks/frame_stats.py /tmp/frames.csv 60 90
 ```
 
+For a GPU timing capture, set `VICTORY_CARD_TIMES=1` alongside the
+benchmark CSV setting. Pass the matching phases file from the same run.
+
+```bash
+python3 tasks/frame_stats.py /tmp/frames.csv 60 90 --phases /tmp/frames.phases.csv
+```
+
+The GPU summary includes only reports with both timestamp boundaries
+inside the scene. Each mean is weighted by the frames reporting that
+phase, with its coverage shown alongside it. Some phases are nested, so
+adding them can double-count time. Compare runs with the same profiling
+options. GPU timestamps add overhead.
+
 ### Diagnostic run on 18 December 2026
 
 The intermediate `c0ba125` build used one pipeline worker, 2048 MiB texture

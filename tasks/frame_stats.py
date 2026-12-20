@@ -1,6 +1,7 @@
 """Summarize an explicitly selected scene from VICTORY_BENCH_CSV."""
 import argparse
 import csv
+import itertools
 import json
 import math
 import statistics
@@ -48,7 +49,7 @@ def summarize(rows, start, end):
                   p99_ms=times[math.ceil(n * .99) - 1],
                   worst_ms=times[-1])
     for key in ("submission_prepare_us", "submission_wait_us", "pso_wait_us",
-                "present_call_us", "pacer_wait_us"):
+                "present_call_us", "pacer_wait_us", "heapfeed_us"):
         values = [int(r[key]) for r in samples if r.get(key) not in (None, "")]
         if values:
             result[key[:-3] + "_mean_ms"] = statistics.mean(values) / 1000
@@ -71,10 +72,53 @@ def summarize(rows, start, end):
     return {k: round(v, 4) for k, v in result.items()}
 
 
+def summarize_phases(rows, start, end):
+    """Weight per-frame GPU timings by the frames in each complete report."""
+    if not 0 <= start < end:
+        raise ValueError("expected 0 <= start < end in seconds")
+    previous = None
+    totals = {}
+    reports = frames = 0
+    for elapsed, group in itertools.groupby(rows, lambda r: int(r["elapsed_us"])):
+        if elapsed > end * 1_000_000:
+            break
+        if previous is not None and elapsed <= previous:
+            raise ValueError("expected increasing GPU report timestamps")
+        begin, previous = previous, elapsed
+        # The first interval has no known start. Exclude partial intervals.
+        if begin is None or begin < start * 1_000_000:
+            continue
+        seen = set()
+        count = None
+        for row in group:
+            name = row["phase"]
+            n = int(row["frames"])
+            ms = float(row["ms_per_frame"])
+            if n <= 0 or count not in (None, n) or name in seen or not math.isfinite(ms) or ms < 0:
+                raise ValueError(f"invalid GPU phase report at {elapsed} us")
+            count = n
+            seen.add(name)
+            weighted, samples = totals.get(name, (0, 0))
+            totals[name] = weighted + ms * n, samples + n
+        reports += 1
+        frames += count
+    if not reports:
+        raise ValueError("no complete GPU reporting intervals in scene")
+    # Phases can be absent from a report. Never treat missing data as zero.
+    timings = {name: dict(mean_ms=round(weighted / samples, 4), frames=samples)
+               for name, (weighted, samples) in totals.items()}
+    return dict(reports=reports, frames=frames, phases=timings)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("csv", type=argparse.FileType("r"))
     parser.add_argument("start", type=float, help="scene start in elapsed seconds")
     parser.add_argument("end", type=float, help="scene end in elapsed seconds")
+    parser.add_argument("--phases", type=argparse.FileType("r"),
+                        help="matching VICTORY_CARD_TIMES phases CSV")
     args = parser.parse_args()
-    print(json.dumps(summarize(csv.DictReader(args.csv), args.start, args.end), indent=2))
+    result = summarize(csv.DictReader(args.csv), args.start, args.end)
+    if args.phases:
+        result["gpu"] = summarize_phases(csv.DictReader(args.phases), args.start, args.end)
+    print(json.dumps(result, indent=2))

@@ -1,6 +1,6 @@
 import unittest
 
-from tasks.frame_stats import summarize
+from tasks.frame_stats import summarize, summarize_phases
 
 
 def frames():
@@ -37,6 +37,15 @@ class FrameStats(unittest.TestCase):
         self.assertEqual(result["worst_ms"], 2000)
         self.assertNotIn("pso_samples", summarize(frames(), 0, 10))
 
+    def test_sparse_heapfeed_timings(self):
+        rows = list(frames())
+        rows[0]["heapfeed_us"] = 50000
+        rows[1]["heapfeed_us"] = 300
+        rows[2]["heapfeed_us"] = ""
+        rows[3]["heapfeed_us"] = 700
+        self.assertEqual(summarize(rows, 0, 10)["heapfeed_mean_ms"], 0.5)
+        self.assertNotIn("heapfeed_mean_ms", summarize(frames(), 0, 10))
+
     def test_bounds(self):
         self.assertEqual(summarize(frames(), 1, 2)["frames"], 100)
         with self.assertRaises(ValueError):
@@ -49,3 +58,28 @@ class FrameStats(unittest.TestCase):
             rows[4][key] += 1
             with self.assertRaises(ValueError):
                 summarize(rows, 0, 10)
+
+
+class PhaseStats(unittest.TestCase):
+    @staticmethod
+    def row(second, n, ms, phase="copy"):
+        return dict(elapsed_us=second * 1000000, frames=n, phase=phase, ms_per_frame=ms)
+
+    def test_only_full_reports_weighted_by_frames(self):
+        rows = [self.row(1, 100, 99), self.row(3, 100, 99),
+                self.row(4, 10, 2), self.row(4, 10, 7, "mesh"),
+                self.row(5, 30, 4), self.row(6, 100, 99)]
+        result = summarize_phases(rows, 2, 5)
+        self.assertEqual(result["reports"], 2)
+        self.assertEqual(result["frames"], 40)
+        self.assertEqual(result["phases"]["copy"], dict(mean_ms=3.5, frames=40))
+        self.assertEqual(result["phases"]["mesh"], dict(mean_ms=7, frames=10))
+
+    def test_rejects_incomplete_or_inconsistent_reports(self):
+        first = self.row(1, 10, 2)
+        second = self.row(2, 10, 3)
+        for rows in ([first], [first, second, second], [second, first],
+                     [first, second, self.row(2, 3, 1, "mesh")],
+                     [first, self.row(2, 0, 1)], [first, self.row(2, 1, "nan")]):
+            with self.assertRaises(ValueError):
+                summarize_phases(rows, 0, 3)

@@ -1216,3 +1216,28 @@ the game image. There was no corresponding kernel GPU fault. The
 1 MiB control reached 12.84 FPS outside and completed the 30-second
 kitchen sample at 16.60 FPS. This pair does not establish the cause
 of the crash. Keep the 1 MiB budget and 2,048-byte gap.
+
+### Monitoring stalls on native Wayland
+
+With a benchmark CSV enabled, sample file progress and system pressure
+without querying an X11 window. Supply the game PID and the busy counter
+for the active GPU.
+
+```bash
+python3 tasks/stall_watch.py --pid "$pid" --frames /tmp/frames.csv \
+  --gpu /sys/class/drm/card1/device/gpu_busy_percent > /tmp/activity.jsonl
+```
+
+The benchmark writer flushes at least once per second while presenting.
+After three seconds without file growth, the monitor also samples thread
+wait channels. Loading, pausing and losing focus can produce gaps too.
+Use the frame CSV to measure actual intervals and correlate them with
+the runtime log.
+
+Two RX 5700 sessions using GE-Proton 11-19 with `PROTON_USE_WAYLAND=1`
+exited normally after approximately 99 and 212 minutes. Excluding the
+first 180 seconds of each run, 27 frame intervals lasted at least a
+second. Nine included pipeline waits. The 13.67-second interval recorded
+no pipeline wait and only 1.2 ms of submission preparation. The 7.64-second
+interval recorded 7.60 seconds of preparation. The cause of both stalls
+remains open. These samples include menus and transitions.

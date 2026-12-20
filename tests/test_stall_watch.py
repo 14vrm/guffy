@@ -2,7 +2,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from tasks.stall_watch import counters, episodes
+from unittest.mock import patch
+
+from tasks.stall_watch import counters, episodes, frame_activity
 
 
 def sample(second, gpu="0", fps="18"):
@@ -11,6 +13,25 @@ def sample(second, gpu="0", fps="18"):
 
 
 class StallWatch(unittest.TestCase):
+    def test_frame_progress_does_not_require_a_window_title(self):
+        with TemporaryDirectory() as tmp, patch("tasks.stall_watch.time.sleep"), \
+                patch("tasks.stall_watch.time.monotonic", side_effect=range(20)):
+            proc = Path(tmp)
+            gpu = proc / "gpu"
+            gpu.write_text("3")
+            frames = proc / "frames.csv"
+            thread = proc / "task" / "1"
+            thread.mkdir(parents=True)
+            (thread / "wchan").write_text("futex_wait")
+            rows = frame_activity(proc, gpu, frames)
+            self.assertIsNone(next(rows)["csv_bytes"])
+            frames.write_text("header")
+            self.assertEqual(next(rows)["unchanged_s"], 0)
+            self.assertNotIn("waits", next(rows))
+            self.assertEqual(next(rows)["waits"], {"futex_wait": 1})
+            frames.write_text("header\nfirst frame")
+            self.assertEqual(next(rows)["unchanged_s"], 0)
+
     def test_freeze_and_recovery(self):
         rows = [sample(0, "98"), *(sample(i) for i in range(1, 20)), sample(20, "99")]
         start, end = episodes(rows)

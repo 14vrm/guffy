@@ -87,13 +87,44 @@ def monitor(proc, gpu):
         time.sleep(max(0, 1 - (time.monotonic() - started)))
 
 
+def frame_activity(proc, gpu, frames):
+    """Track the benchmark writer independently of X11 or Wayland."""
+    previous = {}
+    last_size = last_change = None
+    while proc.exists():
+        now = time.monotonic()
+        try:
+            size = frames.stat().st_size
+        except FileNotFoundError:
+            size = None
+        if not size or size != last_size:
+            last_change = now
+        last_size = size
+        current = counters(proc)
+        delta = {k: v - previous[k] for k, v in current.items() if k in previous}
+        previous = current
+        idle = round(now - last_change, 2)
+        row = dict(epoch=time.time(), csv_bytes=size, unchanged_s=idle,
+                   gpu_pct=read(gpu).strip(), delta=delta)
+        # The runtime flushes once a second. Sample waits only on longer gaps.
+        if idle >= 3:
+            row["waits"] = dict(Counter(read(path).strip() or "unknown"
+                                       for path in (proc / "task").glob("*/wchan")))
+        yield row
+        time.sleep(max(0, 1 - (time.monotonic() - now)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--csv", type=Path)
     source.add_argument("--pid", type=int)
     parser.add_argument("--gpu", type=Path, help="Path to gpu_busy_percent")
+    parser.add_argument("--frames", type=Path,
+                        help="with --pid, sample benchmark CSV progress instead of the X11 title")
     args = parser.parse_args()
+    if args.frames and not args.pid:
+        parser.error("--frames requires --pid")
     if args.csv:
         with args.csv.open(newline="") as stream:
             for event in episodes(csv.DictReader(stream)):
@@ -104,6 +135,10 @@ def main():
     proc = Path("/proc") / str(args.pid)
     if not proc.exists():
         parser.error("process missing")
+    if args.frames:
+        for row in frame_activity(proc, args.gpu, args.frames):
+            print(json.dumps(row), flush=True)
+        return
     for event in episodes(monitor(proc, args.gpu)):
         if "ended" in event:
             print(json.dumps(event), flush=True)

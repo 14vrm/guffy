@@ -80,6 +80,7 @@ use std::sync::atomic::{
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED};
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_COMMAND_LIST_TYPE_DIRECT, D3D12_FENCE_FLAG_NONE, D3D12_HEAP_FLAG_NONE,
     D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
@@ -93,6 +94,7 @@ use windows::Win32::Graphics::Direct3D12::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGISwapChain3;
+use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::core::Interface;
 
 use crate::host::{Host, HostList, transition};
@@ -1691,6 +1693,7 @@ struct Presenting {
     /// The size and format of the swap chain's buffers.
     window: ([u32; 2], DXGI_FORMAT),
     fence: ID3D12Fence,
+    wait_event: Option<PresentEvent>,
     /// The value last signalled behind a list of ours.
     sent: u64,
     lists: Vec<OwnList>,
@@ -1759,6 +1762,26 @@ fn frame_generation_backpressure_waits_only_at_capacity() {
     );
 }
 
+struct PresentEvent(HANDLE);
+
+impl Drop for PresentEvent {
+    fn drop(&mut self) {
+        // SAFETY: the presenter owns the only event handle.
+        let _ = unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn fg_wait_slice_ms(remaining: Duration) -> u32 {
+    remaining.as_millis().clamp(1, 100) as u32
+}
+
+#[test]
+fn frame_generation_wait_slice_is_bounded() {
+    assert_eq!(fg_wait_slice_ms(Duration::from_micros(200)), 1);
+    assert_eq!(fg_wait_slice_ms(Duration::from_millis(17)), 17);
+    assert_eq!(fg_wait_slice_ms(Duration::from_secs(10)), 100);
+}
+
 impl Presenting {
     fn wait_value(&self, target: u64) {
         if self.completed() >= target {
@@ -1766,13 +1789,27 @@ impl Presenting {
         }
         let _noted = crate::stall::doing(crate::stall::Doing::FrameGenWait, target);
         let until = Instant::now() + Duration::from_secs(10);
+        // Adapted from lucabae #169. Always recheck the fence after waking,
+        // including a late signal from the previous target.
+        let mut event = self
+            .wait_event
+            .as_ref()
+            .filter(|e| unsafe { self.fence.SetEventOnCompletion(target, e.0).is_ok() });
         while self.completed() < target {
-            if Instant::now() >= until {
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
                 crate::host::fail(format_args!(
                     "frame generation: timed out waiting for fence {target}; context and textures still in use"
                 ));
             }
-            std::thread::sleep(Duration::from_micros(200));
+            if let Some(e) = event {
+                // SAFETY: the event outlives this serialized wait.
+                if unsafe { WaitForSingleObject(e.0, fg_wait_slice_ms(remaining)) } == WAIT_FAILED {
+                    event = None;
+                }
+            } else {
+                std::thread::sleep(remaining.min(Duration::from_micros(200)));
+            }
         }
     }
 
@@ -1803,6 +1840,10 @@ impl Presenting {
             swap_chain: swap_chain.clone(),
             window,
             fence,
+            // SAFETY: private auto-reset event, released with the presenter.
+            wait_event: unsafe { CreateEventW(None, false, false, None) }
+                .ok()
+                .map(PresentEvent),
             sent: 0,
             lists: Vec::new(),
             pictures: None,

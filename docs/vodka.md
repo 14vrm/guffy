@@ -1182,3 +1182,37 @@ respectively. A short run cannot establish whether the extra checks
 prevent mission crashes. No GPU fault appeared in the test log, but
 the title timed out suspending on exit. Test with a backed-up save and
 check that saving and resuming work before relying on this mode.
+
+### Graphics heap upload trials on the RX 5700
+
+The feed can combine nearby uploads by copying the CPU-owned gap
+between them. Both the maximum individual gap and the total bytes
+bridged per flush limit this operation. All trials kept the GPU-owned
+range exclusions, overlap checks, 256 KiB span limit and queue fences.
+
+These single runs used the same Key Lento save with Series S, 720p
+internal resolution, 1080p output, grid 64 and GPU timing enabled.
+Kitchen FPS covers seconds 80 to 102. Queue waits use the complete GPU
+reports within that interval, weighted by frame count. Copies are the
+median per-frame counts from the final 20 heap reports. Exterior FPS
+covers the same early 80-frame sample as the shader comparison.
+
+| Gap in bytes | Budget | Exterior FPS | Kitchen FPS | Kitchen 1% low | Copies | Copy wait ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 1 MiB | 11.19 | 14.39 | 11.56 | 1,672 | 4.54 |
+| 2,048 | 1 MiB | 11.47 | 14.93 | 13.57 | 858 | 4.10 |
+| 4,096 | 1 MiB | 11.23 | 14.88 | 13.50 | 848 | 4.38 |
+| 2,048 | 3 MiB | 11.70 | 14.79 | 13.23 | 209 | 3.92 |
+
+No kitchen sample recorded pipeline waits. The 512-byte camera settled
+slightly farther left. The larger budget reduced the copy count by
+about 76% in the kitchen but saved only 0.19 ms behind copy queue
+waits. The default recorded 11.73 ms of mesh compute and 9.79 ms of
+mesh rasterization per frame. These phases warrant further profiling.
+
+With GPU timestamps disabled, the 3 MiB trial reached 12.62 FPS
+outside, then stopped at 75 seconds with a CPU access violation in
+the game image. There was no corresponding kernel GPU fault. The
+1 MiB control reached 12.84 FPS outside and completed the 30-second
+kitchen sample at 16.60 FPS. This pair does not establish the cause
+of the crash. Keep the 1 MiB budget and 2,048-byte gap.

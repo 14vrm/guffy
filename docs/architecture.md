@@ -66,6 +66,15 @@ history across that split because the queued stages must pass
 reset clears it. An unknown buffer or a ninth distinct buffer triggers a
 global barrier. No pointer from the history is dereferenced.
 
+The experimental ordered NoMesh path builds an index buffer in primitive
+order so adjacent triangles can reuse vertices. Wine requires explicit
+selection, batching enabled and legacy compaction disabled. The indexed
+vertex shader accepts only vertex and constant outputs. Other shaders
+retain the original unpack path. Both compaction and ordered indexing
+require the argument preparation pipeline for indirect draws. If that
+pipeline cannot be created, neither consumer is enabled. Each batch
+still checks the index buffer capacity before selecting the indexed path.
+
 The copy heap allocator tracks freed ranges separately from its unused
 suffix. If neither alone fits, a freed range ending at the suffix can
 extend into it. Any placement touching retired memory still requires

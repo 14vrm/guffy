@@ -492,9 +492,8 @@ pub(crate) fn compact_enabled() -> bool {
     })
 }
 
-fn indexed_unpack_enabled_for(value: Option<&str>, batch: bool, compact: bool, wine: bool) -> bool {
-    matches!(value, Some("1" | "2")) && (batch || compact) && !wine
-}
+mod index_policy;
+use index_policy::indexed_unpack_enabled_for;
 
 pub(crate) fn indexed_unpack_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -2039,27 +2038,19 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
 
     let (prep_root, prep_pso) = create_prep_pipeline(&h.device)?;
     let (prep_fast_root, prep_fast_pso) = create_prep_fast_pipeline(&h.device)?;
-    let (prep_compact, compact) = if compact_enabled() {
-        let prep = create_prep_compact_pipeline(&h.device);
-        let compact = create_compact_pipeline(&h.device, COMPACT_SOURCE, 4);
-        if prep.is_none() || compact.is_none() {
-            tracing::warn!("compact mesh pipelines unavailable; using baseline");
-            (None, None)
-        } else {
-            (prep, compact)
-        }
-    } else {
-        (None, None)
-    };
-    let ordered_index = if indexed_unpack_enabled() {
-        let pipeline = create_compact_pipeline(&h.device, ORDERED_INDEX_SOURCE, 7);
-        if pipeline.is_none() {
-            tracing::warn!("ordered mesh index compute pipeline unavailable; using baseline");
-        }
-        pipeline
-    } else {
-        None
-    };
+    let (prep_compact, compact, ordered_index) = index_policy::pipelines(
+        compact_enabled(),
+        indexed_unpack_enabled(),
+        || create_prep_compact_pipeline(&h.device),
+        || create_compact_pipeline(&h.device, COMPACT_SOURCE, 4),
+        || create_compact_pipeline(&h.device, ORDERED_INDEX_SOURCE, 7),
+    );
+    if compact_enabled() && compact.is_none() {
+        tracing::warn!("compact mesh pipelines unavailable; using baseline");
+    }
+    if indexed_unpack_enabled() && ordered_index.is_none() {
+        tracing::warn!("ordered mesh index pipelines unavailable; using baseline");
+    }
     let (dummy_srv, dummy_srv_va) = create_dummy_srv(&h.device)?;
     let dispatch_sig =
         create_command_signature(&h.device, D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH, 12)?;

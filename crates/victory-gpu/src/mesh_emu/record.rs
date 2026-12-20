@@ -169,6 +169,115 @@ fn vacancy_stays_inside_allocated_ring() {
     }
 }
 
+/// Bounded, single-record PREP_FAST coverage. Other paths keep the base
+/// capacity because their per-slot group maps cannot grow with the output.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Coverage {
+    pub(crate) limit: usize,
+    pub(crate) wide_bytes: Option<u64>,
+    half: bool,
+}
+
+impl Coverage {
+    pub(crate) fn new(split: Option<&str>, wide: Option<&str>, half: bool, custom: bool) -> Self {
+        let limit = match split {
+            Some("1") => usize::MAX, // original diagnostic, through group 65534
+            Some("2") => 2,
+            Some("4") => 4,
+            None if half || matches!(wide, Some("1" | "2")) => 4,
+            _ => 1,
+        };
+        let wide_bytes = match wide {
+            Some("2") if limit == 4 && !custom && !half => Some(32 << 20),
+            Some("1") if limit == 4 && !custom && !half => Some(16 << 20),
+            _ => None,
+        };
+        Self {
+            limit,
+            wide_bytes,
+            half,
+        }
+    }
+
+    pub(crate) fn ranges(
+        self,
+        split: bool,
+        bytes: u64,
+        stride: u32,
+        cap: u32,
+    ) -> impl Iterator<Item = (u32, u32)> {
+        let count = if split { self.limit } else { 1 };
+        debug_assert!(count <= 4 && cap <= 4096);
+        let factor = if count == 4
+            && self.wide_bytes == Some(bytes)
+            && u64::from(stride) * u64::from(cap) <= 8 << 20
+        {
+            (bytes >> 23) as u32
+        } else {
+            1
+        };
+        let parts = if self.half && count == 4 && cap > 1 {
+            2
+        } else {
+            1
+        };
+        let width = cap * factor;
+        (0..count as u32 / factor * parts).map(move |i| {
+            let start = i * width / parts;
+            (start, (i + 1) * width / parts - start)
+        })
+    }
+}
+
+#[test]
+fn bounded_coverage_keeps_group_order_and_respects_slot_size() {
+    for (wide, half, expected) in [
+        (None, false, 4),
+        (Some("1"), false, 2),
+        (Some("2"), false, 1),
+        (Some("2"), true, 8),
+    ] {
+        let plan = Coverage::new(Some("4"), wide, half, false);
+        for cap in [1, 3, 127, 2047, 4096] {
+            let bytes = plan.wide_bytes.unwrap_or(8 << 20);
+            let mut end = 0;
+            let mut n = 0;
+            for (base, len) in plan.ranges(true, bytes, 2048, cap) {
+                assert_eq!(base, end);
+                assert!(len > 0 && u64::from(len) * 2048 <= bytes);
+                end += len;
+                n += 1;
+            }
+            assert_eq!(end, cap * 4);
+            assert_eq!(n, if half && cap == 1 { 4 } else { expected });
+            assert_eq!(
+                plan.ranges(false, bytes, 2048, cap).collect::<Vec<_>>(),
+                [(0, cap)]
+            );
+        }
+    }
+}
+
+#[test]
+fn coverage_honors_overrides_and_allocation_fallback() {
+    for (value, n) in [
+        (None, 1),
+        (Some("0"), 1),
+        (Some("bad"), 1),
+        (Some("2"), 2),
+        (Some("1"), usize::MAX),
+    ] {
+        assert_eq!(Coverage::new(value, None, false, false).limit, n);
+    }
+    assert_eq!(Coverage::new(None, Some("2"), false, true).wide_bytes, None);
+    assert_eq!(
+        Coverage::new(Some("0"), Some("2"), false, false).wide_bytes,
+        None
+    );
+    let plan = Coverage::new(None, Some("2"), false, false);
+    assert_eq!(plan.ranges(true, 8 << 20, 2048, 4096).count(), 4);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

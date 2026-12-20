@@ -199,7 +199,12 @@ impl Buffers {
                 .unwrap_or(MAX_GROUP_CAP)
                 .min(MAX_GROUP_CAP)
         });
-        bounded_group_cap(self.output_bytes, group_bytes, limit)
+        let bytes = if coverage().wide_bytes.is_some() {
+            self.output_bytes.min(8 << 20)
+        } else {
+            self.output_bytes
+        };
+        bounded_group_cap(bytes, group_bytes, limit)
     }
 
     pub(crate) fn fast_group_cap(&self, info: &victory_shader::emit::MeshEmu) -> u32 {
@@ -443,9 +448,17 @@ pub(crate) fn note_dred(list: &crate::host::HostList, what: impl FnOnce() -> Str
     list.note_op(what);
 }
 
-pub(crate) fn split_indirect_asked() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_MESH_INDIRECT_SPLIT").is_some_and(|v| v == "1"))
+pub(crate) fn coverage() -> record::Coverage {
+    static PLAN: std::sync::OnceLock<record::Coverage> = std::sync::OnceLock::new();
+    *PLAN.get_or_init(|| {
+        record::Coverage::new(
+            std::env::var("VICTORY_MESH_INDIRECT_SPLIT").ok().as_deref(),
+            std::env::var("VICTORY_MESH_WIDE").ok().as_deref(),
+            std::env::var("VICTORY_MESH_HALF_CHUNKS").as_deref() == Ok("1"),
+            std::env::var_os("VICTORY_MESH_EMU_MB").is_some()
+                || std::env::var_os("VICTORY_MESH_EMU_GROUP_CAP").is_some(),
+        )
+    })
 }
 
 pub(crate) fn indirect_chunk_bases(cap: u32, split: bool) -> impl Iterator<Item = u32> {
@@ -978,7 +991,12 @@ pub(crate) fn flush_batch(
                     .filter(|item| item.direct_groups == 0 && !indexed_draw(item))
                 {
                     let slot = bufs.slot(item.slot_index);
-                    let consts = [item.cap, item.max_primitives, item.args_off, 0];
+                    let consts = [
+                        item.cap,
+                        item.max_primitives,
+                        item.args_off,
+                        item.direct_base,
+                    ];
                     prep_root_elided += bind_prep(l, &mut bindings, consts, 4, item.args_base);
                     l.SetComputeRootUnorderedAccessView(2, slot.indirect_va);
                     l.Dispatch(1, 1, 1);
@@ -1039,7 +1057,12 @@ pub(crate) fn flush_batch(
                         item.dred_label.as_deref().unwrap_or("")
                     )
                 });
-                let fast_consts: [u32; 4] = [item.cap, item.max_primitives, item.args_off, 0];
+                let fast_consts: [u32; 4] = [
+                    item.cap,
+                    item.max_primitives,
+                    item.args_off,
+                    item.direct_base,
+                ];
                 prep_root_elided += bind_prep(l, &mut bindings, fast_consts, 4, item.args_base);
                 l.SetComputeRootUnorderedAccessView(2, slot.indirect_va);
                 l.Dispatch(1, 1, 1);
@@ -1964,6 +1987,7 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
     let mut chosen = None;
     let mut candidates = Vec::new();
     for size in custom_bytes
+        .or(coverage().wide_bytes)
         .into_iter()
         .chain(OUTPUT_FALLBACK_SIZES.iter().copied())
     {
@@ -1984,7 +2008,12 @@ fn create_buffers(h: &Host) -> Option<Buffers> {
         } else {
             COMPACT_FALLBACK_SIZES[2]
         };
-        for count in mesh_ring_candidates(preferred_ring) {
+        let ring = if coverage().wide_bytes == Some(size) {
+            preferred_ring.min(((256 << 20) / size) as usize)
+        } else {
+            preferred_ring
+        };
+        for count in mesh_ring_candidates(ring) {
             if !mesh_pool_allowed(size, compact_size, count, memory) {
                 tracing::warn!(
                     output_mb = size >> 20,

@@ -11513,10 +11513,11 @@ impl State {
         } else {
             (args_base, 0u32, 0u32)
         };
+        let coverage = crate::mesh_emu::coverage();
         let split = safe_max == 1
             && (!emu.info.reads_group_id || emu.cs_base_param.is_some())
             && emu.batch_safe
-            && crate::mesh_emu::split_indirect_asked();
+            && coverage.limit > 1;
         if !split
             && let Some(fast) = emu.fast.as_ref()
             && emu.fast_indirect_safe
@@ -11530,7 +11531,12 @@ impl State {
             );
         }
         let batching = crate::mesh_emu::batch_enabled();
-        let can_batch = !split
+        // Compact preparation needs the offset constant for its direct count.
+        let split_batch = split
+            && coverage.limit <= 4
+            && !crate::mesh_emu::compact_enabled()
+            && !crate::mesh_emu::indexed_unpack_enabled();
+        let can_batch = (!split || split_batch)
             && single_fast
             && crate::mesh_emu::queue_enabled_for(batching, crate::mesh_emu::compact_enabled())
             && emu.batch_safe;
@@ -11564,38 +11570,49 @@ impl State {
                     list.keep_pair(&fused.cs_pso, &fused.cs_root);
                 }
             }
-            let slot = bufs.next_slot();
-            list.mesh_emu_push(crate::mesh_emu::PendingMeshDraw {
-                slot_index: slot.index,
-                direct_groups: 0,
-                direct_base: 0,
-                args_base,
-                args_resource: crate::mesh_emu::scoped_barriers_enabled()
-                    .then(|| args.buffer.clone()),
-                args_off,
-                cap,
-                max_primitives: emu.info.max_primitives,
-                group_bytes: emu.info.group_bytes(),
-                cs_pso: emu.cs_pso.clone(),
-                pruned_outputs: emu.pruned_outputs,
-                cs_root: emu.cs_root.clone(),
-                cs_uav_param: emu.cs_uav_param,
-                cs_base_param: emu.cs_base_param,
-                cs_map_param: emu.cs_map_param,
-                cs_binding,
-                gfx_pso: p.pso.clone(),
-                indexed_pso: emu.indexed_pso.clone(),
-                max_vertices: emu.info.max_vertices,
-                indexed_guard: emu.indexed_guard,
-                fused_index_param: None,
-                gfx_root: p.root.clone(),
-                gfx_srv_param: emu.gfx_srv_param,
-                gfx_bindings,
-                pre_om: Vec::new(),
-                dred_label: HostList::close_trace_enabled().then(|| p.name.to_string()),
-                profile_label: crate::mesh_emu::pipeline_profile_enabled()
-                    .then(|| p.name.to_string()),
-            });
+            let mut ranges = coverage
+                .ranges(split, bufs.output_bytes, emu.info.group_bytes(), cap)
+                .peekable();
+            let mut bindings = Some((cs_binding, gfx_bindings));
+            while let Some((first_group, cap)) = ranges.next() {
+                let (cs_binding, gfx_bindings) = if ranges.peek().is_some() {
+                    bindings.as_ref().unwrap().clone()
+                } else {
+                    bindings.take().unwrap()
+                };
+                let slot = bufs.next_slot();
+                list.mesh_emu_push(crate::mesh_emu::PendingMeshDraw {
+                    slot_index: slot.index,
+                    direct_groups: 0,
+                    direct_base: first_group,
+                    args_base,
+                    args_resource: crate::mesh_emu::scoped_barriers_enabled()
+                        .then(|| args.buffer.clone()),
+                    args_off,
+                    cap,
+                    max_primitives: emu.info.max_primitives,
+                    group_bytes: emu.info.group_bytes(),
+                    cs_pso: emu.cs_pso.clone(),
+                    pruned_outputs: emu.pruned_outputs,
+                    cs_root: emu.cs_root.clone(),
+                    cs_uav_param: emu.cs_uav_param,
+                    cs_base_param: emu.cs_base_param,
+                    cs_map_param: emu.cs_map_param,
+                    cs_binding,
+                    gfx_pso: p.pso.clone(),
+                    indexed_pso: emu.indexed_pso.clone(),
+                    max_vertices: emu.info.max_vertices,
+                    indexed_guard: emu.indexed_guard,
+                    fused_index_param: None,
+                    gfx_root: p.root.clone(),
+                    gfx_srv_param: emu.gfx_srv_param,
+                    gfx_bindings,
+                    pre_om: Vec::new(),
+                    dred_label: HostList::close_trace_enabled().then(|| p.name.to_string()),
+                    profile_label: crate::mesh_emu::pipeline_profile_enabled()
+                        .then(|| p.name.to_string()),
+                });
+            }
             if batching {
                 crate::mesh_emu::record_stat(&crate::mesh_emu::STAT_INDIRECT_BATCH, 1);
             } else {
@@ -11611,7 +11628,7 @@ impl State {
         self.sync_mesh_emu_flush(list);
 
         let l = &list.list;
-        for first_group in crate::mesh_emu::indirect_chunk_bases(cap, split) {
+        for first_group in crate::mesh_emu::indirect_chunk_bases(cap, split).take(coverage.limit) {
             let slot = bufs.next_slot();
             crate::mesh_emu::uav_barrier_all(l);
             let ind_before = list.mesh_emu_take_indirect(slot.index);

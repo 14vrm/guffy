@@ -1349,3 +1349,25 @@ slots. The 3.9% FPS difference needs replication. Longer streaming
 tests are still needed to assess the extra 262 MiB. If memory pressure
 causes stalls, use `VICTORY_MESH_RING_SLOTS=32` to compare the same scene
 without changing resolution, draw capacity per slot or lighting.
+
+### Correcting NoMesh compute output pruning
+
+Before `4cf82cb`, a startup trace found 156 candidate shaders whose
+resource bindings differed from the original pipeline. Another 237
+had no unused channels. The split pipeline disallows promoted bindings,
+but the pruned compute variants had used normal translation. Disabling
+promotion for those variants let all 156 candidates pass startup checks.
+
+A Linux replay covered 292 mesh and pixel combinations from Key Lento
+with the 64-vertex layout and pixel read filter enabled. Of these, 220
+allowed pruning. All 220 matched the original interface after the fix,
+up from zero. The original and pruned compute shaders passed DXIL
+validation. Static raw buffer store instructions across those pairs
+fell from 2,272 to 2,147. Actual work depends on draw frequency.
+
+The runtime includes shader cache source in its translation identity.
+The first launch of the changed build recorded 5,233 startup shader
+misses and 12,004 cumulative misses by the render checkpoint. The
+next launch recorded zero and 39, respectively. At the latter checkpoint
+it loaded 10,336 pipeline blobs and created four without a cached blob.
+Keep the existing cache directory between runs.

@@ -1241,3 +1241,34 @@ second. Nine included pipeline waits. The 13.67-second interval recorded
 no pipeline wait and only 1.2 ms of submission preparation. The 7.64-second
 interval recorded 7.60 seconds of preparation. The cause of both stalls
 remains open. These samples include menus and transitions.
+
+### Ordered NoMesh draws on native Wayland
+
+The RX 5700 ran Series S at 1280×720 upscaled to 1920×1080, grid 64,
+async compute and frame generation off, with synchronous texture views
+and eager compute preparation. All three runs used copies of the same
+save. The first frame with a nonzero dropped draw counter marked the
+start of the motel scene. Samples cover seconds 1–7 at the motel and
+20–50 beside the parked car. The last four columns describe the car
+sample.
+
+| Path | Motel FPS | Car FPS | 1% low FPS | P99 ms | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default unpack | 15.33 | 16.74 | 11.82 | 75.23 | 6.22 |
+| Ordered indexing at 45a37c6 | 15.13 | 16.64 | 12.09 | 66.10 | 6.33 |
+| Ordered with direct draws at 42eb5b9 | 14.91 | 16.67 | 13.60 | 65.58 | 6.32 |
+
+The experimental runs used `VICTORY_MESH_EMU_INDEXED=ordered`,
+`VICTORY_MESH_EMU_BATCH=1` and `VICTORY_MESH_EMU_COMPACT=0`. The revised
+path avoided 628,401 indirect calls across 1,454,902 indexed draws
+beside the car. GPU utilization averaged 98% in each car sample.
+No measured interval recorded a pipeline wait. All three runs still
+reported eight dropped indirect executions per frame in the car scene.
+The ordered path increased the mesh pool from 262 to 324 MiB.
+
+The captures showed comparable cars, characters, vegetation and shadows.
+These were single runs with different cache histories. The revised motel
+sample recorded 529 major page faults against four in the control.
+The 1% low needs repeated measurements before drawing conclusions.
+Keep the default unpack path. These samples do not establish cutscene
+stability or resolve the longer pauses reported during play.

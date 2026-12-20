@@ -223,6 +223,8 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         put!("VICTORY_ASYNC_COMPUTE", "0");
         put!("VICTORY_AMBIENT_PROBE_GRID", "64");
         put!("VICTORY_MESH_FILL_BATCH", "1");
+        put!("VICTORY_AMBIENT_STABLE", "1");
+        put!("VICTORY_AMBIENT_TINTED_FILL", "1");
         // Navi 10 can report 8176 MiB after firmware reservations. Allow
         // up to 256 MiB of reserved VRAM on nominal 8 GiB cards. Unknown
         // and smaller adapters retain automatic sizing.
@@ -461,6 +463,8 @@ mod tests {
                 "VICTORY_JOIN_EDGES",
                 "VICTORY_LAZY_PIPELINES",
                 "VICTORY_MESH_FILL_BATCH",
+                "VICTORY_AMBIENT_STABLE",
+                "VICTORY_AMBIENT_TINTED_FILL",
             ] {
                 assert_eq!(get(key), (device == 0x731f).then_some("1"));
             }

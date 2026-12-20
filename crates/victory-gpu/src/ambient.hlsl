@@ -481,6 +481,10 @@ RWTexture2D<float3> radiance : register(u0);
 void keep(uint3 at : SV_DispatchThreadID) {
     uint w, h;
     radiance.GetDimensions(w, h);
+#ifdef STABLE_AMBIENT
+    float peak = 0.0;
+    float3 brightest = 0.0;
+#endif
     float3 sum = 0;
     for (uint y = 0; y < 5; y++) for (uint x = 0; x < 5; x++) {
         uint2 p = uint2((float2(at.xy) + (float2(x, y) + 0.5) / 5.0) * float2(w, h) / float2(CX, CY));
@@ -490,12 +494,42 @@ void keep(uint3 at : SV_DispatchThreadID) {
         c /= max(1.0, dot(c, LUMA) / 20.0);
         // Not the stand-in's own light, reflected (`once`).
         float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
-        sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
+        float3 sample_rgb = once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
+        sum += sample_rgb;
+#ifdef STABLE_AMBIENT
+        float y_sample = dot(sample_rgb, LUMA);
+        if (y_sample > peak) brightest = sample_rgb;
+        peak = max(peak, y_sample);
+#endif
 #ifdef WORLD_CACHE
         if (x==2 && y==2 && camera_valid!=0 && no_ray!=0) cells[WORLD_RGB+at.y*CX+at.x]=float4(c,1);
 #endif
     }
-    cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
+    uint cell_id = at.y * CX + at.x;
+    float raw_peak = 1.0;
+#ifdef STABLE_AMBIENT
+    // Only RGB is gathered. Keep the unfiltered peak in alpha so a steady
+    // lamp passes in full on its second frame, even after a limited onset.
+    if (no_ray != 0 && camera_valid != 0) {
+        float4 meta = cells[MEAN_META];
+        uint lo = asuint(meta.x), hi = asuint(meta.y);
+        bool adjacent = frame_lo == lo + 1u && frame_hi == hi + uint(lo == 0xffffffffu);
+        float4 prior = cells[cell_id];
+        raw_peak = peak;
+        if (meta.z == 1.0 && time_ms - asuint(meta.w) <= 100u &&
+            length(cells[MEAN_META + 1].xyz - camera_at.xyz) < 1.25 &&
+            dot(cells[MEAN_META + 3].xyz, camera_forward.xyz) > 0.95) {
+            if (frame_lo == lo && frame_hi == hi) return;
+            float3 rest = max(sum - brightest, 0.0);
+            if (adjacent && finite1(prior.w) && peak > max(1.0, 2.0 * prior.w)
+                    && peak > dot(rest, LUMA)) {
+                float limit = max(1.0, 4.0 * dot(rest, LUMA) / 24.0);
+                sum = rest + brightest * (limit / peak);
+            }
+        }
+    }
+#endif
+    cells[cell_id] = float4(sum / 25.0, raw_peak);
 #ifdef WORLD_CACHE
     if(at.x==0&&at.y==0)world_meta(WORLD_RGB_META);
 #endif
@@ -517,7 +551,6 @@ void mean(uint tid : SV_GroupIndex) {
         float4 was = cells[CELLS];
         float3 now = sh_mean[0] / CELLS;
         float4 recent = cells[MEAN_META + 2];
-        cells[MEAN_META + 2] = float4(now, 1.0);
         float4 meta = cells[MEAN_META];
         uint old_lo = asuint(meta.x), old_hi = asuint(meta.y);
         bool same = frame_lo == old_lo && frame_hi == old_hi;
@@ -525,6 +558,22 @@ void mean(uint tid : SV_GroupIndex) {
                                             : frame_lo == old_lo + 1 && frame_hi == old_hi;
         bool cut = camera_valid != 0 && meta.z == 1.0 && !same &&
             (!adjacent || length(cells[MEAN_META + 1].xyz - camera_at.xyz) >= 15.0);
+#ifdef STABLE_AMBIENT
+        // Only filter consecutive no-ray samples from the same camera shot.
+        uint elapsed = time_ms - asuint(meta.w);
+        if (no_ray != 0 && camera_valid != 0 && meta.z == 1.0 && elapsed <= 100u &&
+            recent.a > 0.0 && finite3(recent.rgb) && finite3(now) && finite3(was.rgb) && was.a > 0.0 &&
+            length(cells[MEAN_META + 1].xyz - camera_at.xyz) < 1.25 &&
+            dot(cells[MEAN_META + 3].xyz, camera_forward.xyz) > 0.95) {
+            if (same) return;
+            if (adjacent && !cut) {
+                // Limit a momentary dip without holding a dark scene indefinitely.
+                float3 lost = max(min(recent.rgb, was.rgb) - now, 0.0);
+                now += min(lost * (50.0 / (50.0 + max(elapsed, 1u))), 0.02);
+            }
+        }
+#endif
+        cells[MEAN_META + 2] = float4(now, 1.0);
         float rate = HOLD > 0.0 && dot(now, LUMA) < dot(was.rgb, LUMA) ? follow * 0.25 : follow;
         cells[CELLS] = float4(was.a > 0.0 && !cut ? lerp(was.rgb, now, rate) : now, 1.0);
         if (cut) points[POINTS_READY] = 0;
@@ -1021,7 +1070,17 @@ void raise(uint3 at : SV_DispatchThreadID) {
         : 0.0;
     float3 floor_light = floor_tint * (adaptive_floor * open);
     if (no_ray != 0) floor_light = max(floor_light, points[POINTS_READY].w * level * open);
-    found = (isnan(found) || isinf(found)) ? floor_light : max(found, floor_light);
+#ifdef TINTED_FILL
+    // Keep the safety floor in luminance without whitening warm or cool bounce.
+    if (no_ray != 0 && !any(isnan(found)) && !any(isinf(found))) {
+        found = max(found, 0.0);
+        float missing = saturate(1.0 - dot(found, LUMA) / max(dot(floor_light, LUMA), 1e-6));
+        found = lerp(max(found, floor_light), found + missing * floor_light, 0.65);
+    } else
+#endif
+    {
+        found = (isnan(found) || isinf(found)) ? floor_light : max(found, floor_light);
+    }
     float3 was = unpack(light[p]);
     was = (isnan(was) || isinf(was)) ? 0.0 : max(was, 0.0);
     // Magenta/violet garbage the probes' memory held (green far under red and

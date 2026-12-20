@@ -406,6 +406,16 @@ fn ambient_passes() {
             ));
         }
     }
+    // Only KEEP and RAISE consume these defines. Reuse all other DXIL.
+    for i in 0..passes.len() {
+        let (part, entry) = &passes[i];
+        let flag = match *entry {
+            "keep" | "mean" => "STABLE_AMBIENT",
+            "raise" | "raise_without_depth" => "TINTED_FILL",
+            _ => continue,
+        };
+        passes.push((format!("{part}\n#define {flag}"), *entry));
+    }
     for (index, (part, entry)) in passes.iter().enumerate() {
         let file = format!("ambient-{index}.dxil");
         let mut cmd = Command::new(&compiler);

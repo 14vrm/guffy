@@ -667,6 +667,8 @@ fn make(
     } else {
         ""
     };
+    let stable = std::env::var("VICTORY_AMBIENT_STABLE").as_deref() == Ok("1");
+    let tint = std::env::var("VICTORY_AMBIENT_TINTED_FILL").as_deref() == Ok("1");
     let use_dxil = crate::host::on_wine()
         && turn_hold_def.is_empty()
         && hold() == 0.45
@@ -676,6 +678,16 @@ fn make(
      -> windows::core::Result<ID3D12PipelineState> {
         // SAFETY: all entry points below are static, NUL-terminated literals.
         let name = unsafe { entry.as_bytes() };
+        let variant;
+        let part = if stable && part.starts_with("KEEP") {
+            variant = format!("{part}\n#define STABLE_AMBIENT");
+            &variant
+        } else if tint && part.starts_with("RAISE") {
+            variant = format!("{part}\n#define TINTED_FILL");
+            &variant
+        } else {
+            part
+        };
         let compiled;
         let code = if use_dxil && let Some(bytes) = ambient_dxil(part, name) {
             bytes

@@ -7124,6 +7124,14 @@ impl State {
         indexed: bool,
         #[cfg(feature = "diagnostics")] path: PrepPath,
     ) -> bool {
+        // Legacy #178. Preserve HDR when empty dispatches leave transmission unwritten.
+        if p.stages
+            .iter()
+            .any(|s| s.shader.hash == "68c114bb68fd1528" && s.shader.stage == "pixel")
+            && crate::shader_replace::underwater_guard()
+        {
+            return false;
+        }
         if p.rects != crate::pipeline::host::RectMode::None && self.topology != RECTANGLES {
             // Its geometry stage or zero-GS expansion assumes rectangle lists.
             once!("rectangle pipeline: drawn with another topology");

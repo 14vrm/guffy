@@ -18,6 +18,21 @@ fn main() {
     inputs::ensure();
     passes();
     ambient_passes();
+    println!("cargo:rerun-if-changed=src/underwater_mask.hlsl");
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    let status = Command::new(dxc())
+        .args([
+            "-T",
+            "cs_6_0",
+            "-E",
+            "main",
+            "src/underwater_mask.hlsl",
+            "-Fo",
+        ])
+        .arg(out.join("underwater_mask.dxil"))
+        .status()
+        .expect("launch DXC for underwater mask");
+    assert!(status.success(), "compile underwater mask");
     let mut build = cc::Build::new();
     build
         .cpp(true)

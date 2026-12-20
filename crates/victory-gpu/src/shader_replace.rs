@@ -477,8 +477,40 @@ fn compatible_wave(file: &File) -> bool {
             .is_none_or(victory_shader::emit::host_fixed_wave_supported)
 }
 
+const MASK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/underwater_mask.dxil"));
+
+pub(crate) fn underwater_guard() -> bool {
+    static SETTING: OnceLock<Option<String>> = OnceLock::new();
+    victory_shader::emit::sites::missed()
+        && !crate::rt::on()
+        && match SETTING
+            .get_or_init(|| std::env::var("VICTORY_UNDERWATER_GUARD").ok())
+            .as_deref()
+        {
+            Some("0") => false,
+            Some("1") => true,
+            _ => victory_shader::emit::host_wave64_only(),
+        }
+}
+
 fn file(hash: &str, stage: &str) -> Option<&'static File> {
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
+    if stage == "compute" && hash == "a929109552ce1e84" && underwater_guard() {
+        static CLEAR: OnceLock<File> = OnceLock::new();
+        return Some(CLEAR.get_or_init(|| {
+            let (_, mut file) = parse_file(
+                Path::new("underwater_mask.dxil"),
+                true,
+                ReplacementHash::parse(hash).unwrap(),
+                stage,
+                ShaderKind::Compute,
+                MASK.to_vec(),
+            )
+            .expect("built-in tile clear");
+            file.tuavs = tuavs_of("0 1 3 tex2d").expect("tile mask binding");
+            file
+        }));
+    }
     let base = files().active(
         (ReplacementHash::parse(hash)?, stage),
         crate::host::shadow_od(),
@@ -717,10 +749,18 @@ fn files() -> &'static Replacements {
 /// A deterministic digest of every active shader replacement (bytes, `.views`,
 /// and `.interface`), for the pipeline warm manifest (`pipeline::manifest`).
 pub(crate) fn identity() -> [u8; 32] {
-    match FOLDER.get() {
+    let base = match FOLDER.get() {
         Some(Ok(files)) => files.identity(crate::host::shadow_od()),
         _ => *blake3::hash(b"no shader replacements").as_bytes(),
+    };
+    if !underwater_guard() {
+        return base;
     }
+    let mut hash = blake3::Hasher::new();
+    hash.update(&base);
+    hash.update(MASK);
+    hash.update(b"a929109552ce1e84 0 1 3 tex2d");
+    *hash.finalize().as_bytes()
 }
 
 impl Replacements {
@@ -1704,7 +1744,18 @@ fn load_file(path: &Path, bundled: bool) -> Result<(ReplacementKey, File), Strin
             "not named <16 lower-case hex digits>.<vertex|pixel|compute|mesh>.dxil (or .views, a declaration)".to_owned()
         );
     };
-    let mut bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("unreadable: {e}"))?;
+    parse_file(path, bundled, hash, stage, kind, bytes)
+}
+
+fn parse_file(
+    path: &Path,
+    bundled: bool,
+    hash: ReplacementHash,
+    stage: &'static str,
+    kind: ShaderKind,
+    mut bytes: Vec<u8>,
+) -> Result<(ReplacementKey, File), String> {
     let c = Container::parse(&bytes).map_err(|e| format!("its container does not parse ({e})"))?;
     if c.size != bytes.len() {
         return Err(format!("{} bytes, its container {}", bytes.len(), c.size));

@@ -1442,3 +1442,40 @@ dropped draws per sampled frame. The comparison changes both coverage
 and pool shape. It cannot isolate their individual costs or establish
 a speedup over the previous runtime. Indoor lighting, underwater effects
 and mission stability still need separate testing.
+
+### Truck yard upload tests on the RX 5700
+
+The December 21 Wayland trials used separate copies of one save, 1280×720
+at 1920×1080 output, Series S, the 64-slot mesh pool, grid 64, and both
+Legacy ambient filters. Frame generation, async compute and GPU fault
+tracing were off. The 30-second stationary sample starts 14 seconds after
+the first nonzero dropped-draw count. Traffic and shadows varied across
+loads, including a trailer beside the parked car in the default run.
+
+With GPU timestamps on, five complete reports per run covered the following
+samples. The copy wait column measures gaps behind a copy queue wait.
+The upload column measures the graphics scatter pass alone.
+
+| Upload method | FPS | 1% low FPS | GPU frames | Copy wait ms | Upload ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default copy queue | 22.28 | 20.13 | 574 | 3.71 | n/a |
+| Graphics scatter | 22.04 | 19.63 | 561 | 2.54 | 2.00 |
+| Experimental vector scatter | 22.23 | 19.45 | 573 | 2.40 | 1.95 |
+
+Both scatter trials set `VICTORY_HEAP_SCATTER=1` and
+`VICTORY_HEAP_GAP=2048`. The experiment split aligned uploads into
+1 KiB ranges and copied four words per lane with a scalar tail. The
+shader matched a CPU reference for 4,096 synthetic ranges on RADV.
+The reduction in queue gaps did not cover the extra graphics work.
+Keep the default copy queue. The vector experiment was left out of
+the runtime.
+
+With GPU timestamps off, the normal path averaged 23.82 FPS (18.06 FPS
+1% low, 49.98 ms P99). Setting only `VICTORY_MESH_ROOT_DELTA=1` gave
+24.01 FPS (20.24 FPS 1% low, 47.72 ms P99). Median draw counts differed
+by 118 per frame (4,554 versus 4,436), so the small FPS difference needs
+replication. The sampled windows were 1920×1080 throughout. Both trials
+averaged 97.5% GPU busy over 30 samples and reported zero pipeline wait
+frames during the stationary interval. Both still reported about seven
+dropped indirect executions per frame. This test does not establish
+geometry completeness or sustained performance while driving.

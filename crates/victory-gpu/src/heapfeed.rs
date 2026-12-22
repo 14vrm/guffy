@@ -399,6 +399,41 @@ const CHUNK_BUDGET: usize = MAX_SPAN_BYTES as usize;
 /// Maximum total gap bytes bridged across one flush batch.
 const MAX_BRIDGED_GAP_BYTES: u64 = 1024 << 10;
 
+fn gap_budget_for(raw: Option<&str>) -> u64 {
+    match raw.map(str::trim) {
+        Some("2") => 2 << 20,
+        Some("3") => 3 << 20,
+        Some("4") => 4 << 20,
+        _ => MAX_BRIDGED_GAP_BYTES,
+    }
+}
+
+fn gap_budget() -> u64 {
+    static BYTES: OnceLock<u64> = OnceLock::new();
+    *BYTES.get_or_init(|| {
+        let bytes = gap_budget_for(std::env::var("VICTORY_HEAP_GAP_BUDGET_MB").ok().as_deref());
+        tracing::info!(bytes, "fed heap: gap budget per flush");
+        bytes
+    })
+}
+
+#[test]
+fn gap_budget_is_bounded() {
+    for raw in [
+        None,
+        Some("1"),
+        Some("0"),
+        Some("5"),
+        Some("-1"),
+        Some("bad"),
+    ] {
+        assert_eq!(gap_budget_for(raw), 1 << 20);
+    }
+    for (raw, mb) in [(" 2 ", 2), ("3", 3), ("4", 4)] {
+        assert_eq!(gap_budget_for(Some(raw)), mb << 20);
+    }
+}
+
 static HEAP_SCATTER_FAILED: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn note_heap_scatter_failed() {
@@ -1114,7 +1149,7 @@ impl Feed {
             &self.cards_own,
             max_gap,
             MAX_SPAN_BYTES,
-            MAX_BRIDGED_GAP_BYTES,
+            gap_budget(),
             &mut blocks,
         );
         for block in &blocks {
@@ -1785,7 +1820,7 @@ fn flush_sharded_batch(
         cards_own,
         max_gap,
         MAX_SPAN_BYTES,
-        MAX_BRIDGED_GAP_BYTES,
+        gap_budget(),
         blocks,
     );
     let mut sequence = GroupSequence::default();
@@ -4613,6 +4648,43 @@ mod coalesce_tests {
         expected.extend_from_slice(&[0x33; 8]); // [20..28) w2
         expected.extend_from_slice(&[0x55; 4]); // [28..32) w4 touching
         assert_eq!(out, expected);
+    }
+
+    #[test]
+    fn larger_gap_budget_preserves_protected_ranges() {
+        let start = 0x1000_0000;
+        let protected = [(start + 640 * 2048 + 256, start + 641 * 2048)];
+        let mut writes: Vec<_> = (0..1500u32)
+            .map(|i| SmallWrite {
+                at: u64::from(i) * 2048,
+                scratch_off: i * 256,
+                len: 256,
+            })
+            .collect();
+        let mut blocks = Vec::new();
+        let mut previous = usize::MAX;
+        for mb in [1, 2, 3, 4] {
+            coalesce_spans_into(
+                &mut writes,
+                start,
+                &protected,
+                COALESCE_GAP,
+                MAX_SPAN_BYTES,
+                mb << 20,
+                &mut blocks,
+            );
+            assert!(blocks.len() < previous);
+            previous = blocks.len();
+            assert_eq!(blocks.iter().map(|b| b.count).sum::<usize>(), writes.len());
+            for block in &blocks {
+                assert!(block.end - block.start <= MAX_SPAN_BYTES);
+                assert!(!intersects_sorted(
+                    start + block.start as usize,
+                    start + block.end as usize,
+                    &protected,
+                ));
+            }
+        }
     }
 
     #[test]

@@ -1479,3 +1479,29 @@ averaged 97.5% GPU busy over 30 samples and reported zero pipeline wait
 frames during the stationary interval. Both still reported about seven
 dropped indirect executions per frame. This test does not establish
 geometry completeness or sustained performance while driving.
+
+### Texture recovery on cards with limited VRAM
+
+Bittersweet uses the recovery timing from
+[Vodka PR #3040](https://github.com/skuza-oss/vodka/pull/3040) and the
+[LowSpec 1.4.0 integration](https://github.com/sazory28/vodka-nomesh-lowspec/commit/f36ee5c9100918a3d016486db09252be87bb2627).
+After 150 eligible frames the runtime can restore one level of texture
+detail. When the streaming pool is at least 90% full, recovery requires
+a valid GPU budget sample showing room. Unresolved allocation failures
+still block recovery. Neither the texture budget nor the pressure levels
+that control mip selection have changed.
+
+A quick reversal doubles the recovery interval, up to 1,200 frames.
+Each 300 frames that a reduction holds removes one doubling. The Linux
+test `cargo test -p victory-gpu --test pressure` simulates three reversals
+and verifies recovery from level four in 2,250 eligible frames. It also
+covers missing telemetry, new failures and repeated increases.
+
+An RX 5700 test outside a shop at 1280×720 internal and 1920×1080 output
+recorded 29.22 and 29.31 FPS in consecutive 30-second windows on the
+previous build, and 29.40 and 29.32 FPS with the recovery change.
+Both used the extra texture publication wait and a warm cache. Neither
+run changed pressure level. These figures provide a stationary comparison
+only. Streaming under sustained driving load still needs verification.
+One earlier control attempt ended with an access violation before the
+first measurement window completed.

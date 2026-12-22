@@ -324,52 +324,11 @@ pub(crate) fn adaptive_drop(level: u32, band: u32) -> u32 {
     }
 }
 
-/// The streaming pressure: how far the streamed textures are thinned below
-/// the title's choice, by distance ([`adaptive_drop`]), so the title's
-/// streamed pool and the card hold what is near and needed now.
-///
-/// The title's streaming is sized for a console's memory. On a small card
-/// its pool fills, and the title then retries the loads refused at the
-/// pool's budget without end: tens of millions of refusals a minute, each
-/// under its pager's lock, the CPU spent on them and the refused models
-/// (roads, faces) and their lighting left out (#3080). Thinning far textures
-/// gives that room back to what is near, which the title then streams by its
-/// own jobs; its own priorities and prefetch by motion stay its own.
-///
-/// Stepped once a frame: up one level after [`RAISE_FRAMES`] frames in a row
-/// with refusals the elastic budget cannot absorb or below the card's
-/// [pressure floor](Figures::pressure_floor). Down one after a calm of
-/// [`LOWER_FRAMES`] frames (no refusals, the pool under nine tenths of its
-/// budget, pressure above the card's floor), the calm
-/// asked for doubling each time a lowering is undone soon after
-/// ([`BOUNCE_FRAMES`]), up to [`MOST_BOUNCES`] doublings. A card with room
-/// stays at level 0: nothing changes there.
-/// (LarpCity PR #5691.)
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Pressure {
-    pub(crate) level: u32,
-    /// Frames in a row under pressure, and calm.
-    hot: u32,
-    calm: u32,
-    /// Lowerings undone soon after, which lengthen the calm asked for.
-    bounces: u32,
-    /// Frames since the last lowering (saturating).
-    since_lower: u32,
-}
+mod pressure;
+#[cfg(test)]
+use pressure::{LOWER_FRAMES, MOST_BOUNCES, RAISE_FRAMES};
+use pressure::{MOST_PRESSURE, Pressure, Sample};
 
-/// One frame's figures for [`Pressure::step`].
-/// (LarpCity PR #5691.)
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Sample {
-    /// Refusals remaining after accounting for an increase in the pool budget.
-    pub(crate) refused: u64,
-    /// The pool's use in thousandths of its budget.
-    pub(crate) pool_milli: u64,
-    /// The minimum pressure level requested by the card budget.
-    pub(crate) card_floor: u32,
-}
-
-pub(crate) const MOST_PRESSURE: u32 = 4;
 const CARD_OVER_MOST: u32 = 2;
 const STREAM_MARGIN_DEFAULT: u64 = 5;
 
@@ -518,69 +477,6 @@ fn paging_stall(card: Option<Figures>) -> bool {
     next >= 2
 }
 
-const RAISE_FRAMES: u32 = 8;
-const LOWER_FRAMES: u32 = 450;
-const BOUNCE_FRAMES: u32 = 300;
-const MOST_BOUNCES: u32 = 3;
-
-impl Default for Pressure {
-    fn default() -> Self {
-        Self::NEW
-    }
-}
-
-impl Pressure {
-    /// At level 0, with no lowering behind it.
-    const NEW: Pressure = Pressure {
-        level: 0,
-        hot: 0,
-        calm: 0,
-        bounces: 0,
-        since_lower: u32::MAX,
-    };
-
-    /// Steps by one frame's figures; the new level if it changed.
-    pub(crate) fn step(&mut self, s: Sample) -> Option<u32> {
-        self.since_lower = self.since_lower.saturating_add(1);
-        // Use the same floor for raising and recovery. A return to the
-        // margin allows levels 4 and 3 to unwind while still holding 2.
-        let floor = if s.refused > 0 {
-            MOST_PRESSURE
-        } else {
-            s.card_floor.min(MOST_PRESSURE)
-        };
-        if self.level < floor {
-            self.calm = 0;
-            self.hot += 1;
-            if self.hot >= RAISE_FRAMES {
-                self.hot = 0;
-                if self.since_lower <= BOUNCE_FRAMES {
-                    self.bounces = (self.bounces + 1).min(MOST_BOUNCES);
-                }
-                self.level += 1;
-                return Some(self.level);
-            }
-            return None;
-        }
-        self.hot = 0;
-        if s.pool_milli >= 900 || self.level == floor {
-            self.calm = 0;
-            return None;
-        }
-        self.calm += 1;
-        if self.level > 0 && self.calm >= LOWER_FRAMES << self.bounces {
-            self.calm = 0;
-            self.level -= 1;
-            self.since_lower = 0;
-            if self.level == 0 {
-                self.bounces = self.bounces.saturating_sub(1);
-            }
-            return Some(self.level);
-        }
-        None
-    }
-}
-
 /// [`Pressure::level`], read at every band.
 static PRESSURE_LEVEL: AtomicU64 = AtomicU64::new(0);
 /// The frame the pressure was last stepped in.
@@ -725,7 +621,7 @@ pub(crate) fn pressure_tick(frame: u64) {
     if let Some(level) = p.step(Sample {
         refused: shortage,
         pool_milli,
-        card_floor,
+        card_floor: (card.is_some() || stalled).then_some(card_floor),
     }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
@@ -1563,15 +1459,15 @@ mod tests {
     const PRESSED: Sample = Sample {
         refused: 1000,
         pool_milli: 1000,
-        card_floor: 0,
+        card_floor: Some(0),
     };
     const CALM: Sample = Sample {
         refused: 0,
         pool_milli: 700,
-        card_floor: 0,
+        card_floor: Some(0),
     };
     const OVER_TARGET: Sample = Sample {
-        card_floor: CARD_OVER_MOST,
+        card_floor: Some(CARD_OVER_MOST),
         ..CALM
     };
 
@@ -1694,7 +1590,7 @@ mod tests {
         let covered = shortage(102, 0, 4 * GIB, Some(4 * GIB + (32 << 20)));
         let over = Sample {
             refused: covered,
-            card_floor: CARD_OVER_MOST,
+            card_floor: Some(CARD_OVER_MOST),
             ..PRESSED
         };
         assert_eq!(
@@ -1712,12 +1608,13 @@ mod tests {
         );
         // Held at the most.
         assert!(run(&mut p, PRESSED, 1000).is_empty());
-        // A full pool that takes what it asks for holds the level.
+        // A full pool without telemetry holds the level.
         assert!(
             run(
                 &mut p,
                 Sample {
                     pool_milli: 990,
+                    card_floor: None,
                     ..CALM
                 },
                 10_000
@@ -1802,11 +1699,11 @@ mod tests {
     fn early_pressure_ramps_holds_and_recovers_without_refusals() {
         let mut p = Pressure::default();
         let near = Sample {
-            card_floor: 3,
+            card_floor: Some(3),
             ..CALM
         };
         let full = Sample {
-            card_floor: MOST_PRESSURE,
+            card_floor: Some(MOST_PRESSURE),
             ..CALM
         };
         assert_eq!(run(&mut p, near, RAISE_FRAMES * 3), [1, 2, 3]);
@@ -1931,7 +1828,7 @@ mod tests {
                 used: used << 20,
             };
             let over = Sample {
-                card_floor: f.pressure_floor(),
+                card_floor: Some(f.pressure_floor()),
                 ..CALM
             };
             let mut p = Pressure::default();
@@ -1941,11 +1838,13 @@ mod tests {
             }
             assert!(run(&mut p, over, 10_000).is_empty());
             let margin = Sample {
-                card_floor: Figures {
-                    used: f.budget,
-                    ..f
-                }
-                .pressure_floor(),
+                card_floor: Some(
+                    Figures {
+                        used: f.budget,
+                        ..f
+                    }
+                    .pressure_floor(),
+                ),
                 ..CALM
             };
             assert_eq!(run(&mut p, margin, LOWER_FRAMES * 3), [3, 2]);
@@ -1958,7 +1857,7 @@ mod tests {
         let mut p = Pressure::default();
         assert_eq!(run(&mut p, OVER_TARGET, RAISE_FRAMES * 2), [1, 2]);
         let over = Sample {
-            card_floor: MOST_PRESSURE,
+            card_floor: Some(MOST_PRESSURE),
             ..CALM
         };
         for _ in 0..10 {

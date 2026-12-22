@@ -1531,3 +1531,22 @@ pipeline wait frames and about seven dropped indirect executions per
 frame. These stationary samples cannot establish geometry completeness,
 cutscene stability or 30 FPS during driving. Keep the extra wait available
 when investigating GPU faults.
+
+### Tracking streamed mip levels
+
+The runtime records one 16-bit completion mask per texture slice, following
+[LowSpec 1.4.0](https://github.com/sazory28/vodka-nomesh-lowspec/commit/f36ee5c9100918a3d016486db09252be87bb2627).
+Four slices fit inline. Larger arrays grow as pieces arrive. The format
+reader currently accepts up to 16 levels. If that limit increases, widen
+the mask before accepting the new layouts. A partial upload must still
+cover every requested slice and level before a wider range can be used.
+
+Run `cargo test -p victory-gpu --test mip_completion` on Linux to compare
+the masks against a set of completed pairs. Tests cover duplicate and
+out-of-order reads, partial arrays, one-slice volumes and out-of-range
+pieces. A synthetic release-mode test on Linux inserted all but one
+piece of an eight-level texture, checked for any completed level and
+counted missing pieces. Median time per iteration over nine batches of
+100,000 iterations was 155 ns with the tree and 19 ns with masks for one
+slice. Six slices took 1,507 ns and 135 ns respectively. This measures
+CPU bookkeeping only. It excludes detiling, GPU uploads and rendering.

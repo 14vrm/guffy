@@ -39,6 +39,9 @@ cc = "1"
 [target.'cfg(windows)'.dev-dependencies]
 victory-shader = { workspace = true, features = ["host"] }
 
+[dev-dependencies]
+smallvec = "1.16"
+
 [features]
 # Debugging switches (frame capture, the host debug layer, per-draw data).
 diagnostics = []

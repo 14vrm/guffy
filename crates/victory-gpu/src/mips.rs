@@ -377,8 +377,8 @@ struct Change {
     /// allocation can retain one outstanding unit until publication.
     open: u32,
     issued: bool,
-    /// The new levels' pieces detiled from its buffers, (level, slice).
-    done: BTreeSet<(u32, u32)>,
+    /// One bit per completed mip level in each slice.
+    done: completion::Masks,
     /// The name of its texture, if the handle's content has one.
     name: Option<Name>,
     /// Its texture was found in the store ([`Store::find`]): the change is
@@ -874,7 +874,7 @@ fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
         hosted,
         open: 0,
         issued: false,
-        done: BTreeSet::new(),
+        done: completion::Masks::new(),
         name,
         found,
         found_hashes,
@@ -1051,10 +1051,8 @@ fn read_levels(r: &Record, c: &Change, shape: &Shape, offset: u64, len: usize) -
 }
 
 fn record_pieces(c: &mut Change, new: (u32, u32), slices: u32, pieces: Vec<(u32, u32)>) {
-    c.done.extend(pieces);
-    if new.1 > c.new.1
-        && (new.0..new.1).all(|level| (0..slices).all(|slice| c.done.contains(&(level, slice))))
-    {
+    completion::mark(&mut c.done, slices, pieces);
+    if new.1 > c.new.1 && completion::missing(&c.done, new, slices) == 0 {
         c.new = new;
     }
 }
@@ -2607,11 +2605,7 @@ fn advance_until(
                 && shown.is_none_or(|base| base > c.new.1);
             // A widened recovery read can supply extra retained pieces
             // while failing to detile any of the requested new levels.
-            let no_new = !drop_only
-                && !c
-                    .done
-                    .iter()
-                    .any(|&(level, _)| (c.new.0..c.new.1).contains(&level));
+            let no_new = !drop_only && !completion::any(&c.done, c.new);
             if gap || (drop_only && shown == Some(c.first)) || no_new {
                 r.changes.pop_front();
                 continue;
@@ -2654,14 +2648,11 @@ fn advance_until(
     None
 }
 
-fn missing_pieces(shape: &Shape, new: (u32, u32), done: &BTreeSet<(u32, u32)>) -> usize {
+fn missing_pieces(shape: &Shape, new: (u32, u32), done: &[u16]) -> usize {
     let layout = shape.layout();
     let volume = layout.desc.dimension == victory_formats::texture::Dimension::Tex3d;
     let slices = if volume { 1 } else { layout.slices };
-    (new.0..new.1.min(layout.desc.mips))
-        .flat_map(|level| (0..slices).map(move |slice| (level, slice)))
-        .filter(|p| !done.contains(p))
-        .count()
+    completion::missing(done, (new.0, new.1.min(layout.desc.mips)), slices)
 }
 
 fn retained_levels(
@@ -3193,6 +3184,7 @@ pub(crate) fn submission() {
     maintenance::submit(crate::frame::current());
 }
 
+mod completion;
 mod headroom;
 mod maintenance;
 

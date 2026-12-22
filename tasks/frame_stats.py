@@ -31,6 +31,8 @@ def summarize(rows, start, end):
         duration = int(row["frame_us"])
         if duration <= 0:
             raise ValueError("invalid frame duration")
+        if not samples:
+            baseline = before
         times.append(duration / 1000)
         samples.append(row)
     if not times:
@@ -47,7 +49,25 @@ def summarize(rows, start, end):
                   median_ms=statistics.median(times),
                   p95_ms=times[math.ceil(n * .95) - 1],
                   p99_ms=times[math.ceil(n * .99) - 1],
-                  worst_ms=times[-1])
+                  worst_ms=times[-1],
+                  over_30fps_budget_pct=100 * sum(t > 1000 / 30 for t in times) / n)
+    # Cumulative recording counters include startup and can predate the scene.
+    # Use the same endpoints as the native-present check. Older CSVs may
+    # lack columns, and absent readings are not measurements of zero.
+    totals = {}
+    for key in ("mesh_batches", "mesh_batch_items", "mesh_scoped_barriers",
+                "mesh_slot_reused", "dropped_draws"):
+        field = key + "_total"
+        values = [int(r[field]) for r in itertools.chain((baseline,), samples)
+                  if r.get(field) not in (None, "")]
+        if len(values) != n + 1:
+            continue
+        if any(a > b for a, b in zip(values, values[1:])):
+            raise ValueError(f"counter reset in {field}")
+        totals[key] = values[-1] - values[0]
+        result[key + "_per_frame"] = totals[key] / n
+    if totals.get("mesh_batches") and "mesh_batch_items" in totals:
+        result["mesh_items_per_batch"] = totals["mesh_batch_items"] / totals["mesh_batches"]
     for key in ("submission_prepare_us", "submission_wait_us", "pso_wait_us",
                 "present_call_us", "pacer_wait_us", "heapfeed_us"):
         values = [int(r[key]) for r in samples if r.get(key) not in (None, "")]

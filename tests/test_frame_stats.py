@@ -46,6 +46,33 @@ class FrameStats(unittest.TestCase):
         self.assertEqual(summarize(rows, 0, 10)["heapfeed_mean_ms"], 0.5)
         self.assertNotIn("heapfeed_mean_ms", summarize(frames(), 0, 10))
 
+    def test_scene_workload_and_frame_budget(self):
+        rows = list(frames())
+        for i, row in enumerate(rows):
+            row.update(mesh_batches_total=1000 + 2 * i,
+                       mesh_batch_items_total=10000 + 32 * i,
+                       mesh_scoped_barriers_total=0)
+        rows[101]["frame_us"] = 33333
+        rows[102]["frame_us"] = 33334
+        rows[102]["mesh_batch_items_total"] += 4
+        result = summarize(rows, 1, 1.02)
+        self.assertEqual(result["over_30fps_budget_pct"], 50)
+        self.assertEqual(result["mesh_batches_per_frame"], 2)
+        self.assertEqual(result["mesh_items_per_batch"], 17)
+        self.assertEqual(result["mesh_scoped_barriers_per_frame"], 0)
+        self.assertNotIn("dropped_draws_per_frame", result)
+
+    def test_incomplete_or_reset_mesh_totals(self):
+        rows = list(frames())
+        for row in rows:
+            row.update(mesh_batches_total=1, mesh_batch_items_total=10)
+        self.assertNotIn("mesh_items_per_batch", summarize(rows, 0, 10))
+        rows[2]["mesh_batch_items_total"] = ""
+        self.assertNotIn("mesh_batch_items_per_frame", summarize(rows, 0, 10))
+        rows[3]["mesh_batches_total"] = 0
+        with self.assertRaisesRegex(ValueError, "mesh_batches_total"):
+            summarize(rows, 0, 10)
+
     def test_bounds(self):
         self.assertEqual(summarize(frames(), 1, 2)["frames"], 100)
         with self.assertRaises(ValueError):

@@ -2408,24 +2408,29 @@ pub(crate) fn placed(view: &View) {
         told(address);
         return;
     };
-    let (kind, refill, others) = with_registry(|r| {
+    #[cfg(feature = "diagnostics")]
+    let mut others = Vec::new();
+    let (kind, refill) = with_registry(|r| {
         let found = match r.entries.get(&address) {
             Some(e) if e.key == key && e.first == first => (AGAIN, Some(e.hosted.clone())),
             Some(e) if e.key == key => (LEVELS, None),
             Some(_) => (OTHER, None),
             None => (NEW, None),
         };
-        // Other entries this event's range meets, with their events.
-        let others: Vec<(u64, u64)> = r
-            .meeting(address, address + shape.len.max(1))
-            .into_iter()
-            .filter(|&a| a != address)
-            .filter_map(|a| r.entries.get(&a).map(|e| (a, e.serial)))
-            .collect();
-        if !others.is_empty() {
-            add(OVERLAPS, 1);
+        #[cfg(feature = "diagnostics")]
+        {
+            for a in r.meeting(address, address + shape.len.max(1)) {
+                if a != address
+                    && let Some(e) = r.entries.get(&a)
+                {
+                    others.push((a, e.serial));
+                }
+            }
+            if !others.is_empty() {
+                add(OVERLAPS, 1);
+            }
         }
-        (found.0, found.1, others)
+        found
     });
     add(EVENTS + kind, 1);
     let refilled = refill.is_some();
@@ -2508,8 +2513,6 @@ pub(crate) fn placed(view: &View) {
         let shards = texture_shards();
         with_queue(|q| q.enqueue(late, frame, shards));
     });
-    #[cfg(not(feature = "diagnostics"))]
-    let _ = others;
     #[cfg(feature = "diagnostics")]
     add(EVENT_US, began.elapsed().as_micros() as u64);
 }
@@ -5552,6 +5555,7 @@ mod at {
     pub(super) const NO_TEXTURE_OTHER: usize = 15;
     pub(super) const NO_TEXTURE_NONE: usize = 16;
     pub(super) const CLAMPED: usize = 17;
+    #[cfg(feature = "diagnostics")]
     pub(super) const OVERLAPS: usize = 18;
     pub(super) const OWN_WRITES: usize = 19;
     pub(super) const RELEASES: usize = 20;

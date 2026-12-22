@@ -1505,3 +1505,29 @@ run changed pressure level. These figures provide a stationary comparison
 only. Streaming under sustained driving load still needs verification.
 One earlier control attempt ended with an access violation before the
 first measurement window completed.
+
+### Cost of the deferred texture publication wait
+
+The RX 5700 comparison below uses the same recovery build, 720p internal
+resolution, 1080p Wayland output, grid 64 and the 64-slot mesh pool.
+Frame generation, asynchronous compute, GPU fault tracing and DRED were
+off. Each row covers 30 seconds starting 14 seconds after the first
+nonzero dropped-draw counter. Each launch used a fresh copy of the scene's
+save and the same warm cache.
+
+| Scene | `VICTORY_SYNC_TEXTURE_VIEWS` | FPS | 1% low FPS | P99 ms | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shop | 1 | 29.40 | 15.75 | 59.85 | 6.93 |
+| Shop | 0 | 30.48 | 23.79 | 38.62 | 6.76 |
+| Shop repeat | 0 | 30.67 | 25.56 | 37.94 | 6.77 |
+| Truck yard | 1 | 30.82 | 23.25 | 38.17 | 6.78 |
+| Truck yard | 0 | 31.15 | 24.47 | 39.12 | 6.79 |
+
+The shop showed a repeatable gain with normal texture publication.
+Traffic and mesh workload varied in the truck yard, where the difference
+was smaller. The truck control lost external monitoring partway through,
+but the in-game frame log covered the window. All runs recorded zero
+pipeline wait frames and about seven dropped indirect executions per
+frame. These stationary samples cannot establish geometry completeness,
+cutscene stability or 30 FPS during driving. Keep the extra wait available
+when investigating GPU faults.

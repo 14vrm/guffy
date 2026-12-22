@@ -1637,3 +1637,37 @@ behind copy waits from 4.64 to 3.16 ms per frame but occupied 2.01 ms
 on the graphics list. The trial was removed. Direct mapped writes also
 regressed the profiled run from 26.57 to 20.87 FPS. The normal batched
 copy queue remains the default.
+
+### Comparing mesh work and upload cost
+
+Use `python3 tasks/frame_stats.py frames.csv START END` with elapsed
+seconds for a single scene. The summary reports the percentage of native
+frame intervals longer than 1/30 second. Lower is better. For complete
+cumulative counters it also reports work recorded per frame and the
+ratio of mesh items to batches. These counters measure submitted work
+at recording time. They cannot tell whether all geometry was visible.
+
+The following RX 5700 runs used the same construction-site timing window,
+adaptive dispatch and the matrix pair. The scoped run enabled both
+`VICTORY_MESH_ROOT_DELTA=1` and `VICTORY_MESH_SCOPED_BARRIERS=1`.
+The direct run used `VICTORY_OBJECT_DIRECT=1` with normal mesh recording.
+
+| Mode | Mesh items/frame | Prepare ms | FPS | 1% low | P99 ms | Over budget |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Normal | 4,751 | 4.44 | 28.49 | 23.56 | 41.53 | 80.05% |
+| Scoped | 5,065 | 4.68 | 28.31 | 23.63 | 40.45 | 83.57% |
+| Direct | 5,062 | 8.75 | 28.03 | 17.40 | 51.89 | 65.01% |
+| Normal repeat | 4,788 | 4.28 | 28.32 | 22.03 | 41.00 | 81.06% |
+
+Scoped recording issued 47.09 scoped barriers per frame. Direct writes
+improved the share of frames meeting the budget but had worse slow frames.
+All four samples recorded zero pipeline waits and roughly seven dropped
+draws per frame. Traffic varied. Keep the default queued uploads.
+
+An experimental 256 KiB direct-write limit reduced preparation to
+4.47 ms but averaged 26.75 FPS with 5,282 mesh items per frame. At
+1 MiB, the game stalled between submissions and later logged a null
+write before the walk. No GPU reset appeared in the kernel log. The
+normal repeat used that binary with direct writes off and completed the
+walk. This single failure does not identify a cause. The size limit
+was removed.

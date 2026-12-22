@@ -1730,3 +1730,28 @@ at this level. No texture, lighting or resolution setting changed between
 samples. A separate GPU timing run with the extra wait measured 12.50 ms
 between lists, including 6.24 ms behind a copy-queue wait. These intervals
 can overlap CPU work and include profiling overhead.
+
+### Heap upload batching on RDNA1
+
+Set `VICTORY_HEAP_GAP_BUDGET_MB` to 1, 2, 3 or 4 before startup to
+limit the total gap bytes copied per heap flush in MiB. Missing or invalid
+values select 1 MiB. A higher limit can reduce the number of copy commands
+at the cost of copying additional unchanged bytes. The per-gap limit,
+256 KiB span cap and GPU-written range exclusions still apply. Changing
+this setting leaves pipeline cache identity intact.
+
+Four warm-cache RX 5700 runs used the same build, save and street camera
+at 1280×720 reconstructed to 1920×1080 with frame generation off. Each
+sample covered seconds 20 through 80 after the first recorded dropped
+draw. The order was 4, 1, 1, 4 MiB. Values are means of two runs per limit.
+
+| Gap budget | FPS | 1% low FPS | P99 frame time | Submission preparation | Peak local memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 MiB | 23.96 | 14.38 | 60.15 ms | 8.67 ms | 7.36 GiB |
+| 4 MiB | 24.55 | 15.83 | 58.23 ms | 7.41 ms | 7.36 GiB |
+
+Traffic varied. Dropped indirect executions averaged 8.84 and 10.34
+per frame respectively. Both settings reached level 3 texture pressure
+and neither recorded pipeline waits. The samples suggest a small gain
+in this scene. They do not establish visual equivalence during movement,
+long-session stability or a sustained 30 FPS.

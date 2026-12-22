@@ -51,6 +51,22 @@ def verify(inputs):
         raise ValueError(f"Unexpected Vodka build inputs in {inputs}")
 
 
+def install_inputs(inputs, dest):
+    """Publish verified inputs under the caller's lock, even after a partial cache restore."""
+    verify(inputs)
+    (inputs / LEGACY).touch()
+    # The staging directory is temporary and on the same filesystem as dest.
+    previous = inputs.parent / "previous"
+    if dest.exists():
+        dest.rename(previous)
+    try:
+        inputs.rename(dest)
+    except OSError:
+        if previous.exists():
+            previous.rename(dest)
+        raise
+
+
 def prepare(tmp):
     if not (DEST / LEGACY).exists():
         vodka, legacy = tmp / "vodka", tmp / "legacy"
@@ -72,9 +88,7 @@ def prepare(tmp):
         inputs.mkdir()
         for name in ("shaders", "third-party", "patches", "LICENSE"):
             (vodka / name).rename(inputs / name)
-        verify(inputs)
-        (inputs / LEGACY).touch()
-        inputs.rename(DEST)
+        install_inputs(inputs, DEST)
     else:
         verify(DEST)
 

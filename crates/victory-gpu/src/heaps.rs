@@ -1653,6 +1653,31 @@ pub(crate) fn counts() -> [u64; 5] {
     ]
 }
 
+fn trim_candidates(card: bool, commit: bool) -> impl Iterator<Item = Kind> {
+    [
+        Kind::Card,
+        Kind::CardTilesFixed,
+        Kind::Upload,
+        Kind::ReadBack,
+        Kind::Shared,
+    ]
+    .into_iter()
+    .filter(move |kind| if kind.on_card() { card } else { commit })
+}
+
+#[test]
+fn idle_sweep_only_locks_pools_under_pressure() {
+    use Kind::*;
+    let pools = |a, b| trim_candidates(a, b).collect::<Vec<_>>();
+    assert!(pools(false, false).is_empty());
+    assert_eq!(pools(true, false), [Card, CardTilesFixed]);
+    assert_eq!(pools(false, true), [Upload, ReadBack, Shared]);
+    assert_eq!(
+        pools(true, true),
+        [Card, CardTilesFixed, Upload, ReadBack, Shared]
+    );
+}
+
 pub(crate) fn trim_idle(card_pressure: bool, commit_pressure: bool, now: u64) {
     let card_idle = card_pressure.then(|| {
         crate::cardmem::figures()
@@ -1661,13 +1686,7 @@ pub(crate) fn trim_idle(card_pressure: bool, commit_pressure: bool, now: u64) {
     });
     let mut retired = Vec::new();
     {
-        for kind in [
-            Kind::Card,
-            Kind::CardTilesFixed,
-            Kind::Upload,
-            Kind::ReadBack,
-            Kind::Shared,
-        ] {
+        for kind in trim_candidates(card_pressure, commit_pressure) {
             let mut pool = pool(kind);
             let growth = pool.growth;
             let index = if kind.on_card() {

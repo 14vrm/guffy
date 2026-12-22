@@ -28,6 +28,8 @@ use crate::pipeline::host::{HostPipeline, RectMode};
 use crate::shadow::UploadUnavailable;
 use crate::tablefill::Described;
 
+mod adaptive;
+mod tiles;
 mod water;
 
 /// A missing copy may have a defined fallback. A refused upload must
@@ -16563,7 +16565,7 @@ impl State {
         }
         if let Some((param, dword)) = parts {
             unsafe {
-                for part in 0..crate::indirect::SPLIT {
+                for part in 0..self.dispatch_parts(&p) {
                     list.list.SetComputeRoot32BitConstant(
                         param,
                         part * crate::indirect::PART,

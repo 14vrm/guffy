@@ -1671,3 +1671,62 @@ write before the walk. No GPU reset appeared in the kernel log. The
 normal repeat used that binary with direct writes off and completed the
 walk. This single failure does not identify a cause. The size limit
 was removed.
+
+### Texture publication and submission on RDNA1
+
+Use the normal submission order for play. Two tests with submission
+ahead enabled crashed with access violations at different addresses.
+One used four translation threads and crashed shortly after loading.
+Another used six and failed during loading. Neither logged a kernel GPU
+reset. The cause is unresolved. Both failures are excluded from the timing
+table because they did not complete a sample.
+
+To select the normal runtime behavior explicitly, set these variables
+after sourcing the runtime and prefix environments in Bash. Use the
+[usual launch command](../README.md#3-launch) with the same data and
+cache directories.
+
+```bash
+export VICTORY_SYNC_TEXTURE_VIEWS=0
+export VICTORY_SUBMIT_AHEAD=0
+```
+
+For a texture publication fault investigation, set
+`VICTORY_SYNC_TEXTURE_VIEWS=1` to drain earlier GPU work before
+updating waiting views. The experimental `VICTORY_SUBMIT_AHEAD=1`
+moves detached lists, signals and waits onto a worker thread. The title
+waits for queued work at presentation. Both switches are independent
+of async compute.
+
+The following measurements used a Radeon RX 5700 with 8 GiB VRAM,
+Ryzen 5 5600, 16 GiB RAM, RADV 26.3.2 and Wayland. Each run loaded
+a fresh copy of one save with a warm shader cache and sampled 60 seconds
+in a stationary street scene. The window began 20 seconds after the first
+nonzero dropped-draw count. The title upscaled 1280×720 to 1920×1080
+with TAAU. All runs used six translation threads, grid 64, the 64-slot
+mesh pool, no frame generation, no async compute and no DRED or VKD3D
+fault tracing.
+
+| Texture publication | Submit ahead | FPS | 1% low FPS | P99 ms | Peak local GiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Extra wait | Off | 23.99 | 13.27 | 68.22 | 7.40 |
+| Extra wait | Off | 23.79 | 13.43 | 70.08 | 7.49 |
+| Normal | Off | 24.08 | 14.21 | 61.73 | 7.34 |
+| Normal | Off | 24.67 | 15.41 | 59.23 | 7.34 |
+| Extra wait | On | 23.20 | 12.71 | 71.13 | 7.57 |
+| Normal | On | 24.60 | 15.16 | 59.64 | 7.35 |
+| Normal | On | 24.65 | 15.29 | 60.04 | 7.34 |
+
+A separate run with eight translation threads and submission ahead
+averaged 23.61 FPS with a 15.01 FPS 1% low and 62.35 ms P99.
+Traffic varied, and all samples recorded
+some dropped indirect executions. These runs had no recorded pipeline
+waits and cannot establish cold-cache performance, cutscene safety or
+long-session stability.
+
+Both controls and normal publication runs reported level 3 texture
+pressure during gameplay. The existing streamer can thin distant textures
+at this level. No texture, lighting or resolution setting changed between
+samples. A separate GPU timing run with the extra wait measured 12.50 ms
+between lists, including 6.24 ms behind a copy-queue wait. These intervals
+can overlap CPU work and include profiling overhead.

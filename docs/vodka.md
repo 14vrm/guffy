@@ -1601,3 +1601,39 @@ grid 64 and no frame generation. None recorded a pipeline wait.
 
 Draw counts varied from roughly 5,400 to 6,000 per frame. The difference
 in average FPS cannot be attributed to the shader change alone.
+
+### Adaptive indirect dispatch on RDNA1
+
+Set `VICTORY_INDIRECT_ADAPTIVE_SPLIT=1` before launch to test the tile
+bounds adapted from [Sazory's LowSpec 1.4.0](https://github.com/sazory28/vodka-nomesh-lowspec/commit/f36ee5c9100918a3d016486db09252be87bb2627).
+Unset it or set it to zero to restore fixed dispatch counts. This runtime
+switch leaves shader compilation and the six-record GPU clamp unchanged.
+
+The renderer checks the shader, thread dimensions, descriptor layout,
+texture extent and list capacity for final gather and projected decals.
+It omits trailing calls only when the tile grid bounds the work. Unknown
+layouts, conflicting metadata, shadow lists and water use the full count.
+Look for `adaptive indirect split shortened a dispatch` in the log to
+confirm activation. A decal resolve used one part on the RX 5700.
+
+The same release binary ran the construction-site test above using the
+matrix pair, warm caches and a fresh copy of the same save each time.
+Each row covers 28 seconds with GPU timestamps disabled.
+
+| Dispatch mode | FPS | 1% low FPS | P99 ms | Worst ms | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Fixed | 28.19 | 23.78 | 41.35 | 43.88 | 7.16 |
+| Adaptive | 28.49 | 23.56 | 41.53 | 45.15 | 7.00 |
+
+Both runs recorded zero pipeline waits. Traffic and parked vehicles
+differed. The 0.30 FPS spread needs replication before changing defaults.
+These short samples do not establish stability during long drives.
+
+Separate upload experiments on this route retained the matrix pair.
+Compute scatter with a 2048-byte gap averaged 27.20 FPS. A trial routing
+the same disjoint ranges through graphics-list copies averaged 27.93 FPS.
+With GPU timestamps enabled, graphics copies reduced the measured gap
+behind copy waits from 4.64 to 3.16 ms per frame but occupied 2.01 ms
+on the graphics list. The trial was removed. Direct mapped writes also
+regressed the profiled run from 26.57 to 20.87 FPS. The normal batched
+copy queue remains the default.

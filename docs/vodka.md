@@ -1550,3 +1550,54 @@ counted missing pieces. Median time per iteration over nine batches of
 100,000 iterations was 155 ns with the tree and 19 ns with masks for one
 slice. Six slices took 1,507 ns and 135 ns respectively. This measures
 CPU bookkeeping only. It excludes detiling, GPU uploads and rendering.
+
+### Optional LowSpec matrix shaders
+
+Two compute shaders from [sazory28's LowSpec 1.4.0](https://github.com/sazory28/vodka-nomesh-lowspec/commit/f36ee5c9100918a3d016486db09252be87bb2627)
+use shared memory to combine partial matrix products. The replacement
+changes floating-point reduction order. It remains experimental.
+
+After a normal Proton runtime build, run the following from the repository
+root with Python 3.10 or newer and DXC on PATH or named by `DXC`.
+
+```bash
+python3 tasks/vodka-deps.py --matmul-pack
+```
+
+The helper verifies four source hashes, compiles the standard and wide
+heap variants, and stages a separate copy of the shader pack. Only the
+first preparation needs network access. After a runtime upgrade, move
+`target/lowspec-matmul` aside and repeat the command. Use the normal
+heap layout with this pack. Add this line after sourcing the environment
+in the usual Bash launch block.
+
+```bash
+export VICTORY_SHADER_REPLACE="Z:$PWD/target/lowspec-matmul"
+```
+
+Run `unset VICTORY_SHADER_REPLACE` to return to the bundled shaders.
+Keep the same prefix and cache. On the RX 5700 the first run missed
+two shader cache entries and the next launch missed none.
+
+At a construction site, GPU timestamps measured 0.119 ms per frame
+combined for the original pair over 972 frames and 0.069 ms for the
+replacements over 814 frames. The respective dispatch counts averaged
+9.30 and 9.00 per frame. Each figure uses complete timing reports within
+36 seconds after walking out of the shop's parking area. Traffic varied.
+The measured savings apply only to those two shaders. The unprofiled
+construction-site runs remained below 30 FPS.
+
+The following 28-second windows begin one second after the same five-second
+walk toward the site. The first replacement run used a pack beside the
+binary. The repeat used the pack built by the helper. All three used
+1280×720 internal resolution, 1920×1080 output, normal texture publication,
+grid 64 and no frame generation. None recorded a pipeline wait.
+
+| Pack | FPS | 1% low FPS | P99 ms | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: |
+| Bundled | 27.50 | 21.35 | 41.78 | 7.11 |
+| Matrix pair | 28.10 | 23.50 | 41.31 | 7.10 |
+| Matrix pair repeat | 28.14 | 18.64 | 45.51 | 7.13 |
+
+Draw counts varied from roughly 5,400 to 6,000 per frame. The difference
+in average FPS cannot be attributed to the shader change alone.

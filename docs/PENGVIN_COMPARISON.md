@@ -79,3 +79,34 @@ Inspect shadow edges, faces, reflections and foliage. Collect frame times,
 GPU waits, memory growth, swap activity and faults for 90 minutes before
 making a stability claim. Historical captures are useful for ranking
 candidate work but cannot substitute for this comparison.
+
+## RX 5700 house tests
+
+PengVIn at `0dd61cb` packs a compute mesh stream. Bittersweet tested
+linked packing separately from command recording changes on Navi 10.
+The test used Series S, 720p internal rendering, 1080p output, grid 64,
+no frame generation, no async compute and DRED markers enabled. Each
+launch read the same copied manual save. The packed run created 2,154
+packed pipeline instances. Summing one group per instance gave 10.18%
+less scratch space. Its camera faced the TV and averaged 3,909 mesh
+items per frame versus 3,189 in the first control. The 26.0 and 26.4 FPS
+results cannot isolate packing. It stays off by default.
+
+A separate Bittersweet optimization in `3cb09f8` reuses the oldest trace
+string and encodes short markers inline. The table includes frames with
+3,150 to 3,249 mesh items from 25-second CPU profiling windows, filtering
+out much lighter idle camera shots. The two control windows came from
+separate launches. The revised windows came from one launch.
+
+| Window | Frames in range | Rendered FPS | Median frame (ms) | P99 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Control 1 | 444 | 26.28 | 37.42 | 52.80 |
+| Control 2 | 388 | 27.07 | 36.40 | 48.50 |
+| Marker reuse 1 | 451 | 27.15 | 36.33 | 51.34 |
+| Marker reuse 2 | 265 | 27.89 | 35.60 | 46.91 |
+
+Unfiltered, the first control and first revised windows averaged 26.41
+and 27.48 FPS with 3,189 and 3,185 mesh items per frame. P99 went from
+53.26 to 53.91 ms. Both had zero pipeline wait time. Idle animation,
+traffic and sampling variability limit this comparison. Sustained gains
+in dense areas and improved tail latency remain unverified.

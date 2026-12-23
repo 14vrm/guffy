@@ -6662,9 +6662,17 @@ mod tests {
             eprintln!("no host GPU; skipped");
             return;
         }
+        // VKD3D can expose sRGB buffer reads independently of typed writes.
+        // The uncached device-query test checks the individual capability bits.
         for format in [DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_FORMAT_D32_FLOAT] {
-            assert!(!buffer_view_ok(format, 0, 16, 0, false, 4096, false));
-            assert!(!buffer_view_ok(format, 0, 16, 0, false, 4096, true));
+            let support = format_support(format);
+            let buffer = support.contains(D3D12_FORMAT_SUPPORT1_BUFFER);
+            let typed = support.contains(D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW);
+            assert_eq!(buffer_view_ok(format, 0, 16, 0, false, 4096, false), buffer);
+            assert_eq!(
+                buffer_view_ok(format, 0, 16, 0, false, 4096, true),
+                buffer && typed
+            );
         }
         for format in [DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_UINT] {
             for uav in [false, true] {
@@ -6820,6 +6828,12 @@ mod tests {
             }
             .unwrap();
             let supports_buffer = support.Support1.0 & D3D12_FORMAT_SUPPORT1_BUFFER.0 != 0;
+            let typed =
+                support.Support1.0 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW.0 != 0;
+            assert_eq!(
+                buffer_view_ok(format, 0, 16, 0, false, 4096, true),
+                supports_buffer && typed
+            );
             if format == DXGI_FORMAT_D32_FLOAT || !crate::host::on_wine() {
                 assert!(
                     !supports_buffer,
@@ -6857,8 +6871,8 @@ mod tests {
         }
         .unwrap();
         assert_ne!(support.Support1.0 & D3D12_FORMAT_SUPPORT1_BUFFER.0, 0);
-        let expected_uav = crate::host::on_wine()
-            || support.Support1.0 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW.0 != 0;
+        let expected_uav =
+            support.Support1.0 & D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW.0 != 0;
         assert!(buffer_view_ok(format, 0, 16, 0, false, 4096, false));
         assert_eq!(
             buffer_view_ok(format, 0, 16, 0, false, 4096, true),

@@ -1111,6 +1111,26 @@ in elapsed time does not predict full startup time or gameplay FPS.
 
 #### Warm startup and VKD3D-Proton fault reporting
 
+For routine play on the RX 5700, leave `fault` out of `VKD3D_CONFIG`.
+Keep other options unchanged. Enable it when collecting a GPU fault
+report. The first launch after changing modes may need to populate a
+different pipeline cache. Keep both directories if switching frequently.
+
+With the isolated PengVIn RADV build, all 6,852 inspected fault-mode
+blobs contained an empty Vulkan pipeline cache. All 6,806 inspected
+normal-mode blobs contained driver data. A successful blob load alone
+does not show whether RADV can skip compilation.
+
+On the same RX 5700 and runtime binary, a warm launch with fault capture
+took about 175 seconds from the first runtime log entry to render phase
+completion. A warm run without it took 44.8 seconds and reached gameplay
+using a copied save. The render waits were 120.7 and 7.0 seconds,
+respectively. The runs began those waits with 5,932 and 3,150 pipelines
+queued. Menu timing and workload differed, so these are observations,
+not a controlled speedup ratio.
+
+##### Earlier measurements
+
 Two RX 5700 runs of `2877bec` used copies of the same save, GE-Proton
 11-19, Series S, grid 64, 1280×720 upscaled to 1920×1080 and
 `VICTORY_SYNC_TEXTURE_VIEWS=1`. Frame generation and async compute were

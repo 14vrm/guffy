@@ -4038,7 +4038,7 @@ static BUDGET_FALLBACKS: AtomicU64 = AtomicU64::new(0);
 /// it (`crate::allocators`).
 pub(crate) struct HostList {
     legacy_buffers: Mutex<crate::barriers::legacy::Buffers>,
-    close_trace: Mutex<(u64, std::collections::VecDeque<(u64, String)>)>,
+    close_trace: Mutex<CloseTrace>,
     pub(crate) list: ID3D12GraphicsCommandList,
     /// The same list as `ID3D12GraphicsCommandList7`, for its `Barrier`
     /// (`crate::barriers`): cast once when the list is made.
@@ -16979,6 +16979,69 @@ impl Drop for HostList {
     }
 }
 
+type CloseTrace = (u64, std::collections::VecDeque<(u64, String)>);
+
+fn record_close_trace(trace: &mut CloseTrace, text: std::borrow::Cow<'_, str>) {
+    let index = trace.0;
+    trace.0 = index.saturating_add(1);
+    let oldest = if trace.1.len() >= 32 {
+        trace.1.pop_front()
+    } else {
+        None
+    };
+    // Marker names are also kept in the DRED notes. Reuse the oldest
+    // trace string instead of cloning every draw's name.
+    let mut name = match (text, oldest) {
+        (std::borrow::Cow::Borrowed(src), Some((_, mut buf))) => {
+            src.clone_into(&mut buf);
+            buf
+        }
+        (name, _) => name.into_owned(),
+    };
+    if name.len() > 512
+        && let Some((at, _)) = name.char_indices().nth(512)
+    {
+        name.truncate(at);
+    }
+    trace.1.push_back((index, name));
+}
+
+fn marker_text(what: &str) -> smallvec::SmallVec<[u16; 128]> {
+    what.encode_utf16().chain([0]).collect()
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    #[test]
+    fn marker_text_keeps_unicode_and_terminator() {
+        for text in [String::new(), "a🦊".repeat(42), "é🦊".repeat(180)] {
+            let expected: Vec<u16> = text.encode_utf16().chain([0]).collect();
+            let actual = marker_text(&text);
+            assert_eq!(actual.as_slice(), expected);
+            assert_eq!(actual.spilled(), expected.len() > 128);
+        }
+    }
+
+    #[test]
+    fn trace_reuses_storage_in_order_and_truncates_by_character() {
+        let mut trace = CloseTrace::default();
+        let long = "é".repeat(520);
+        for _ in 0..32 {
+            record_close_trace(&mut trace, long.as_str().into());
+        }
+        let first = trace.1[0].1.as_ptr();
+        record_close_trace(&mut trace, "next".into());
+        assert_eq!(trace.1.len(), 32);
+        assert_eq!(trace.1[0], (1, "é".repeat(512)));
+        assert_eq!(trace.1[31], (32, "next".to_owned()));
+        assert_eq!(first, trace.1[31].1.as_ptr());
+        record_close_trace(&mut trace, long.into());
+        assert_eq!(trace.1[31], (33, "é".repeat(512)));
+    }
+}
+
 impl HostList {
     /// The timestamp heap and its read-back buffer (diagnostics, timing on).
     #[cfg(feature = "diagnostics")]
@@ -18444,17 +18507,12 @@ impl HostList {
         if !Self::close_trace_enabled() {
             return;
         }
+        self.push_close_trace(what().into());
+    }
+
+    fn push_close_trace(&self, text: std::borrow::Cow<'_, str>) {
         let mut trace = self.close_trace.lock().unwrap_or_else(|e| e.into_inner());
-        let index = trace.0;
-        trace.0 = index.saturating_add(1);
-        if trace.1.len() >= 32 {
-            trace.1.pop_front();
-        }
-        let mut text = what();
-        if let Some((at, _)) = text.char_indices().nth(512) {
-            text.truncate(at);
-        }
-        trace.1.push_back((index, text));
+        record_close_trace(&mut trace, text);
     }
 
     #[cfg(feature = "diagnostics")]
@@ -18462,7 +18520,7 @@ impl HostList {
         if !dred_on() {
             if Self::close_trace_enabled() {
                 let what = what();
-                self.trace_close(|| what.clone());
+                self.push_close_trace(what.as_str().into());
                 crate::capture::op(std::ptr::from_ref(self) as usize, || what);
             } else {
                 crate::capture::op(std::ptr::from_ref(self) as usize, what);
@@ -18480,7 +18538,7 @@ impl HostList {
                 unsafe { self.list.EndQuery(heap, D3D12_QUERY_TYPE_TIMESTAMP, at) };
             }
             let what = what();
-            self.trace_close(|| what.clone());
+            self.push_close_trace(what.as_str().into());
             crate::capture::op(std::ptr::from_ref(self) as usize, || what.clone());
             self.marker(what, range);
             crate::copystat::add(
@@ -18500,7 +18558,7 @@ impl HostList {
     pub(crate) fn note_program(&self, what: impl FnOnce() -> String) {
         if dred_on() {
             let what = what();
-            self.trace_close(|| what.clone());
+            self.push_close_trace(what.as_str().into());
             self.marker(what, None);
         } else {
             self.trace_close(what);
@@ -18511,7 +18569,7 @@ impl HostList {
     /// order recorded: the runtime's history of a list has the marker
     /// commands and not their texts, so the k-th marker is the k-th note.
     fn marker(&self, what: String, range: Option<(u64, u64)>) {
-        let text: Vec<u16> = what.encode_utf16().chain([0]).collect();
+        let text = marker_text(&what);
         const UNICODE: u32 = 0;
         // SAFETY: an open list; the marker is copied when recorded.
         unsafe {

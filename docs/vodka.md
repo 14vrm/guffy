@@ -1970,3 +1970,43 @@ During the last two recordings, AMDGPU process counters from
 of elapsed wall time, respectively. Compute engine time was 11.85%
 and 12.02%. These counters can overlap. They measure the application
 client's engine activity and do not indicate shader occupancy.
+
+### Dedicated transfers on the RX 5700
+
+PengVIn's patched RADV can expose a transfer queue to VKD3D-Proton.
+To test it for one launch, add this after sourcing the normal environment
+in Bash. Use a subshell if you also use that terminal for other games.
+
+```bash
+export RADV_EXPERIMENTAL=transfer_queue
+```
+
+This replaces any other experimental driver options in that shell.
+Use an empty value to compare with normal queues. Confirm actual use
+by sampling the game's AMDGPU `drm-engine-dma` counter in
+`/proc/PID/fdinfo` during gameplay. The driver advertising a transfer
+queue alone does not prove it handled the copies.
+
+Four warm launches used the same Proton build, executable and copied
+street save on Navi 10. Each sample used the first 48 seconds after a
+16-second settling period. The output was 1920×1080 with 1280×720 TAAU,
+Series S, grid 64, 64 mesh slots, synchronized texture views, hardware
+DRED and a 4 KiB heap gap. Frame generation and async compute were off.
+
+| Queue order | FPS | 1% low FPS | P99 ms | Submission wait ms | Mesh items/frame | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Transfer | 26.20 | 14.50 | 62.88 | 13.52 | 5,899 | 7.08 |
+| Normal | 24.96 | 14.19 | 66.03 | 15.48 | 5,927 | 7.09 |
+| Normal | 24.91 | 15.14 | 61.57 | 14.58 | 5,983 | 7.06 |
+| Transfer | 26.43 | 15.50 | 57.42 | 11.79 | 5,709 | 7.01 |
+
+Traffic varied. Grouping frames by mesh item count rounded to the nearest
+100, retaining groups with at least 20 samples per run and weighting each
+by its smallest count across runs gave 26.07 FPS with transfers and
+25.09 FPS normally. Process DMA activity rose from zero to about 11%.
+All four runs exited cleanly with no pipeline waits or logged GPU resets.
+Dropped draws remained between 6 and 11 per frame. These stationary
+samples do not establish mission stability or sustained driving FPS.
+
+A separate trial adding `single_queue` to `VKD3D_CONFIG` averaged
+19.03 FPS with a 30.76 ms submission wait. Keep that option off.

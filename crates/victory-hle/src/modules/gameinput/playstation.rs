@@ -1703,6 +1703,10 @@ mod host {
         }
     }
 
+    #[cfg(test)]
+    pub(super) static TRIGGER_WRITTEN: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
     /// What a reader needs to know about its pad.
     #[derive(Clone, Copy)]
     struct Link {
@@ -1786,10 +1790,12 @@ mod host {
                     outgoing_triggers,
                     lightbar,
                 );
-                if !write(handle, wrote, &report)
-                    && !write_failed
-                    && !RELEASING.load(Ordering::Acquire)
-                {
+                let written = write(handle, wrote, &report);
+                #[cfg(test)]
+                if written && kind == Sony::DualSense && outgoing_triggers == super::test_effect() {
+                    TRIGGER_WRITTEN.store(true, Ordering::Release);
+                }
+                if !written && !write_failed && !RELEASING.load(Ordering::Acquire) {
                     write_failed = true;
                     tracing::info!(
                         pad = kind.name(),
@@ -2628,6 +2634,16 @@ mod tests {
         out
     }
 
+    #[cfg(windows)]
+    struct ReleasePad;
+
+    #[cfg(windows)]
+    impl Drop for ReleasePad {
+        fn drop(&mut self) {
+            super::super::shutdown();
+        }
+    }
+
     /// With a pad connected: sends the fixed test effect (feedback on the
     /// right trigger, a weapon stop on the left) for a few seconds. A pad that
     /// takes it is easy to tell from one that does not.
@@ -2643,8 +2659,14 @@ mod tests {
         while pads().is_empty() && found.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(100));
         }
-        eprintln!("sending the fixed trigger effect for 8 seconds");
-        std::thread::sleep(Duration::from_secs(8));
+        let _release = ReleasePad;
+        assert!(!pads().is_empty(), "no reporting PlayStation controller");
+        eprintln!("sending the fixed trigger effect for 2 seconds");
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(
+            host::TRIGGER_WRITTEN.load(std::sync::atomic::Ordering::Acquire),
+            "no successful DualSense trigger write"
+        );
     }
 
     #[test]
@@ -2886,7 +2908,9 @@ mod tests {
         while pads().is_empty() && found.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(100));
         }
+        let _release = ReleasePad;
         let ids: Vec<u64> = pads().iter().map(|&(id, _)| id).collect();
+        assert!(!ids.is_empty(), "no reporting PlayStation controller");
         eprintln!("PlayStation pads: {ids:?}");
         for &id in &ids {
             rumble(id, super::super::Feedback::current().motors(0xFFFF, 0x8000));

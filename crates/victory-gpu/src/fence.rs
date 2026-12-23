@@ -126,6 +126,11 @@ fn drain_active_signals(fence: &Fence) {
     }
 }
 
+enum Completion {
+    Event(usize),
+    Blocking(Arc<std::sync::atomic::AtomicBool>),
+}
+
 #[repr(C)]
 struct Fence {
     object: Object,
@@ -142,7 +147,7 @@ struct Fence {
     /// fence rewinds cannot wake a waiter registered after a rewind.
     /// Strict leaf lock with respect to Win32 `SetEvent` (which runs unlocked
     /// unless TLS is already tearing down).
-    waiters: Mutex<Vec<(u64, usize)>>,
+    waiters: Mutex<Vec<(u64, Completion)>>,
     /// Signalled whenever [`set`] publishes a new fence value so null-event
     /// blocking callers of `SetEventOnCompletion` wake without lost signals.
     changed: Condvar,
@@ -308,16 +313,15 @@ impl Fence {
                 return S_OK;
             }
         }
-        // If a rewind was observed (odd `seq0` or `rewind_seq` changed across
-        // the fast-path check), re-check under `waiters` before calling
-        // `settle` so a rewind that still leaves `value` reached (e.g. `9 -> 3`
-        // while waiting for `2`) returns `S_OK` without needlessly settling.
-        if (seq0 & 1) != 0 || self.rewind_seq.load(Ordering::Acquire) != seq0 {
-            let waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
+        // Register before settling. A signal followed by a rewind while we
+        // are settling or asleep must still complete this particular wait.
+        let reached = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let mut waiters = self.waiters.lock().unwrap_or_else(|e| e.into_inner());
             if self.value.load(Ordering::Acquire) >= value {
                 return S_OK;
             }
-            drop(waiters);
+            waiters.push((value, Completion::Blocking(Arc::clone(&reached))));
         }
         settle();
         #[cfg(feature = "diagnostics")]
@@ -326,7 +330,7 @@ impl Fence {
         let waiters = self
             .changed
             .wait_while(waiters, |_| {
-                let pending = self.value.load(Ordering::Acquire) < value;
+                let pending = !reached.load(Ordering::Acquire);
                 #[cfg(feature = "diagnostics")]
                 timer.observe(pending);
                 pending
@@ -391,7 +395,10 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
         }
         return S_OK;
     }
-    waiters.as_mut().unwrap().push((value, event as usize));
+    waiters
+        .as_mut()
+        .unwrap()
+        .push((value, Completion::Event(event as usize)));
     #[cfg(feature = "diagnostics")]
     crate::copystat::fence_asked(event as usize);
     S_OK
@@ -424,9 +431,16 @@ pub(crate) fn set(this: This, value: u64) {
         {
             let list = waiters.as_mut().unwrap();
             if !list.is_empty() {
-                list.retain(|&(wanted, event)| {
-                    let reached = wanted <= value;
+                list.retain(|(wanted, completion)| {
+                    let reached = *wanted <= value;
                     if reached {
+                        let event = match completion {
+                            Completion::Blocking(done) => {
+                                done.store(true, Ordering::Release);
+                                return false;
+                            }
+                            Completion::Event(event) => *event,
+                        };
                         if inline_len < inline.len() {
                             inline[inline_len] = event;
                             inline_len += 1;
@@ -698,6 +712,29 @@ mod tests {
         assert_eq!(w3.join().unwrap(), S_OK);
         assert_eq!(w5a.join().unwrap(), S_OK);
         assert_eq!(w5b.join().unwrap(), S_OK);
+    }
+
+    #[test]
+    fn blocking_completion_survives_rewind_during_settle() {
+        let f = Arc::new(TestFence::new(0));
+        let worker = Arc::clone(&f);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || {
+            let ptr = worker.ptr();
+            let hr = fence(ptr).wait_null_event_with(7, || {
+                set(ptr, 7);
+                set(ptr, 2);
+            });
+            tx.send(hr).unwrap();
+        });
+        let result = rx.recv_timeout(Duration::from_secs(3));
+        if result.is_err() {
+            set(f.ptr(), 7);
+        }
+        thread.join().unwrap();
+        assert_eq!(result.unwrap(), S_OK);
+        assert_eq!(fence(f.ptr()).value.load(Ordering::Acquire), 2);
+        assert!(fence(f.ptr()).waiters.lock().unwrap().is_empty());
     }
 
     #[test]

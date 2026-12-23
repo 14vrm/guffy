@@ -58,10 +58,45 @@ struct BasicInfo {
 #[repr(C, align(16))]
 struct Aligned(CONTEXT);
 
-/// Prints every other thread's stack to stderr. Each thread is suspended
+/// Records every other thread's stack. Each thread is suspended
 /// only while its context is read and unwound into a buffer allocated
 /// beforehand (it may hold the heap lock).
 pub fn dump_stacks() {
+    dump_stacks_with("");
+}
+
+/// Append to a per-session file even when Proton discards stderr.
+pub fn dump_stacks_with(details: &str) {
+    use std::path::PathBuf;
+    let session = std::env::var_os("VICTORY_LOG_FILE").map(|mut path| {
+        path.push(".stacks.log");
+        PathBuf::from(path)
+    });
+    let fallback =
+        std::env::var_os("VICTORY_DATA_DIR").map(|p| PathBuf::from(p).join("stacks.log"));
+    let file = session.into_iter().chain(fallback).find_map(|path| {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .ok()
+    });
+    match file {
+        Some(mut file) => write_stacks(&mut file, details),
+        None => write_stacks(&mut std::io::stderr(), details),
+    }
+}
+
+fn write_stacks(out: &mut dyn Write, details: &str) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    let _ = writeln!(
+        out,
+        "stack snapshot unix_ms={} pid={} {details}",
+        now.as_millis(),
+        std::process::id()
+    );
     // SAFETY: plain queries and a snapshot of this process's threads.
     let (me, process, snapshot) = unsafe {
         (
@@ -71,6 +106,7 @@ pub fn dump_stacks() {
         )
     };
     if snapshot == INVALID_HANDLE_VALUE {
+        let _ = writeln!(out, "snapshot failed: {}", std::io::Error::last_os_error());
         return;
     }
     let mut ids = Vec::new();
@@ -88,9 +124,9 @@ pub fn dump_stacks() {
     }
     // SAFETY: we opened it.
     unsafe { CloseHandle(snapshot) };
-    let mut stderr = std::io::stderr();
-    let _ = writeln!(stderr, "larp: stacks of {} threads", ids.len());
+    let _ = writeln!(out, "larp: stacks of {} threads", ids.len());
     for id in ids {
+        let _ = writeln!(out, "  capturing tid={id}");
         // SAFETY: opens a thread of our own process.
         let thread = unsafe {
             OpenThread(
@@ -100,21 +136,27 @@ pub fn dump_stacks() {
             )
         };
         if thread.is_null() {
+            let _ = writeln!(out, "  open failed: {}", std::io::Error::last_os_error());
             continue;
         }
         let (frames, (priority, base)) = frames_of(thread);
         let _ = writeln!(
-            stderr,
+            out,
             "  thread {id} \"{}\" start {} priority {priority} (base {base})",
             name_of(thread),
             locate(start_of(thread))
         );
+        if frames.is_empty() {
+            let _ = writeln!(out, "    context or stack unavailable");
+        }
         for (i, pc) in frames.into_iter().enumerate() {
-            let _ = writeln!(stderr, "    #{i:<2} {}", locate(pc as usize));
+            let _ = writeln!(out, "    #{i:<2} {}", locate(pc as usize));
         }
         // SAFETY: we opened it.
         unsafe { CloseHandle(thread) };
     }
+    let _ = writeln!(out, "end stack snapshot");
+    let _ = out.flush();
 }
 
 /// The thread's frames and its current and base scheduling priority (0-31).
@@ -141,9 +183,6 @@ fn frames_of(thread: HANDLE) -> (Vec<u64>, (i32, i32)) {
     if status != 0 || info.teb.is_null() {
         return (frames, (0, 0));
     }
-    // SAFETY: the TEB of a live thread of this process: its NT_TIB holds
-    // the stack base at +8 and the stack limit at +0x10.
-    let (high, low) = unsafe { (info.teb.add(1).read(), info.teb.add(2).read()) };
     // SAFETY: zeroed is a valid CONTEXT.
     let mut context = Aligned(unsafe { std::mem::zeroed() });
     context.0.ContextFlags = CONTEXT_FULL_AMD64;
@@ -155,6 +194,9 @@ fn frames_of(thread: HANDLE) -> (Vec<u64>, (i32, i32)) {
             return (frames, (info.priority, info.base_priority));
         }
         if GetThreadContext(thread, &mut context.0) != 0 {
+            // SAFETY: the TEB of a live thread of this process: its NT_TIB holds
+            // the stack base at +8 and the stack limit at +0x10.
+            let (high, low) = (info.teb.add(1).read(), info.teb.add(2).read());
             unwind_into(context.0, low, high, &mut frames);
         }
         ResumeThread(thread);
@@ -188,5 +230,37 @@ fn name_of(thread: HANDLE) -> String {
         let text = String::from_utf16_lossy(std::slice::from_raw_parts(name, len));
         LocalFree(name.cast::<c_void>());
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_includes_waiting_thread_and_completion_marker() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        let worker = std::thread::spawn(move || {
+            // SAFETY: this query takes no pointers.
+            tx.send(unsafe { GetCurrentThreadId() }).unwrap();
+            let _ = wait.recv_timeout(std::time::Duration::from_secs(10));
+        });
+        let id = rx.recv().unwrap();
+        let mut bytes = Vec::new();
+        write_stacks(&mut bytes, "test queue");
+        drop(release);
+        worker.join().unwrap();
+        let report = String::from_utf8(bytes).unwrap();
+        assert!(report.contains("test queue"));
+        let thread = report.split_once(&format!("  thread {id} ")).unwrap().1;
+        assert!(
+            thread
+                .split("  capturing tid=")
+                .next()
+                .unwrap()
+                .contains("#0 ")
+        );
+        assert!(report.ends_with("end stack snapshot\n"));
     }
 }

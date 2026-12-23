@@ -334,20 +334,11 @@ pub(crate) fn stacks_with(dump: fn()) {
     let _ = STACKS.set(dump);
 }
 
-/// Every thread's stack, once per run: where each thread waits during a
-/// stall (at a lock of ours, the title's, or in the system). At the second
-/// report of a stall, three times `VICTORY_STALL_S` without a frame: a
-/// title that has stopped for good says nothing else, and no debugger
-/// attaches from outside under Proton. `VICTORY_STACKS` (diagnostics
-/// builds) prints them at set times instead.
+/// Once per stall episode, so a recovered stall cannot mask a later hang.
 fn stacks(why: &str) {
-    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let Some(dump) = STACKS.get() else { return };
-    if DONE.swap(true, Relaxed) {
-        return;
-    }
-    tracing::warn!("stall: {why}; every thread's stack follows (said once)");
     dump();
+    tracing::warn!("stall: {why}; stack snapshot requested");
 }
 
 /// The name a thread was given (`SetThreadDescription`), if any.

@@ -721,10 +721,56 @@ fn spawn_workers(
     (started != 0).then_some((started.min(primary), started.saturating_sub(primary)))
 }
 
+static SCHEDULER: OnceLock<Scheduler> = OnceLock::new();
+
+/// Never start workers or wait on the queue being diagnosed.
+pub fn stall_snapshot() -> String {
+    let Some(scheduler) = SCHEDULER.get() else {
+        return "dstorage: not initialized".into();
+    };
+    scheduler.snapshot()
+}
+
+impl Scheduler {
+    fn snapshot(&self) -> String {
+        use std::fmt::Write;
+        let Ok(lanes) = self.lanes.try_lock() else {
+            return "dstorage: scheduler lock unavailable".into();
+        };
+        let mut report = format!(
+            "dstorage: primary={}/{} staged={}/{} starved={} completion_waiters={}",
+            lanes.busy_primaries,
+            lanes.primary_workers,
+            lanes.staged,
+            lanes.staging,
+            lanes.starved,
+            lanes.finished_waiters
+        );
+        for (id, lane) in &lanes.lanes {
+            let pending = lane
+                .unsubmitted
+                .try_lock()
+                .ok()
+                .map(|b| (b.commands.len(), b.closed));
+            let oldest_ms = lane.reads.front().map(|r| r.2.at.elapsed().as_millis());
+            let _ = write!(
+                report,
+                "\n  lane={id} pending_and_closed={pending:?} queued={} running={} statuses={} failures={} oldest_ms={oldest_ms:?} first_running={:?} first_status={:?}",
+                lane.reads.len(),
+                lane.running.len(),
+                lane.statuses.len(),
+                lane.failures.len(),
+                lane.running.keys().next(),
+                lane.statuses.front().map(|s| s.0)
+            );
+        }
+        report
+    }
+}
+
 /// The scheduler, with its workers started on first use; `None` if not
 /// even one worker could start.
 fn scheduler() -> Option<&'static Scheduler> {
-    static SCHEDULER: OnceLock<Scheduler> = OnceLock::new();
     static STARTED: OnceLock<Option<&'static Scheduler>> = OnceLock::new();
     *STARTED.get_or_init(|| {
         let scheduler = SCHEDULER.get_or_init(|| Scheduler {
@@ -2618,6 +2664,41 @@ mod queue_tests {
             -1
         );
         assert_eq!(active_priority(0, false, true, ReadBoost::None, true, 0), 0);
+    }
+
+    #[test]
+    fn stall_snapshot_does_not_block_on_scheduler_or_pending_batch() {
+        let mut lanes = test_lanes(STAGING);
+        let lane = Lane::new(0, 4);
+        let pending = Arc::clone(&lane.unsubmitted);
+        lanes.lanes.insert(1, lane);
+        let scheduler = Scheduler {
+            lanes: Mutex::new(lanes),
+            work: Condvar::new(),
+            finished: Condvar::new(),
+        };
+        let guard = scheduler.lock();
+        assert!(scheduler.snapshot().contains("scheduler lock unavailable"));
+        drop(guard);
+        let batch = pending.lock().unwrap();
+        assert!(scheduler.snapshot().contains("pending_and_closed=None"));
+        drop(batch);
+        scheduler.enqueue(
+            1,
+            &pending,
+            Command::Read(QueuedRequest::new(test_req(64, 0)), None),
+        );
+        assert!(
+            scheduler
+                .snapshot()
+                .contains("pending_and_closed=Some((1, false))")
+        );
+        scheduler.lock().submit(1);
+        assert!(scheduler.snapshot().contains("queued=1 running=0"));
+        let job = scheduler.lock().start().unwrap();
+        assert!(scheduler.snapshot().contains("queued=0 running=1"));
+        scheduler.lock().finish(&job, Ok(()));
+        assert!(scheduler.snapshot().contains("queued=0 running=0"));
     }
 
     #[test]

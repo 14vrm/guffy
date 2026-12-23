@@ -294,7 +294,9 @@ pub fn run(
     victory_hle::modules::kernel::save_pipelines_on_console_close();
     victory_hle::runtime::use_console_timers();
     // Every thread's stack when the title stops for good (the stall observer).
-    victory_hle::modules::d3d12x::stacks_at_stall(victory_loader::dump_stacks);
+    victory_hle::modules::d3d12x::stacks_at_stall(|| {
+        victory_loader::dump_stacks_with(&victory_hle::modules::dstorage::stall_snapshot());
+    });
     #[cfg(feature = "diagnostics")]
     diagnostics();
     // Before any hook: it aims the title's instructions at moved arrays, and a detour's copy of some would not follow.

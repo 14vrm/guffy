@@ -1775,3 +1775,25 @@ per frame respectively. Both settings reached level 3 texture pressure
 and neither recorded pipeline waits. The samples suggest a small gain
 in this scene. They do not establish visual equivalence during movement,
 long-session stability or a sustained 30 FPS.
+
+### Diagnosing a frozen frame under Proton
+
+The first stall report in each episode captures thread stacks. With
+`VICTORY_LOG_FILE` set, look for the same path with `.stacks.log`
+appended. For example, `runtime.log` gets `runtime.log.stacks.log`.
+The fallback is `stacks.log` in `VICTORY_DATA_DIR`, then stderr.
+The default delay is 20 seconds. Setting `VICTORY_STALL_S=0` disables
+the observer. Very short delays can interrupt ordinary loading because
+the observer briefly suspends each thread to read its stack.
+
+Check the timestamp, process ID and final `end stack snapshot` line.
+The DirectStorage section lists unsubmitted commands and closed state,
+queued and running reads, pending statuses and staging usage. An unavailable
+lock means the observer could not sample that state. A title streaming
+request count alone does not establish that any worker is blocked.
+
+With `tasks/stall_watch.py --frames`, the Linux monitor records thread
+names, wait channels and cumulative CPU ticks after a three-second gap
+and about every ten seconds thereafter. Compare names and times since
+Linux thread IDs can differ from Wine IDs. A stationary GPU and sleeping
+threads warrant checking submission, storage and fence waits together.

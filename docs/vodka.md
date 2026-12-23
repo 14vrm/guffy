@@ -1797,3 +1797,55 @@ names, wait channels and cumulative CPU ticks after a three-second gap
 and about every ten seconds thereafter. Compare names and times since
 Linux thread IDs can differ from Wine IDs. A stationary GPU and sleeping
 threads warrant checking submission, storage and fence waits together.
+
+### Measuring the cost of GPU diagnostics
+
+For routine Proton profiling, `VICTORY_D3D12_DRED=hw` requests device
+removal diagnostics without inserting software markers for each draw.
+Use `VICTORY_D3D12_DRED=1` to restore those markers when reproducing
+a crash. VKD3D-Proton 3.2 logged stubbed breadcrumb and page fault
+controls on the test machine, so hardware reports may be incomplete.
+Stall stack logging is independent of this switch.
+
+On an RX 5700 with patched RADV, Series S, 720p to 1080p TAAU and
+frame generation off, two stationary warm-cache comparisons gave the
+following results. Each pair used the same save and camera, with
+synchronized texture views enabled. Keep the diagnostic mode constant
+when comparing builds.
+
+| Scene | DRED | FPS | 1% low FPS | P99 frame time | Mesh items/frame |
+| --- | --- | ---: | ---: | ---: | ---: |
+| House | 1 | 27.48 | 17.13 | 53.91 ms | 3185 |
+| House | hw | 28.18 | 18.54 | 49.80 ms | 3101 |
+| Street | 1 | 24.01 | 14.30 | 58.44 ms | 5715 |
+| Street | hw | 25.59 | 17.32 | 54.48 ms | 5854 |
+
+Traffic and visible mesh counts varied. These short samples measure
+the combined effect of marker overhead and command recording changes
+that become available when markers are off. They do not establish
+sustained performance while driving.
+
+#### Short descriptor table experiment
+
+A follow-up street test compared the existing batched descriptor reader
+with individual stripe checks for tables of one to four records. All
+four runs used the lighter diagnostic setting above, 16 seconds of
+settling and 48 seconds of sampling. The order was baseline, candidate,
+candidate, baseline.
+
+| Reader | FPS | 1% low FPS | P99 frame time | Mesh items/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Batched | 25.59 | 17.32 | 54.48 ms | 5854 |
+| Individual | 24.02 | 13.72 | 65.41 ms | 5894 |
+| Individual | 24.87 | 16.54 | 54.47 ms | 6003 |
+| Batched | 24.97 | 16.34 | 56.45 ms | 5858 |
+
+For a secondary comparison, round mesh items per frame to the nearest
+100, keep bins with at least 20 frames in every run and weight each
+bin's mean frame time by its smallest sample count across runs.
+Converting each weighted time to FPS gives 24.97 and 24.46 for the
+baseline, 23.89 and 25.65 for the candidate. Mesh count alone cannot
+control for material or pixel cost. The isolated read speedup did not
+translate to a repeatable gameplay gain, so the batched reader remains.
+No run recorded a pipeline wait. Command translation waits averaged
+8.86–10.06 ms per frame across runs and may overlap other work.

@@ -1849,3 +1849,60 @@ control for material or pixel cost. The isolated read speedup did not
 translate to a repeatable gameplay gain, so the batched reader remains.
 No run recorded a pipeline wait. Command translation waits averaged
 8.86–10.06 ms per frame across runs and may overlap other work.
+
+### Command translation and list closing on the RX 5700
+
+The Ryzen 5 5600 ran six translation workers on all twelve logical CPUs.
+The street tests used the same copied save, patched RADV, Series S,
+1280×720 to 1920×1080 TAAU, grid 64, the 64-slot pool and no frame
+generation. Texture view synchronization was on. All trials requested
+hardware diagnostics and the lock retry safeguard. None logged a
+backoff event. Keep the title watchdog enabled.
+
+With `VICTORY_THIN_TRACE_MS=2`, the runtime reports submissions taking
+at least 2 ms. The frame CSV field `thin_wait_us` includes translating
+lists on the submitting thread, sleeping and other submission work.
+It cannot be treated as idle time or added to GPU waits to predict FPS.
+`VICTORY_THIN_PRIORITY=always` keeps the workers above normal priority.
+`normal-unthrottled` keeps them at normal priority with the same power
+request. `VICTORY_ASYNC_CLOSE=1` queues list closing on a separate CPU
+worker and joins before use. Async compute remained off.
+
+| Translation priority | Background close | FPS | 1% low FPS | P99 ms | Mean submission wait ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Demand | Off | 24.73 | 13.53 | 66.31 | 6.97 |
+| Demand | Off | 24.17 | 13.19 | 67.53 | 6.46 |
+| Always above normal | Off | 25.10 | 14.97 | 62.42 | 13.01 |
+| Normal unthrottled | Off | 24.67 | 11.40 | 83.41 | 19.27 |
+| Demand | On | 25.09 | 14.43 | 62.98 | 13.86 |
+
+The follow-up used the same setup with `VICTORY_THIN_TRACE_MS`
+unset. It alternated two configurations in reverse order on the second
+pair. Start a 48-second recording 16 seconds after gameplay begins.
+Use the timestamps in the frame CSV for the actual interval because
+writes are buffered. Reject runs that miss gameplay, stall or exit
+with an error. Check native presents against frame counts.
+
+| Priority and close | Seconds | FPS | 1% low FPS | P99 ms | Mesh items/frame | Dropped/frame |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Demand, inline | 50.10 | 25.17 | 13.59 | 68.01 | 5961 | 5.35 |
+| Always above normal, background | 49.93 | 25.44 | 14.81 | 62.45 | 5764 | 10.46 |
+| Always above normal, background | 50.93 | 25.41 | 15.23 | 62.15 | 5763 | 7.39 |
+| Demand, inline | 50.01 | 25.16 | 14.41 | 62.50 | 5887 | 10.38 |
+
+One additional control launch failed before gameplay with an access
+violation while reading address `0x10`. The kernel log showed no GPU
+reset. The last row is a fresh launch after that failure.
+
+Both combined runs had fewer mesh items per frame. Applying the same
+100-item bin weighting as the descriptor experiment across all four
+samples gave 25.63 and 25.36 FPS for the controls, 25.16 and 25.18 for
+the combined settings. Matching excludes rare workloads and cannot
+account for different vehicles or materials. All four runs had zero
+pipeline waits, with peak local usage between 6.96 and 7.01 GiB.
+Dropped indirect executions persisted. The captures showed the same
+road, character and vegetation with varying traffic.
+
+Leave demand priority and inline closing at their defaults. The small
+gain in raw averages did not hold at comparable mesh counts. These
+samples do not validate stability on a driving route or in cutscenes.

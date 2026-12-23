@@ -1937,3 +1937,36 @@ counts as above gave 25.34 FPS for the control and 25.33 FPS with the
 check. The check was removed. Earlier lists can index these descriptors
 directly, so keeping a displaced texture alive alone would not make
 overwriting the slot safe.
+
+#### Waiting only for descriptor heap readers
+
+A second experiment marked each list that bound a title descriptor
+heap, including NoMesh draws. It checked every submitted list and
+waited until the last potential reader had retired. It also waited
+while the retirement thread owned a batch. The experiment kept the
+full wait for pending texture copies and for async compute.
+
+Four warm street runs alternated the experimental and regular policies
+on one executable. The scene, reconstruction and camera matched the
+texture publication test. Traffic varied. All runs completed without
+a kernel GPU reset or a recorded pipeline wait.
+
+| Wait policy | FPS | 1% low FPS | P99 ms | View wait ms/frame | Mesh items/frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Heap readers | 25.44 | 14.28 | 63.59 | 14.94 | 5811 |
+| Full | 25.59 | 14.39 | 64.10 | 14.51 | 5756 |
+| Heap readers | 24.55 | 13.78 | 67.89 | 15.32 | 6106 |
+| Full | 25.04 | 14.98 | 61.52 | 15.10 | 5776 |
+
+Between checks 1,024 and 2,048 in each experimental run, only 13 and
+12 checks respectively returned with other work queued. Matching
+100-item mesh bins across all four samples gave means of 25.22 FPS
+for heap readers and 25.09 FPS for the full wait. The full samples
+favored the original policy, which remains in use. The experiment
+was removed.
+
+During the last two recordings, AMDGPU process counters from
+`/proc/<pid>/fdinfo` showed graphics engine time of 80.09% and 79.14%
+of elapsed wall time, respectively. Compute engine time was 11.85%
+and 12.02%. These counters can overlap. They measure the application
+client's engine activity and do not indicate shader occupancy.

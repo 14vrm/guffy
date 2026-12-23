@@ -15625,7 +15625,7 @@ impl Host {
         crate::submitzones::to(crate::submitzones::Place::Begin);
         // The slots that waited for a texture's host copy, before the
         // lists that may read them run.
-        crate::descriptor::make_waiting(|| {
+        crate::descriptor::make_waiting(|phase| {
             static SYNC: OnceLock<bool> = OnceLock::new();
             if *SYNC
                 .get_or_init(|| std::env::var("VICTORY_SYNC_TEXTURE_VIEWS").as_deref() == Ok("1"))
@@ -15635,7 +15635,10 @@ impl Host {
                 // Retiring the displaced image protects its lifetime, but
                 // cannot keep older lists from seeing the new descriptor.
                 let before = started().saturating_sub(finished());
-                self.settle(&mut submitted, WHY_SYNC);
+                {
+                    let _cpu = crate::benchmark::cpu_zone(phase);
+                    self.settle(&mut submitted, WHY_SYNC);
+                }
                 static DRAINS: AtomicU64 = AtomicU64::new(0);
                 let drains = DRAINS.fetch_add(1, Ordering::Relaxed) + 1;
                 if drains.is_power_of_two() {

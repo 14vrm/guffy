@@ -109,7 +109,7 @@ static MESH_PRUNED: AtomicU64 = AtomicU64::new(0);
 static MESH_INDEXED: AtomicU64 = AtomicU64::new(0);
 static MESH_INDEXED_DIRECT: AtomicU64 = AtomicU64::new(0);
 static MESH_FUSED: AtomicU64 = AtomicU64::new(0);
-const CPU_NAMES: [&str; 12] = [
+const CPU_NAMES: [&str; 14] = [
     "submission",
     "plan_card_order",
     "late_blocked",
@@ -122,6 +122,8 @@ const CPU_NAMES: [&str; 12] = [
     "mip_maintenance",
     "heap_pick_pass",
     "tile_order_submit",
+    "texture_copy_wait",
+    "texture_view_wait",
 ];
 const CPU_SHARDS: usize = 32;
 #[repr(align(64))]
@@ -197,13 +199,23 @@ pub(crate) enum CpuPhase {
     MipMaintenance,
     HeapPick,
     TileOrder,
+    TextureCopyWait,
+    TextureViewWait,
 }
 
 #[test]
 fn cpu_phase_names_cover_every_counter_in_order() {
-    assert_eq!(CPU_NAMES.len(), CpuPhase::TileOrder as usize + 1);
+    assert_eq!(CPU_NAMES.len(), CpuPhase::TextureViewWait as usize + 1);
     assert_eq!(CPU_NAMES[CpuPhase::Submission as usize], "submission");
     assert_eq!(CPU_NAMES[CpuPhase::TileOrder as usize], "tile_order_submit");
+    assert_eq!(
+        CPU_NAMES[CpuPhase::TextureCopyWait as usize],
+        "texture_copy_wait"
+    );
+    assert_eq!(
+        CPU_NAMES[CpuPhase::TextureViewWait as usize],
+        "texture_view_wait"
+    );
 }
 
 pub(crate) struct CpuZone {

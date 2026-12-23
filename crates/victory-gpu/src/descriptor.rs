@@ -1457,7 +1457,7 @@ fn wait_for(resource: usize, handle: u64) {
 /// Makes the host slots that waited for a texture's host copy, for the
 /// textures made since the last call. Called before a submission runs, by
 /// the thread that submits: a slot is read when a list runs.
-pub(crate) fn make_waiting(before_update: impl FnOnce()) {
+pub(crate) fn make_waiting(before_update: impl FnOnce(crate::benchmark::CpuPhase)) {
     let mut gate = Some(before_update);
     // The copies a drain left to this submission ([`stated_late`]), first:
     // each making notes its texture made, for the slots below.
@@ -1465,7 +1465,7 @@ pub(crate) fn make_waiting(before_update: impl FnOnce()) {
     if !stated.is_empty()
         && let Some(wait) = gate.take()
     {
-        wait();
+        wait(crate::benchmark::CpuPhase::TextureCopyWait);
     }
     for resource in stated {
         crate::resource::host_copy_stated(resource as This);
@@ -1481,7 +1481,7 @@ pub(crate) fn make_waiting(before_update: impl FnOnce()) {
         if handles.is_some()
             && let Some(wait) = gate.take()
         {
-            wait();
+            wait(crate::benchmark::CpuPhase::TextureViewWait);
         }
         for handle in handles.into_iter().flatten() {
             // Only if the slot still holds a view of that texture: the

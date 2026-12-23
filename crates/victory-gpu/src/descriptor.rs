@@ -2676,6 +2676,10 @@ mod placed_view_tests {
         let table = slots.0.as_ptr() as u64;
         for indices in [
             vec![],
+            vec![0],
+            vec![64, 64],
+            vec![4, 7, 17, 64],
+            vec![64, 2, 5, 5, 0],
             vec![4; 33],
             (0..65).collect(),
             vec![64, 0, 17, 1, 17, 12, 64],
@@ -2730,30 +2734,34 @@ mod placed_view_tests {
             }
         };
         let mut out = [[0; 4]; 64];
-        let overlap = Barrier::new(2);
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                overlap.wait();
-                store(43, 1);
-                overlap.wait();
-            });
-            let mut reads = 0;
-            read_records_batch(&entries, &mut out, handle, |h| {
-                let i = ((h - table) / 32) as usize;
-                if i == 43 {
-                    reads += 1;
-                }
-                std::array::from_fn(|j| {
-                    if i == 43 && reads == 1 && j == 4 {
-                        overlap.wait();
-                        overlap.wait();
+        for len in [1usize, 2, 3, 4, 5, 64] {
+            let target = (len - 1).min(43);
+            store(target, 0);
+            let overlap = Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    overlap.wait();
+                    store(target, 1);
+                    overlap.wait();
+                });
+                let mut reads = 0;
+                read_records_batch(&entries[..len], &mut out[..len], handle, |h| {
+                    let i = ((h - table) / 32) as usize;
+                    if i == target {
+                        reads += 1;
                     }
-                    slots[i][j].load(Relaxed)
-                })
+                    std::array::from_fn(|j| {
+                        if i == target && reads == 1 && j == 4 {
+                            overlap.wait();
+                            overlap.wait();
+                        }
+                        slots[i][j].load(Relaxed)
+                    })
+                });
+                assert!(reads >= 2);
+                assert_eq!(out[target], [0x0000_0001_0000_0001; 4]);
             });
-            assert!(reads >= 2);
-            assert_eq!(out[43], [0x0000_0001_0000_0001; 4]);
-        });
+        }
         std::thread::scope(|scope| {
             for parity in 0..2 {
                 let store = &store;

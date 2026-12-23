@@ -2010,3 +2010,34 @@ samples do not establish mission stability or sustained driving FPS.
 
 A separate trial adding `single_queue` to `VKD3D_CONFIG` averaged
 19.03 FPS with a 30.76 ms submission wait. Keep that option off.
+
+### Geometry wave size with dedicated transfers
+
+The same RX 5700 street test compared RADV's default geometry wave size
+with `RADV_PERFTEST=gpl,gewave32`. Both used the transfer queue. The
+geometry experiment used a separate pipeline and Mesa cache. The first
+launch built the cache, so use the repeat for warm comparisons.
+
+| Geometry | FPS | 1% low FPS | P99 ms | Mesh items/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Default, first control | 26.20 | 14.50 | 62.88 | 5,899 |
+| Default, second control | 26.43 | 15.50 | 57.42 | 5,709 |
+| Wave32, initial launch | 26.86 | 15.89 | 56.57 | 5,675 |
+| Wave32, repeat | 26.29 | 15.53 | 59.57 | 6,018 |
+
+Matching mesh counts as above across the two controls and the warm
+repeat gave 26.32, 25.65 and 26.87 FPS respectively. This suggests a
+possible benefit under load, but one warm repeat cannot establish it.
+
+Two additional runs enabled GPU timestamps. Eight complete intervals
+per run covered 1,018 wave32 and 1,013 default frames. Wave32 averaged
+4.97 ms in mesh rasterization and 3.80 ms in mesh compute, versus 4.73
+and 3.63 ms by default. Wave32 also submitted about 3% more mesh items.
+Keep the normal geometry wave size pending a repeatable improvement.
+
+Gaps between lists averaged 9.45 ms with wave32 and 9.72 ms by default.
+Of those totals, 4.72 and 4.51 ms respectively followed a copy queue wait.
+The compute program identified as `CS_TAA2_Resolve` in the LumeGX review
+(`639af729ff90d8241d82d04825c17ad79a7a0f98`,
+`docs/oldwolf-v0.3.3-review.md`) measured 1.90 ms in both runs.
+These measurements include timestamp overhead.

@@ -2374,21 +2374,44 @@ mod builder {
                     }
                 };
                 let packed = (|| {
-                    if !std::env::var_os("VICTORY_MESH_PRUNE_OUTPUTS").is_some_and(|v| v == "2")
-                        || stages.len() != 1
-                        || ps_dxil.is_some()
-                        || g.targets.NumRenderTargets != 0
-                        || ms_translated.replaced
+                    if ms_translated.replaced
                         || quad_stage.is_some()
                         || crate::mesh_emu::fast_enabled()
                     {
                         return None;
                     }
-                    let mut cs = crate::shader_cache::mesh_depth_packed_shader(
-                        &ms_shader.container,
-                        &emu_meta,
-                    )
-                    .ok()?;
+                    let (mut cs, kind) = match ps_dxil {
+                        Some(ps)
+                            if stages.len() == 2
+                                && std::env::var_os("VICTORY_MESH_PACK_OUTPUTS")
+                                    .is_some_and(|v| v == "1") =>
+                        {
+                            (
+                                crate::shader_cache::mesh_linked_packed_shader(
+                                    &ms_shader.container,
+                                    &emu_meta,
+                                    ps,
+                                )
+                                .ok()?,
+                                "mesh-emu-linked-packed-gfx",
+                            )
+                        }
+                        None if stages.len() == 1
+                            && g.targets.NumRenderTargets == 0
+                            && std::env::var_os("VICTORY_MESH_PRUNE_OUTPUTS")
+                                .is_some_and(|v| v == "2") =>
+                        {
+                            (
+                                crate::shader_cache::mesh_depth_packed_shader(
+                                    &ms_shader.container,
+                                    &emu_meta,
+                                )
+                                .ok()?,
+                                "mesh-emu-depth-packed-gfx",
+                            )
+                        }
+                        _ => return None,
+                    };
                     if !mesh_fast_interface_matches(&ms_translated.host, &cs) {
                         return None;
                     }
@@ -2398,7 +2421,8 @@ mod builder {
                     {
                         return None;
                     }
-                    let mut vs = victory_shader::emit::unpack_vertex_shader(&layout, None).ok()?;
+                    let mut vs =
+                        victory_shader::emit::unpack_vertex_shader(&layout, ps_dxil).ok()?;
                     let mut validator = victory_shader::emit::validator::Validator::load(
                         victory_shader::emit::validator::Validator::default_path().as_deref(),
                     )
@@ -2410,21 +2434,21 @@ mod builder {
                         pShaderBytecode: vs.as_ptr().cast(),
                         BytecodeLength: vs.len(),
                     };
-                    let name = super::blobs::name(
-                        "mesh-emu-depth-packed-gfx",
-                        &gfx_root_blob,
-                        &[&vs],
-                        &blob_state,
-                    );
-                    let result =
-                        make_emu_gfx(&gfx_root, &gfx_desc, "mesh-emu-depth-packed-gfx", &name);
+                    let name = match ps_dxil {
+                        Some(ps) => {
+                            super::blobs::name(kind, &gfx_root_blob, &[&vs, ps], &blob_state)
+                        }
+                        None => super::blobs::name(kind, &gfx_root_blob, &[&vs], &blob_state),
+                    };
+                    let result = make_emu_gfx(&gfx_root, &gfx_desc, kind, &name);
                     gfx_desc.VS = vs_code;
                     let packed_gfx = result.ok()?;
                     tracing::info!(
                         ?shaders,
                         original_group_bytes = emu_meta.group_bytes(),
                         packed_group_bytes = layout.group_bytes(),
-                        "mesh depth packing enabled for pipeline"
+                        kind,
+                        "mesh packing enabled for pipeline"
                     );
                     Some((packed_cs, packed_gfx, layout, vs, true))
                 })();

@@ -1416,6 +1416,7 @@ struct MeshEmuState {
     topology: u8,
     vertex_sigs: Vec<SigElement>,
     vertex_offsets: Vec<u32>,
+    packed_widths: Option<Vec<u8>>,
     vertex_dwords: u32,
     prim_sigs: Vec<SigElement>,
     prim_offsets: Vec<u32>,
@@ -4880,7 +4881,29 @@ impl<'a> Lower<'a> {
                 s.inputs.clear();
                 s.outputs.clear();
                 s.prims.clear();
-                let (vertex_offsets, vertex_dwords) = if MESH_DEPTH_PACK.get() {
+                // Decode exports with the original signatures. Only their scratch
+                // addresses and the metadata passed to the unpacker are packed.
+                let packed_widths = MESH_OUTPUT_MASK
+                    .with(|m| m.borrow().as_ref()?.packed_widths.clone())
+                    .filter(|widths| {
+                        widths.len() == x.outputs.len()
+                            && widths
+                                .iter()
+                                .zip(&x.outputs)
+                                .all(|(&width, sig)| (1..=sig.cols).contains(&width))
+                    });
+                let (vertex_offsets, vertex_dwords) = if let Some(widths) = &packed_widths {
+                    let mut next = 0;
+                    let offsets = widths
+                        .iter()
+                        .map(|&width| {
+                            let at = next;
+                            next += u32::from(width);
+                            at
+                        })
+                        .collect();
+                    (offsets, next)
+                } else if MESH_DEPTH_PACK.get() {
                     depth_packed_offsets(&x.outputs, false)
                 } else {
                     pack_offsets(&x.outputs)
@@ -4897,6 +4920,7 @@ impl<'a> Lower<'a> {
                     topology: ms.topology,
                     vertex_sigs: x.outputs.clone(),
                     vertex_offsets,
+                    packed_widths,
                     vertex_dwords,
                     prim_sigs: x.prims.clone(),
                     prim_offsets,
@@ -6210,7 +6234,12 @@ impl<'a> Lower<'a> {
         let user_rows = self
             .user_data
             .map_or_else(Vec::new, |h| self.s.m.cbuffer_rows(h));
-        let mesh_emu = self.mesh_emu.take().map(|m| {
+        let mesh_emu = self.mesh_emu.take().map(|mut m| {
+            if let Some(widths) = m.packed_widths {
+                for (sig, width) in m.vertex_sigs.iter_mut().zip(widths) {
+                    sig.cols = width;
+                }
+            }
             let to_outputs = |sigs: Vec<SigElement>, offsets: Vec<u32>| {
                 sigs.into_iter()
                     .zip(offsets)
@@ -20567,7 +20596,12 @@ impl<'a> Lower<'a> {
             if !MESH_OUTPUT_MASK.with(|m| {
                 m.borrow()
                     .as_ref()
-                    .is_none_or(|mask| mask.retains(primitive, slot))
+                    .is_none_or(|mask| match &mask.packed_widths {
+                        Some(widths) => {
+                            !primitive && widths.get(id).is_some_and(|&width| col < width)
+                        }
+                        None => mask.retains(primitive, slot),
+                    })
             }) {
                 continue;
             }

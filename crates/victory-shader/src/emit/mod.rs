@@ -830,6 +830,27 @@ pub fn translate_mesh_output_pruned(
     Ok(shader)
 }
 
+/// Link a compute mesh producer to a pixel shader with shorter vertex records.
+pub fn translate_mesh_linked_packed(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps_dxil: &[u8],
+) -> Result<HostShader, ShaderError> {
+    let (expected, mask) =
+        mesh_emu::linked_packing(emu, ps_dxil).ok_or(ShaderError::Unsupported {
+            offset: 0,
+            what: "mesh output packing requires a smaller equivalent vertex layout",
+        })?;
+    let shader = lower::with_mesh_output_mask(mask, || translate(container))?;
+    if shader.mesh_emu.as_ref() != Some(&expected) {
+        return Err(ShaderError::Unsupported {
+            offset: 0,
+            what: "packed mesh vertex layout mismatch",
+        });
+    }
+    Ok(shader)
+}
+
 pub fn translate_mesh_depth_packed(
     container: &[u8],
     emu: &MeshEmu,

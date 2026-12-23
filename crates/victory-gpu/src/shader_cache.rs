@@ -798,6 +798,22 @@ pub(crate) fn mesh_fused_index_shader(
     translation_scoped(container, "mesh-fused-index.dxil", &scope, translate)
 }
 
+pub(crate) fn mesh_linked_packed_shader(
+    container: &[u8],
+    emu: &MeshEmu,
+    ps: &[u8],
+) -> Result<HostShader, String> {
+    let translate = |c: &[u8]| {
+        emit::with_promote_cbvs_disabled(|| emit::translate_mesh_linked_packed(c, emu, ps))
+            .map_err(|e| e.to_string())
+    };
+    if CACHE.disk.get().is_none() {
+        return translate(container);
+    }
+    let scope = mesh_vertex_scope(&emit::rules_for(container), emu, Some(ps));
+    translation_scoped(container, "mesh-linked-packed-v1.dxil", &scope, translate)
+}
+
 pub(crate) fn mesh_depth_packed_shader(
     container: &[u8],
     emu: &MeshEmu,

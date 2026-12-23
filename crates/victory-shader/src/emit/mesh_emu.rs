@@ -750,6 +750,7 @@ fn indexed_unpack_plan(plan: &[UnpackOutput]) -> bool {
 pub(super) struct MeshOutputMask {
     pub(super) vertex: Vec<bool>,
     pub(super) primitive: Vec<bool>,
+    pub(super) packed_widths: Option<Vec<u8>>,
 }
 
 impl MeshOutputMask {
@@ -767,6 +768,7 @@ fn output_mask(emu: &MeshEmu, plan: &[UnpackOutput]) -> Result<MeshOutputMask, S
     let mut mask = MeshOutputMask {
         vertex: vec![false; emu.vertex_dwords as usize],
         primitive: vec![false; emu.prim_dwords as usize],
+        packed_widths: None,
     };
     for load in attribute_loads(plan).0 {
         let slots = match load.base {
@@ -801,6 +803,96 @@ fn output_mask(emu: &MeshEmu, plan: &[UnpackOutput]) -> Result<MeshOutputMask, S
         mask.vertex[start..start + 4].fill(true);
     }
     Ok(mask)
+}
+
+// Preserve each input's leading columns, even when only a later lane is read.
+// Keep one word for unread semantics so row and name matching stay identical.
+fn packed_prefixes(emu: &MeshEmu, mask: &mut MeshOutputMask) -> Option<MeshEmu> {
+    if emu.prim_dwords != 0
+        || !emu.prim_outputs.is_empty()
+        || mask.vertex.len() != emu.vertex_dwords as usize
+        || emu.position_guard_layout().is_none()
+    {
+        return None;
+    }
+    let mut packed = emu.clone();
+    let mut original = 0;
+    let mut next = 0;
+    let mut widths = Vec::new();
+    for out in &mut packed.vertex_outputs {
+        if !matches!(out.kind, 0 | 3)
+            || !(1..=4).contains(&out.cols)
+            || out.dword_offset as usize != original
+        {
+            return None;
+        }
+        let end = original + usize::from(out.cols);
+        let reads = mask.vertex.get(original..end)?;
+        if out.kind == 0 {
+            out.cols = reads.iter().rposition(|&used| used).unwrap_or(0) as u8 + 1;
+        }
+        out.dword_offset = next;
+        next += u32::from(out.cols);
+        original = end;
+        widths.push(out.cols);
+    }
+    if original != mask.vertex.len() || next >= emu.vertex_dwords {
+        return None;
+    }
+    packed.vertex_dwords = next;
+    mask.packed_widths = Some(widths);
+    Some(packed)
+}
+
+pub(super) fn linked_packing(emu: &MeshEmu, ps: &[u8]) -> Option<(MeshEmu, MeshOutputMask)> {
+    let plan = build_output_plan(emu, Some(ps)).ok()?;
+    let mut mask = output_mask(emu, &plan).ok()?;
+    let packed = packed_prefixes(emu, &mut mask)?;
+    let linked = build_output_plan(&packed, Some(ps)).ok()?;
+    if plan.len() != linked.len() {
+        return None;
+    }
+    for (old, new) in plan.iter().zip(&linked) {
+        if old.sig != new.sig {
+            return None;
+        }
+        match (old.src, new.src) {
+            (OutputSource::Zero, OutputSource::Zero) => {}
+            (
+                OutputSource::Vertex {
+                    dword_offset: a,
+                    avail_cols: x,
+                },
+                OutputSource::Vertex {
+                    dword_offset: b,
+                    avail_cols: y,
+                },
+            ) => {
+                let width = old.sig.cols.min(x);
+                if width != new.sig.cols.min(y) {
+                    return None;
+                }
+                if width == 0 {
+                    continue;
+                }
+                let same =
+                    emu.vertex_outputs
+                        .iter()
+                        .zip(&packed.vertex_outputs)
+                        .any(|(src, dst)| {
+                            a.checked_sub(src.dword_offset).is_some_and(|delta| {
+                                delta + u32::from(width) <= u32::from(dst.cols)
+                                    && b == dst.dword_offset + delta
+                            })
+                        });
+                if !same {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some((packed, mask))
 }
 
 pub(super) fn depth_packed_layout(emu: &MeshEmu) -> Option<MeshEmu> {
@@ -1419,6 +1511,7 @@ mod tests {
             MeshOutputMask {
                 vertex: vec![true; 4],
                 primitive: vec![],
+                packed_widths: None,
             },
             || fixture_fast_mesh(0, &[], emit),
         )
@@ -1461,6 +1554,7 @@ mod tests {
             MeshOutputMask {
                 vertex: vec![true; 4],
                 primitive: vec![],
+                packed_widths: None,
             },
             || fixture_fast_mesh(0, &[], emit),
         )
@@ -1469,6 +1563,7 @@ mod tests {
             MeshOutputMask {
                 vertex: vec![true, true, true, false],
                 primitive: vec![],
+                packed_widths: None,
             },
             || fixture_fast_mesh(0, &[], emit),
         )
@@ -1481,6 +1576,7 @@ mod tests {
                 MeshOutputMask {
                     vertex: vec![],
                     primitive: vec![],
+                    packed_widths: None,
                 },
                 || panic!("scope test"),
             )
@@ -1490,12 +1586,61 @@ mod tests {
     }
 
     #[test]
+    fn linked_prefixes_keep_sparse_lanes_and_move_the_position_guard() {
+        use super::super::{emit, lower};
+        let mut mask = MeshOutputMask {
+            vertex: vec![true; 8],
+            primitive: vec![],
+            packed_widths: None,
+        };
+        let full = lower::with_mesh_output_mask(mask.clone(), || {
+            fixture_mesh_with_varying(0, &[], true, emit)
+        })
+        .unwrap();
+        let emu = full.mesh_emu.unwrap();
+        assert!(packed_prefixes(&emu, &mut mask).is_none());
+        // Only Z is read. The preceding X and Y still belong to the same record.
+        mask.vertex[4..].copy_from_slice(&[false, false, true, false]);
+        let packed = packed_prefixes(&emu, &mut mask).unwrap();
+        assert_eq!(packed.vertex_dwords, 7);
+        assert_eq!(packed.vertex_outputs[1].cols, 3);
+        assert_eq!(
+            packed.position_guard_layout(),
+            Some((28, packed.index_bytes()))
+        );
+        let cs = lower::with_mesh_output_mask(mask.clone(), || {
+            fixture_mesh_with_varying(0, &[], true, emit)
+        })
+        .unwrap();
+        assert_eq!(cs.mesh_emu.as_ref(), Some(&packed));
+        assert_ne!(cs.dxil, full.dxil);
+        assert!(!lower::mesh_fast_translation());
+        let mut reversed = emu.clone();
+        reversed.vertex_outputs.reverse();
+        reversed.vertex_outputs[0].dword_offset = 0;
+        reversed.vertex_outputs[1].dword_offset = 4;
+        mask.vertex.rotate_left(4);
+        let moved = packed_prefixes(&reversed, &mut mask).unwrap();
+        assert_eq!(
+            moved.position_guard_layout(),
+            Some((28, moved.index_bytes() + 12))
+        );
+        let mut malformed = emu.clone();
+        malformed.vertex_outputs[1].dword_offset -= 1;
+        assert!(packed_prefixes(&malformed, &mut mask).is_none());
+        let mut per_primitive = emu;
+        per_primitive.prim_dwords = 1;
+        assert!(packed_prefixes(&per_primitive, &mut mask).is_none());
+    }
+
+    #[test]
     fn depth_packing_translates_matching_compute_and_unpack_layouts() {
         use super::super::{emit, lower};
         let full = lower::with_mesh_output_mask(
             MeshOutputMask {
                 vertex: vec![true; 8],
                 primitive: vec![],
+                packed_widths: None,
             },
             || fixture_mesh_with_varying(0, &[], true, emit),
         )

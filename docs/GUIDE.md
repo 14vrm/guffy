@@ -96,6 +96,36 @@ to `victory.toml` and edit the copy. Environment variables take
 precedence over TOML. The shell still needs `VICTORY_GAME_DIR` if you
 use it to construct the executable name as in the README.
 
+## DualSense input and PlayStation prompts
+
+Connect the controller before launch. To prefer the physical Sony pad over
+a duplicate Xbox device under Proton, add these lines after sourcing the
+environment files in the [launch instructions](../README.md#3-launch).
+
+```bash
+export VICTORY_DUALSENSE=native
+export VICTORY_PROMPTS=playstation
+```
+
+Native mode gives the Sony controller priority while it reports input.
+The fixed prompt style keeps PlayStation symbols visible even after a
+keyboard press. Use `VICTORY_PROMPTS=auto` for mixed input. Changes take
+effect when the game reloads the prompt artwork. Animated prompts can
+retain the original icons.
+
+The native HID reader supports rumble, adaptive triggers, light bar and
+touchpad input over Bluetooth and USB. Leave `VICTORY_DS_TRIGGERS` unset
+for automatic effects. Set `VICTORY_DS_TRIGGER_STRENGTH` to `weak`,
+`medium`, `strong` or `off` to adjust resistance. Touchpad swipes send
+D-pad presses by default. Set `VICTORY_DS_TOUCHPAD=map` to keep map pan
+and pinch zoom without gameplay swipes.
+
+Audio haptics require a four-channel DualSense USB audio endpoint visible
+to Proton. Bluetooth rumble works independently. Check the runtime log for
+`native PlayStation input` and the console for `PlayStation symbols: hook placed`.
+If detection fails, check read and write access to the controller's
+`/dev/hidraw` device and check for an input remapper hiding the pad.
+
 ## Protect your saves
 
 The prefix is the directory passed to `--prefix`. Its `pfx` subdirectory

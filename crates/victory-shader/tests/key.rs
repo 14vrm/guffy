@@ -201,8 +201,9 @@ fn child(test: &str, mode: &str, env: Option<(&str, &std::ffi::OsStr)>) -> Strin
     );
     stdout
         .lines()
-        .find_map(|l| l.strip_prefix("signature "))
-        .unwrap()
+        // Single-threaded libtest prints the test name on the same line.
+        .find_map(|line| line.split_once("signature ").map(|(_, digest)| digest))
+        .expect("child did not print the translator signature")
         .into()
 }
 #[test]

@@ -1906,3 +1906,34 @@ road, character and vegetation with varying traffic.
 Leave demand priority and inline closing at their defaults. The small
 gain in raw averages did not hold at comparable mesh counts. These
 samples do not validate stability on a driving route or in cutscenes.
+
+### Measuring texture publication waits
+
+With `VICTORY_BENCH_CSV` set and `VICTORY_BENCH_CPU=1`, the sibling
+`.cpu.csv` file separates two reasons for draining earlier GPU work
+with `VICTORY_SYNC_TEXTURE_VIEWS=1`.
+
+- `texture_copy_wait` measures a drain requested before processing
+  pending host texture copies.
+- `texture_view_wait` measures a drain requested when a ready texture
+  has waiting descriptor slots.
+
+The first request consumes the submission's single wait. For each
+phase, subtract the first cumulative `total_ns` from the last and
+divide by one million and the number of native frames over the same
+interval. Use `total_calls` deltas for drain counts. These waits are
+already included in submission time. They do not measure the cost of
+the descriptor write itself or predict the gain from removing a wait.
+
+In a 50-second street sample with the settings above and translation
+tracing off, the RX 5700 averaged 25.15 FPS. The 1,258-frame interval
+covered by complete CPU reports showed 14.94 ms per frame in submission
+waits. Of this, 14.91 ms came from 1.01 texture view drains per frame.
+No pending copy triggered a drain.
+
+An experimental check for stale and already published slots still
+triggered 1.02 drains per frame and averaged 24.65 FPS. Matching mesh
+counts as above gave 25.34 FPS for the control and 25.33 FPS with the
+check. The check was removed. Earlier lists can index these descriptors
+directly, so keeping a displaced texture alive alone would not make
+overwriting the slot safe.

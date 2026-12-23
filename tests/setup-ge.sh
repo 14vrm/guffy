@@ -6,6 +6,12 @@ trap 'rm -rf "$root"' EXIT
 cp "$(dirname "$0")/../setup.sh" "$root/"
 cd "$root"
 mkdir -p bin target/release
+# Keep the GE download fixture independent of the machine's installed GPU.
+cat >target/release/bittersweet <<'SH'
+#!/usr/bin/env bash
+if [[ $1 == plan ]]; then : > "$3/bittersweet.env"; fi
+SH
+chmod +x target/release/bittersweet
 export PATH="$root/bin:$PATH" BITTERSWEET_RUNTIME="$root/runtime" XDG_CACHE_HOME="$root/cache"
 cat >bin/gh <<'SH'
 #!/usr/bin/env bash

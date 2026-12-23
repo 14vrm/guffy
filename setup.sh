@@ -10,6 +10,7 @@
 #   ./setup.sh --non-interactive       use defaults, no prompts
 #   ./setup.sh --proton /path/to/GE    use an existing Proton/GE build
 #   ./setup.sh --proton auto           download the latest GE release
+#   ./setup.sh --radv-icd FILE        import patched PengVIn RADV for RDNA1
 #   ./setup.sh --prefix ./prefix       choose the Wine prefix
 #   ./setup.sh --init-prefix           create the prefix with wineboot
 #   ./setup.sh --no-sysctl             never offer to change vm.max_map_count
@@ -23,6 +24,7 @@ RUNTIME="${BITTERSWEET_RUNTIME:-$SELF_DIR/.runtime}"
 PREFIX="${BITTERSWEET_PREFIX:-$RUNTIME/prefix}"
 PROTON_MODE="ask"           # ask | auto | none | <path>
 PROTON_PATH_IN=""
+RADV_ICD=""
 NONINTERACTIVE=0
 INIT_PREFIX=0
 ALLOW_SYSCTL=1
@@ -41,7 +43,7 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 1; }
 have() { command -v "$1" >/dev/null 2>&1; }
 
 usage() {
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
   exit 0
 }
 
@@ -50,6 +52,8 @@ while [ $# -gt 0 ]; do
     --non-interactive|-y) NONINTERACTIVE=1 ;;
     --proton) PROTON_MODE="${2:?--proton needs a value}"; shift ;;
     --proton=*) PROTON_MODE="${1#*=}" ;;
+    --radv-icd) RADV_ICD="${2:?--radv-icd needs a manifest}"; shift ;;
+    --radv-icd=*) RADV_ICD="${1#*=}" ;;
     --prefix) PREFIX="${2:?--prefix needs a value}"; shift ;;
     --prefix=*) PREFIX="${1#*=}" ;;
     --runtime) RUNTIME="${2:?--runtime needs a value}"; shift ;;
@@ -125,7 +129,7 @@ if have cargo && [ -f "$SELF_DIR/Cargo.toml" ] && {
     [ -n "$(find "$SELF_DIR/crates/bittersweet-host" "$SELF_DIR/apps/bittersweet" -type f -newer "$PLANNER" -print -quit)" ]
 }; then
   info "building the host planner (release)"
-  ( cd "$SELF_DIR" && cargo build -q --locked --release -p bittersweet ) || warn "planner build failed; falling back to shell detection"
+  ( cd "$SELF_DIR" && cargo build -q --locked --release -p bittersweet ) || die "host planner build failed; refusing to use a stale GPU plan"
 fi
 
 if [ -x "$PLANNER" ]; then
@@ -133,6 +137,12 @@ if [ -x "$PLANNER" ]; then
   "$PLANNER" plan --write "$RUNTIME" >/dev/null
   info "wrote $RUNTIME/bittersweet.env"
 else
+  for card in /sys/class/drm/card[0-9]*/device; do
+    [[ -r "$card/vendor" && -r "$card/device" ]] || continue
+    if [[ $(<"$card/vendor") == 0x1002 && $(<"$card/device") =~ ^0x73[146][[:xdigit:]]$ ]]; then
+      die "RDNA1 needs the host planner to configure patched RADV. Build bittersweet first."
+    fi
+  done
   warn "no planner binary; writing a minimal environment file"
   : > "$RUNTIME/bittersweet.env"
   cat >> "$RUNTIME/bittersweet.env" <<'EOF'
@@ -143,6 +153,20 @@ export DXVK_STATE_CACHE="1"
 export MESA_SHADER_CACHE_MAX_SIZE="12G"
 export BITTERSWEET_ENABLE_RT="0"
 EOF
+fi
+
+if grep -q '^export VK_DRIVER_FILES=' "$RUNTIME/bittersweet.env"; then
+  cache="${BITTERSWEET_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/bittersweet}/pengvin-radv"
+  if [[ -n "$RADV_ICD" || ! -f "$cache/driver/SHA256SUMS" ]]; then
+    manifest="${RADV_ICD:-${XDG_DATA_HOME:-$HOME/.local/share}/PengVIn/deps/mesa-inst/share/vulkan/icd.d/radeon_icd.x86_64.json}"
+    [[ -f "$manifest" ]] || die "RDNA1 requires PengVIn Mesa. Pass --radv-icd FILE (see docs/GUIDE.md)."
+    python3 "$SELF_DIR/tasks/install_radv.py" "$manifest" "$cache"
+  fi
+  ( . "$RUNTIME/bittersweet.env" ) || die "Patched RADV verification failed."
+  mkdir -p "$cache"/{mesa,vkd3d,dxvk-log,dxvk-state,victory}
+  info "verified the isolated RDNA1 driver"
+elif [[ -n "$RADV_ICD" ]]; then
+  die "--radv-icd requires a detected RDNA1 adapter"
 fi
 
 MAX_MAP="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"

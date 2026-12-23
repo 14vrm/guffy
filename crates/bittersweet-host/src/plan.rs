@@ -60,6 +60,17 @@ impl TuningPlan {
         for (key, value) in &self.env {
             let _ = writeln!(out, "export {key}={}", shell_quote(value));
         }
+        if self.env.iter().any(|(key, _)| key == "VK_DRIVER_FILES") {
+            out.push_str(
+                r#"unset VK_ICD_FILENAMES VK_ADD_DRIVER_FILES
+if ! (cd -- "${VK_DRIVER_FILES%/*}" && sha256sum --quiet -c SHA256SUMS); then
+    export VK_DRIVER_FILES=/dev/null
+    echo "Bittersweet requires patched RADV on RDNA1. Run setup.sh --radv-icd FILE." >&2
+    return 1 2>/dev/null || exit 1
+fi
+"#,
+            );
+        }
         out
     }
 
@@ -180,6 +191,14 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
 
     // Shader and pipeline caches, one directory each so a corrupted cache
     // can be removed without touching game data.
+    let cache = if vendor == Vendor::Amd && profile.amd_family == AmdFamily::Rdna1 {
+        let private = format!("{cache}/pengvin-radv");
+        put!("VK_DRIVER_FILES", format!("{private}/driver/radeon.json"));
+        put!("VICTORY_CACHE_DIR", format!("Z:{private}/victory"));
+        private
+    } else {
+        cache
+    };
     put!("DXVK_STATE_CACHE", "1");
     put!("DXVK_STATE_CACHE_PATH", format!("{cache}/dxvk-state"));
     put!("DXVK_LOG_PATH", format!("{cache}/dxvk-log"));
@@ -349,7 +368,7 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         proton,
         env,
         advisories,
-        cache_root: cache,
+        cache_root: cache_root.display().to_string(),
     }
 }
 
@@ -420,6 +439,26 @@ mod tests {
         assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some("1"));
         assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
         assert!(!get("VKD3D_CONFIG").is_some_and(|v| v.contains("no_upload_hvv")));
+    }
+
+    #[test]
+    fn patched_radv_is_required_only_for_amd_rdna1() {
+        for (vendor, device, required) in [
+            (0x1002, 0x731f, true),
+            (0x1002, 0x7360, true),
+            (0x1002, 0x7340, true),
+            (0x1002, 0x744c, false),
+            (0x10de, 0x731f, false),
+        ] {
+            let plan = plan_for_ids(vendor, device, 8192, Path::new("/tmp/cache with spaces"));
+            let text = plan.env_file();
+            assert_eq!(text.contains("sha256sum --quiet"), required);
+            assert_eq!(text.contains("export VK_DRIVER_FILES="), required);
+            assert_eq!(text.contains("pengvin-radv/driver/radeon.json"), required);
+            assert_eq!(text.contains("pengvin-radv/victory"), required);
+            assert_eq!(text.contains("pengvin-radv/vkd3d"), required);
+            assert_eq!(text.contains("pengvin-radv/mesa"), required);
+        }
     }
 
     #[test]

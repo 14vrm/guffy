@@ -32,7 +32,7 @@ the Bittersweet column to `crates/victory-`, except paths starting with
 | RADV selection | `patches/mesa.patch` on Mesa 26.3.1 | `crates/bittersweet-host/src/plan.rs` build and env_file, `tasks/install_radv.py` | Private ICD for RDNA1 | Import and check manifest and library, isolate caches | Directly portable, device probe passed |
 | Barycentrics | `vk/src/vk/context.rs` requests KHR feature | `gpu/src/host.rs` barycentrics_supported and require_shader_caps | Keep OPTIONS3 gate | Compare provoking vertex order, corners and per-primitive attributes in motion | Requires further benchmarking |
 | Mesh expansion | `gpu/src/d3d12x/list/mesh_stream.rs` draw_stream | `gpu/src/mesh_emu.rs` flush_batch | Preserve compute fallback and conservative barriers | Compare dispatch and raster cost with matched captures | Requires further benchmarking |
-| Scratch packing | `shader/src/spirv/mesh_stream.rs` MeshStream::new and group_bytes | `shader/src/emit/mesh_emu.rs` output_mask, `shader/src/emit/mod.rs` translate_mesh_output_pruned | Retain known pixel reads and position guards | Remap compute stores and vertex loads together, version cache keys | Portable with adaptation |
+| Scratch packing | `shader/src/spirv/mesh_stream.rs` MeshStream::new and group_bytes | `shader/src/emit/mesh_emu.rs` output_mask, `shader/src/emit/mod.rs` translate_mesh_output_pruned | Retain known pixel reads and position guards | Test linked packing with the matching unpack shader | Requires further benchmarking |
 | Batching | `gpu/src/d3d12x/list/commands.rs` batch_stream, known_groups | `gpu/src/mesh_emu.rs` flush_batch, slot pool | Reserve by actual group counts for eligible direct calls | Preserve predicate, side effects, indirect bounds and retirement | Portable with adaptation |
 | Address mapping | `apps/pengvin/src/stream_pager/backing.rs` ProviderBacking::ready_memory, `vk/src/um.rs` map_gpu_only_keep_cpu | `gpu/src/pager.rs` open, `gpu/src/pieces.rs` make | Keep separate D3D12 addresses | Identity VA and private page binding require native memory management | Requires architectural changes |
 | Mixed host blocks | `apps/pengvin/src/stream_pager/startup.rs` give_host_only_ram, upstream ad2cc24 | `gpu/src/streamed.rs` give_up, `gpu/src/pieces.rs` gpu_written | Respect the authoritative copy | Whole-block RAM restoration risks stale GPU writes | Incompatible |
@@ -49,6 +49,25 @@ require explicit calls. Loading the library does not enable ordered page
 remapping, paired shadow images, quad masks or private profiling.
 The GFX11 occupancy and wave-size changes cannot be assumed to benefit
 GFX10.1. The tested Mesa base is `fec8830e9c94b1d67f3d8469467d5529fb2978cd`.
+
+## Linked mesh output packing
+
+The optional `VICTORY_MESH_PACK_OUTPUTS=1` experiment adapts the scratch
+layout used by PengVIn's `MeshStream`. It is off by default. In
+`crates/victory-shader/src/emit/mesh_emu.rs`, `linked_packing` trims
+unused trailing components and checks that each pixel input still reads
+the same lanes. Position guards stay intact. The compute writer and
+vertex unpacker change together. The host keeps the original pair if
+the layout is unsupported or pipeline creation fails. Packed shaders
+use a separate cache key.
+
+Offline replay of 251 linked pairs produced 213 smaller layouts and
+38 fallbacks. All 426 new compute and vertex shaders passed DXIL
+validation. The vertex output signatures matched the originals.
+Counting one group per eligible pair, scratch requirements fell from
+3,803,648 to 3,489,280 bytes (8.27%). Actual VRAM use depends on group
+counts and arena allocation. Gameplay speed and image quality still
+need validation.
 
 ## Next measurements
 

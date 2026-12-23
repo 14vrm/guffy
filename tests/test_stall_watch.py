@@ -23,12 +23,18 @@ class StallWatch(unittest.TestCase):
             thread = proc / "task" / "1"
             thread.mkdir(parents=True)
             (thread / "wchan").write_text("futex_wait")
+            (thread / "comm").write_text("dstorage 2\n")
+            (thread / "stat").write_text("1 (worker ) 2) S " + "0 " * 10 + "17 3")
             rows = frame_activity(proc, gpu, frames)
             self.assertIsNone(next(rows)["csv_bytes"])
             frames.write_text("header")
             self.assertEqual(next(rows)["unchanged_s"], 0)
             self.assertNotIn("waits", next(rows))
-            self.assertEqual(next(rows)["waits"], {"futex_wait": 1})
+            stalled = next(rows)
+            self.assertEqual(stalled["waits"], {"futex_wait": 1})
+            self.assertEqual(stalled["threads"]["1"], dict(
+                name="dstorage 2", wait="futex_wait", state="S", cpu_ticks=20))
+            self.assertNotIn("threads", next(rows))
             frames.write_text("header\nfirst frame")
             self.assertEqual(next(rows)["unchanged_s"], 0)
 

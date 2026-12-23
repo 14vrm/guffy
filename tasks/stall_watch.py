@@ -46,7 +46,7 @@ def episodes(rows):
 
 def read(path):
     try:
-        return path.read_text()
+        return path.read_text(errors="replace")
     except OSError:
         return ""
 
@@ -91,6 +91,7 @@ def frame_activity(proc, gpu, frames):
     """Track the benchmark writer independently of X11 or Wayland."""
     previous = {}
     last_size = last_change = None
+    next_detail = 3
     while proc.exists():
         now = time.monotonic()
         try:
@@ -99,6 +100,7 @@ def frame_activity(proc, gpu, frames):
             size = None
         if not size or size != last_size:
             last_change = now
+            next_detail = 3
         last_size = size
         current = counters(proc)
         delta = {k: v - previous[k] for k, v in current.items() if k in previous}
@@ -108,8 +110,21 @@ def frame_activity(proc, gpu, frames):
                    gpu_pct=read(gpu).strip(), delta=delta)
         # The runtime flushes once a second. Sample waits only on longer gaps.
         if idle >= 3:
-            row["waits"] = dict(Counter(read(path).strip() or "unknown"
-                                       for path in (proc / "task").glob("*/wchan")))
+            waits = {path.parent: read(path).strip() or "unknown"
+                     for path in (proc / "task").glob("*/wchan")}
+            row["waits"] = dict(Counter(waits.values()))
+            if idle >= next_detail:
+                # Linux TIDs differ from Wine thread IDs. Keep names and
+                # cumulative CPU ticks to distinguish a spin from a sleep.
+                threads = {}
+                for task, wait in waits.items():
+                    stat = read(task / "stat").rpartition(") ")[2].split()
+                    entry = dict(name=read(task / "comm").rstrip(), wait=wait)
+                    if len(stat) >= 13 and stat[11].isdigit() and stat[12].isdigit():
+                        entry.update(state=stat[0], cpu_ticks=int(stat[11]) + int(stat[12]))
+                    threads[task.name] = entry
+                row["threads"] = threads
+                next_detail = idle + 10
         yield row
         time.sleep(max(0, 1 - (time.monotonic() - now)))
 

@@ -35,6 +35,14 @@ setup.sh
 
 ## How the renderer chooses a path
 
+For AMD RDNA1, the host plan pins `VK_DRIVER_FILES` to a private
+64-bit RADV manifest. Setup imports the driver and rewrites its library
+path. The generated environment verifies both files and isolates Mesa,
+VKD3D, DXVK and runtime caches under `pengvin-radv`. The D3D12 backend
+continues to query mesh shaders and barycentrics separately. Loading this
+ICD does not route D3D12 memory management through PengVIn's private ABI.
+See the [comparison](PENGVIN_COMPARISON.md).
+
 The Linux planner chooses a profile from reported hardware. Proton and
 VKD3D-Proton determine which device the runtime actually sees. On systems
 with multiple GPUs, compare the host probe with the runtime adapter log.

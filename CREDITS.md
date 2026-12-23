@@ -4,6 +4,14 @@ Bittersweet combines a Linux host layer with a Vodka-based Windows
 runtime. The project is distributed under **GPL-3.0-or-later**.
 Third-party components retain their own notices and licenses.
 
+## PengVIn RADV
+
+RDNA1 uses a separately built [PengVIn-for-RDNA1](https://github.com/bit-twins/PengVIn-for-RDNA1/tree/0dd61cbbc2172b580312b50c551c752cc0206806)
+driver. The tested patch includes the [RDNA1 provoking vertex changes](https://github.com/bit-twins/PengVIn-for-RDNA1/commit/dbe7ee6990977aa9c491e91838e1c1d96f20431d)
+and targets Mesa 26.3.1 (`fec8830e9c94b1d67f3d8469467d5529fb2978cd`).
+The installation helper imports a user-built library. Mesa and the
+upstream patch retain their respective licensing terms.
+
 ## Vodka runtime
 
 The experimental texture view checks adapt the view lifetime work from

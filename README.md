@@ -43,6 +43,13 @@ The executable is named `victory.exe`. A native Linux build of the
 
 ## 2. Set up Proton once
 
+**RDNA1 requires [PengVIn's patched RADV](docs/GUIDE.md#patched-radv-on-rdna1).**
+Build it before setup. Setup detects the default installation or accepts
+`--radv-icd /absolute/path/to/radeon_icd.x86_64.json`. It installs a
+private copy and checks it before launch. System Mesa remains unchanged.
+Existing RDNA1 installations must regenerate the host plan as described
+in the guide. Other GPU families keep their normal Vulkan configuration.
+
 For a new installation, this downloads GE-Proton, verifies its checksum
 and initializes a Wine prefix outside the repository. The prefix holds
 the Windows environment, including the default save directory.

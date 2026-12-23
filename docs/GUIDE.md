@@ -4,6 +4,63 @@ Start with the [build and launch instructions](../README.md). Run the
 commands below in Bash from the repository root. They assume setup has
 already written the two environment files.
 
+## Patched RADV on RDNA1
+
+Navi 10, 12 and 14 need a trusted x86-64 build of the
+[PengVIn RADV patch](https://github.com/bit-twins/PengVIn-for-RDNA1/tree/0dd61cbbc2172b580312b50c551c752cc0206806).
+It exposes the standard Vulkan barycentric feature to VKD3D-Proton.
+Compute mesh emulation remains necessary. The following commands use
+upstream's driver build tool once. Install its documented build dependencies
+including Meson, Ninja, Python and the Mesa build dependencies first.
+
+```bash
+(
+  set -e
+  src="$(mktemp -d)"
+  git clone https://github.com/bit-twins/PengVIn-for-RDNA1.git "$src/pengvin"
+  cd "$src/pengvin"
+  git checkout --detach 0dd61cbbc2172b580312b50c551c752cc0206806
+  rustup toolchain install 1.100.1
+  cargo build --locked --release -p pengvin -j2
+  ./target/release/pengvin setup mesa
+)
+```
+
+Run the regular [setup command](../README.md#2-set-up-proton-once) from
+Bittersweet. Setup looks in
+`$XDG_DATA_HOME/PengVIn/deps/mesa-inst/share/vulkan/icd.d/` (default
+`~/.local/share/PengVIn/deps/mesa-inst/share/vulkan/icd.d/`). To import
+another installation or replace an existing copy, pass
+`--radv-icd /path/to/radeon_icd.x86_64.json`. Use a manifest and library
+you trust. The installer checks the architecture and PengVIn entry point
+names. SHA-256 checks detect subsequent changes and cannot authenticate
+the original download.
+
+For an existing installation with a customized `prefix.env`, preserve
+it by updating just the host plan and driver from the repository root.
+Replace the example manifest path with your installed file.
+
+```bash
+(
+  set -e
+  cargo build --locked --release -p bittersweet
+  root="${BITTERSWEET_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/bittersweet}/pengvin-radv"
+  python3 tasks/install_radv.py /path/to/radeon_icd.x86_64.json "$root"
+  mkdir -p "$root"/{mesa,vkd3d,dxvk-log,dxvk-state,victory}
+  target/release/bittersweet plan --write .runtime
+  source .runtime/bittersweet.env
+  echo "$VK_DRIVER_FILES"
+)
+```
+
+Back up any manual edits to `bittersweet.env` before regenerating it.
+Start a fresh shell for the regular launch commands. Avoid overriding the
+driver or cache paths in old benchmark scripts. The first launch uses
+fresh caches. Deleting the entire Bittersweet cache also removes the
+local driver copy. Reimport the manifest before launching again.
+The PengVIn runtime, save profile and source checkout are unnecessary
+after import. Keep Mesa's system library dependencies installed.
+
 ## Check your configuration
 
 ```bash

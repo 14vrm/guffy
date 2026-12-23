@@ -5,6 +5,13 @@ system. The player completed the first mission, landed the Dodo and
 loaded a copy of the subsequent Key Lento save. Other titles, GPUs and
 full playthroughs remain unverified.
 
+## RDNA1 driver transition
+
+A GE-Proton11-19 device probe on RX 5700 loaded the imported Mesa 26.3.1
+library. D3D12 OPTIONS3 reported barycentrics and OPTIONS7 reported no
+mesh tier. Gameplay, image quality and performance with this combination
+remain unverified. The gameplay results below predate the driver change.
+
 ## Tested setup
 
 | Component | Configuration |

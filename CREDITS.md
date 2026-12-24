@@ -666,3 +666,10 @@ The simulation wake policy follows `native_jobs/ready.rs`. The load pool
 guard follows `x3d_fixes.rs`, which credits mythical-larp and VIne-xmem.
 Bittersweet adapts the queue scratch and single-copy storage ideas from
 `d3d12x/sync.rs` and `dstorage/blocks.rs` to its own submission and cache lifetimes.
+
+The optional native mixer in `apps/victory/src/hooks/mixer.rs` adapts the
+AVX2/FMA kernels and numerical tests from
+[PengVIn AMD's mixer](https://github.com/bulletforce885-commits/pengvin-amd/blob/a430b208107df142c894eb79c8bb25100884753a/apps/pengvin/src/title/mixer.rs)
+(GPL-3.0, upstream attribution `628b3745`). Bittersweet uses its own
+loader, checks the build and function signatures, and keeps the original
+mixer as the default.

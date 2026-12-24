@@ -2,6 +2,7 @@
 //! the build is `victory_game::hooks`, the detours are the loader's, and
 //! what a hook learns goes to the graphics side.
 
+pub(crate) mod mixer;
 pub(crate) mod pool;
 mod simulation;
 pub(crate) use simulation::install as install_simulation;

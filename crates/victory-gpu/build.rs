@@ -16,6 +16,36 @@ fn main() {
         return;
     }
     inputs::ensure();
+    println!("cargo:rerun-if-changed=../../tasks/imgui.sh");
+    println!("cargo:rerun-if-changed=src/overlay/imgui.cpp");
+    let dep = Command::new("bash")
+        .arg("../../tasks/imgui.sh")
+        .output()
+        .expect("prepare Dear ImGui");
+    assert!(
+        dep.status.success(),
+        "{}",
+        String::from_utf8_lossy(&dep.stderr)
+    );
+    let dir = PathBuf::from(String::from_utf8(dep.stdout).unwrap().trim());
+    let mut ui = cc::Build::new();
+    ui.cpp(true)
+        .std("c++17")
+        .warnings(false)
+        .include(&dir)
+        .define("IMGUI_DISABLE_WIN32_DEFAULT_IME_FUNCTIONS", None)
+        .define("IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS", None)
+        .define("IMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS", None)
+        .file("src/overlay/imgui.cpp");
+    for unit in [
+        "imgui.cpp",
+        "imgui_draw.cpp",
+        "imgui_widgets.cpp",
+        "imgui_tables.cpp",
+    ] {
+        ui.file(dir.join(unit));
+    }
+    ui.compile("guffy_ui");
     passes();
     ambient_passes();
     println!("cargo:rerun-if-changed=src/underwater_mask.hlsl");

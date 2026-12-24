@@ -3550,6 +3550,35 @@ pub(crate) fn window_message(
         }
         PAD_CURSOR_HIDDEN.store(false, Relaxed);
     }
+    if matches!(message, wm::WM_POINTERDOWN | wm::WM_LBUTTONDOWN) {
+        use windows_sys::Win32::Foundation::{POINT, RECT};
+        let mut rect = RECT::default();
+        let mut pos = POINT {
+            x: lparam as i16 as i32,
+            y: (lparam >> 16) as i16 as i32,
+        };
+        // SAFETY: these are synchronous queries for the window receiving the event.
+        unsafe {
+            let pointer = message == wm::WM_POINTERDOWN;
+            let finger = pointer || (wm::GetMessageExtraInfo() as u32 & 0xffffff80) == 0xff515780;
+            if (finger || (menu_open() && !REBIND_CAPTURING.load(Acquire)))
+                && (!pointer
+                    || windows_sys::Win32::Graphics::Gdi::ScreenToClient(hwnd, &mut pos) != 0)
+                && wm::GetClientRect(hwnd, &mut rect) != 0
+                && rect.right > 0
+                && rect.bottom > 0
+            {
+                let p = [
+                    pos.x as f32 / rect.right as f32,
+                    pos.y as f32 / rect.bottom as f32,
+                ];
+                if menu_open() || (p[0] > 0.92 && p[1] < 0.10) {
+                    crate::settings::touch(p);
+                    return Some(0);
+                }
+            }
+        }
+    }
     if !enabled() {
         return None;
     }

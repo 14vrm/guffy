@@ -18,6 +18,8 @@
 
 pub mod advisor;
 mod font;
+mod ui;
+pub use ui::{MENU_ROWS, Tap, menu_tap};
 pub mod perf;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -560,17 +562,6 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
     (width, height)
 }
 
-/// The largest whole scale at which the menu's panel fits the output, from
-/// one for each 1080 rows of it; 0 if it does not fit at 1.
-fn scale(panel: &Panel, width: u32, height: u32) -> u32 {
-    let (w, h) = size(panel, &Look::menu(1));
-    let mut s = (height / 1080).max(1);
-    while s > 0 && (w * s > width || h * s > height) {
-        s -= 1;
-    }
-    s
-}
-
 /// The pointer's fractional column on the settings slider row. During a
 /// drag keep tracking horizontally even if the pointer leaves the row.
 /// The cursor is normalized to the client area, which may stretch the output.
@@ -580,36 +571,7 @@ pub fn menu_slider_column(output: (u32, u32), cursor: [f32; 2], dragging: bool) 
         return None;
     }
     let guard = slot.panel.lock().unwrap_or_else(|e| e.into_inner());
-    slider_column(&guard.as_ref()?.1, output, cursor, dragging)
-}
-
-fn slider_column(
-    panel: &Panel,
-    (width, height): (u32, u32),
-    [x, y]: [f32; 2],
-    dragging: bool,
-) -> Option<f32> {
-    let s = scale(panel, width, height);
-    if s == 0 {
-        return None;
-    }
-    let look = Look::menu(s);
-    let (w, h) = size(panel, &look);
-    let local = |v: f32, output, extent| {
-        (v * output as f32 - ((output - extent * s) / 2) as f32) / s as f32
-    };
-    let y = local(y, height, h);
-    let mut at = top(panel, &look);
-    for row in &panel.rows {
-        let bottom = at + row_height(&row.band, &look);
-        if matches!(row.band, Band::Slider { .. })
-            && (dragging || (at as f32..bottom as f32).contains(&y))
-        {
-            return Some((local(x, width, w) - look.margin as f32) / CELL_W as f32);
-        }
-        at = bottom;
-    }
-    None
+    ui::slider(&guard.as_ref()?.1, output, cursor, dragging)
 }
 
 /// A panel drawn: `width` x `height` pixels, RGB, rows top to bottom.
@@ -766,6 +728,9 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             (one + stripe).min(height),
             p.accent,
         );
+    }
+    if look.scale >= 0.8 {
+        return ui::hud(width, height, pixels, look, &texts);
     }
     for (column, top, big, text, colour) in texts {
         for (i, c) in text.chars().enumerate() {
@@ -933,7 +898,7 @@ mod copy {
 
     use super::{
         Look, PLACES, Panel, Picture, Place, SLOTS, Texel, changed_panel, encode_with_white, perf,
-        raster, scale, size,
+        raster, size,
     };
 
     /// A place's drawn panel: an upload buffer laid out as a texture of the
@@ -1324,7 +1289,11 @@ mod copy {
             // or its room changes. A failed upload is tried again at the
             // next present.
             let look = d.look?;
-            let picture = raster(&d.source, look);
+            let picture = if place == Place::Middle {
+                super::ui::menu(&d.source, (width, height))
+            } else {
+                raster(&d.source, look)
+            };
             let inset = if place == Place::Middle {
                 0
             } else {
@@ -1368,10 +1337,7 @@ mod copy {
         }
         let d = drawn.as_mut()?;
         let look = match place {
-            Place::Middle => {
-                let s = scale(&d.source, output.width, output.height);
-                (s > 0).then(|| Look::menu(s))
-            }
+            Place::Middle => (output.width >= 320 && output.height >= 240).then(|| Look::menu(1)),
             Place::Corner | Place::Top => corner_look(&d.source, output),
             Place::Alert => {
                 let (dpi, client_height) = crate::host::shown_dpi().unwrap_or((96, output.height));
@@ -1907,47 +1873,6 @@ mod theme_tests {
             let i = (y * image.width + x) as usize;
             image.pixels[i] != blank.pixels[i]
         }));
-    }
-
-    #[test]
-    fn slider_hit_testing_follows_the_rendered_grid() {
-        let panel = Panel {
-            columns: 76,
-            rows: vec![
-                Row {
-                    band: Band::Title,
-                    spans: vec![],
-                },
-                Row {
-                    band: Band::Rule,
-                    spans: vec![],
-                },
-                Row {
-                    band: Band::Slider {
-                        selected: true,
-                        start: 34,
-                        end: 57,
-                        mark: u16::MAX,
-                    },
-                    spans: vec![],
-                },
-            ],
-        };
-        for (width, height) in [(1280, 720), (1920, 1080), (3840, 2160), (3440, 1440)] {
-            let output = (width, height);
-            let s = scale(&panel, width, height);
-            let image = raster(&panel, Look::menu(s));
-            let x = (MARGIN + 57 * CELL_W) * s;
-            let y = (1 + TITLE_H + RULE_H + ROW_H / 2) * s;
-            assert_eq!(image.pixels[(y * image.width + x) as usize], palette().fg);
-            let u = ((width - image.width) / 2 + x) as f32 / width as f32;
-            let v = ((height - image.height) / 2 + y) as f32 / height as f32;
-            let column = slider_column(&panel, output, [u, v], false).unwrap();
-            assert!((column - 57.0).abs() < 0.001);
-            assert_eq!(slider_column(&panel, output, [u, 0.0], false), None);
-            assert_eq!(slider_column(&panel, output, [u, 0.0], true), Some(column));
-        }
-        assert_eq!(slider_column(&panel, (800, 600), [0.5; 2], true), None);
     }
 
     #[test]

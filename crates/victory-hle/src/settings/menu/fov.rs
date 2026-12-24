@@ -48,7 +48,7 @@ pub(super) fn row(opt: &Opt, selected: bool, edit: Option<usize>) -> Row {
 }
 
 pub(super) struct Slider {
-    row: usize,
+    pub(super) row: usize,
     option: usize,
     held: bool,
     dragging: bool,
@@ -154,7 +154,7 @@ pub(super) fn mouse(s: &mut State) -> bool {
     drag(s, column, down)
 }
 
-fn drag(s: &mut State, column: f32, down: bool) -> bool {
+pub(super) fn drag(s: &mut State, column: f32, down: bool) -> bool {
     let Some(slider) = &mut s.menu.slider else {
         return false;
     };

@@ -51,7 +51,7 @@ const SWALLOW_MAX: Duration = Duration::from_millis(350);
 
 const COLUMNS: u16 = 76;
 /// Options shown at once; the list scrolls past them.
-const VISIBLE: usize = 14;
+const VISIBLE: usize = overlay::MENU_ROWS;
 const LABEL_AT: u16 = 2;
 const VALUE_AT: u16 = 34;
 const WHEN_AT: u16 = 60;
@@ -195,6 +195,7 @@ fn picture_page(key: &str) -> usize {
         | "hdr_peak_brightness"
         | "hdr_black_level"
         | "hdr_brightness"
+        | "hdr_peak_nits"
         | "hdr_paper_white"
         | "gamma"
         | "first_person"
@@ -317,10 +318,74 @@ fn poll_with_pad_ids(
     poll(s, held, anything, raw_vks)
 }
 
+// The window thread only publishes input. The game poll owns all menu state.
+static TOUCH_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TOUCH: std::sync::Mutex<Option<[f32; 2]>> = std::sync::Mutex::new(None);
+pub(crate) fn touch(p: [f32; 2]) {
+    *TOUCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
+    TOUCH_PENDING.store(true, std::sync::atomic::Ordering::Release);
+}
+fn tap(s: &mut State, p: [f32; 2]) {
+    use overlay::Tap;
+    let output = super::RUN_OUTPUT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .size;
+    let Some(action) = overlay::menu_tap(output, p) else {
+        return;
+    };
+    let page = s.menu.page;
+    match action {
+        Tap::Tab(tab) => {
+            if s.menu.edit.is_some() {
+                act_on(s, BACK);
+            }
+            s.menu.page = tab;
+            s.menu.note = None;
+        }
+        Tap::Row(slot) => {
+            let at = s.menu.top[page] + slot;
+            if at
+                >= if page == CONTROLS_PAGE {
+                    control_rows(s).len()
+                } else {
+                    on_page(s, page).len()
+                }
+            {
+                return;
+            }
+            if s.menu.edit.is_some() && s.menu.cursor[page] != at {
+                act_on(s, BACK);
+            }
+            if s.menu.slider.as_ref().is_some_and(|v| v.row == at)
+                && let Some(column) = overlay::menu_slider_column(output, p, false)
+                && fov::drag(s, column, false)
+            {
+                return;
+            }
+            s.menu.cursor[page] = at;
+            act_on(s, CONFIRM);
+        }
+        Tap::Up => act_on(s, UP),
+        Tap::Down => act_on(s, DOWN),
+        Tap::Left => act_on(s, LEFT),
+        Tap::Right => act_on(s, RIGHT),
+        Tap::Back => act_on(s, BACK),
+        Tap::Apply => act_on(s, CONFIRM),
+    }
+}
+
 fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
+    let touch = if s.menu.open || TOUCH_PENDING.load(std::sync::atomic::Ordering::Acquire) {
+        TOUCH_PENDING.store(false, std::sync::atomic::Ordering::Relaxed);
+        TOUCH.lock().unwrap_or_else(|e| e.into_inner()).take()
+    } else {
+        None
+    };
     // Switching between Escape and B without releasing both is still one
     // Back action, but a different button must not prolong the closing press.
-    let escape_pressed = held & BACK != 0 && s.menu.held & BACK == 0;
+    let escape_pressed = (held & BACK != 0 && s.menu.held & BACK == 0)
+        || (s.menu.rebind.is_some() && touch.is_some());
     let mut pressed = held & !s.menu.held & !BACK_SOURCES;
     if held & BACK_SOURCES != 0 && s.menu.held & BACK_SOURCES == 0 {
         pressed |= BACK;
@@ -329,7 +394,7 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
 
     // F10 is reserved even while waiting for Enter/A to go up or capturing
     // a new binding. Neither a stuck key nor a simultaneous click can trap it.
-    if pressed & TOGGLE != 0 {
+    if pressed & TOGGLE != 0 || (!s.menu.open && touch.is_some()) {
         if s.menu.open {
             close_with(s, TOGGLE);
         } else {
@@ -446,6 +511,11 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
     }
     if act != 0 {
         act_on(s, act);
+        if s.menu.open {
+            show(s);
+        }
+    } else if let Some(p) = touch {
+        tap(s, p);
         if s.menu.open {
             show(s);
         }

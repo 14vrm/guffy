@@ -73,6 +73,22 @@ policy checks physical, commit and texture headroom before keeping unused
 mips. The suggested 2048 MiB reserve and 2048 MiB texture limit are
 conservative starting values. Neither guarantees an 8 GiB process cap.
 
+## Optional simulation controls
+
+Both controls default to the original game behavior. They check the game
+build and the target routine before installation. Neither changes pipeline
+cache identity. Set one at a time before launch and unset it to revert.
+
+* `VICTORY_JOB_WAKE_MAX=7` limits each wake on the eight-worker simulation
+  queue to seven workers. Values 1 through 8 also limit spillover to helpers.
+  Small jobs keep their original wake count. This leaves render and storage
+  worker counts alone.
+* `VICTORY_FWPOOL_PEEK=1` skips empty slots before taking a recursive lock
+  on load pool work. Use `lock` to serialize every slot for comparison.
+  Check the runtime log for `pool worker guard installed` and
+  `empty pool slot avoided lock`. An uneventful load alone cannot confirm
+  that a previous crash is fixed.
+
 ## Validation and benchmarking
 
 A Ryzen 5 5600, 16 GB RAM, RX 5700 8 GB, Arch kernel 7.3.8-arch1-1,

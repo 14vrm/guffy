@@ -658,3 +658,11 @@ The optional inactive-lane register analysis is adapted from SonicRaT's
 [LumeGX-RDNA1 translator](https://github.com/gabztoo/LumeGX-RDNA1/commit/6548792377643992ffc11137d0af73d24f44a40f)
 at `6548792377643992ffc11137d0af73d24f44a40f` (GPL-3.0-or-later).
 Bittersweet also excludes first-lane reads from the optimization.
+
+CPU scheduling and allocation changes follow
+[PengVIn AMD](https://github.com/bulletforce885-commits/pengvin-amd/commit/a430b208107df142c894eb79c8bb25100884753a)
+at `a430b208107df142c894eb79c8bb25100884753a` (GPL-3.0).
+The simulation wake policy follows `native_jobs/ready.rs`. The load pool
+guard follows `x3d_fixes.rs`, which credits mythical-larp and VIne-xmem.
+Bittersweet adapts the queue scratch and single-copy storage ideas from
+`d3d12x/sync.rs` and `dstorage/blocks.rs` to its own submission and cache lifetimes.

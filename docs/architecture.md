@@ -132,6 +132,19 @@ against the completed submission number. Unknown or busy entries stay
 in the existing hold queue for retry. The history dies with the resource.
 This check operates independently of the optional deferred update drain.
 
+## CPU work and temporary storage
+
+Each submitting thread can reuse three empty vectors for translated lists,
+recording slots and pending work. Nested submissions take independent storage.
+The output stays with the caller until the batch drops. No recording references
+survive in the cache. Each vector retains at most 256 slots.
+
+On a DirectStorage miss that populates both decoded caches, the disk writer
+shares the immutable zlib buffer with the RAM cache after the destination
+write succeeds. The writer reserves the full allocation capacity until it
+releases its reference, even if RAM eviction happens first. Other payloads
+still use the bounded copy path.
+
 ## Storage and build inputs
 
 | Data | Owner and lifetime |

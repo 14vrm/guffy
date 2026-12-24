@@ -120,11 +120,12 @@ The machine reported 8,573,157,376 bytes for both total VRAM and CPU-visible VRA
 
 | Subsystem | PengVIn implementation | Bittersweet implementation | Preferred approach | Required changes | Status |
 | --- | --- | --- | --- | --- | --- |
-| Worker wakeups | AMD fork, `apps/pengvin/src/title/native_jobs/ready.rs`, `wake_capped` limits simulation signals and helper spillover | `apps/victory/src/subrender.rs`, `default_workers` sizes render recording workers | Keep separate pools | Identify the simulation queue and measure runnable jobs and waiters before changing wakes | Requires adaptation |
-| Pool locks | AMD fork, `crates/pengvin-game/src/x3d_fixes.rs` verifies a mask before skipping locks | No corresponding verified mask in subrender | Retain synchronization | Validate lifetime and memory ordering for the same pool | Requires further investigation |
+| Worker wakeups | AMD fork, `apps/pengvin/src/title/native_jobs/ready.rs`, `wake_capped` limits simulation signals and helper spillover | `apps/victory/src/hooks/simulation.rs`, `wake` limits signals only for queue zero with eight workers | Preserve subrender scheduling | Repeat under crowd load | Opt-in |
+| Pool locks | AMD fork, `crates/pengvin-game/src/x3d_fixes.rs` verifies a mask before skipping locks | `apps/victory/src/hooks/pool.rs`, `worker` checks the pending bit before locking | Serialize active work with recursive entry | Compare repeated loads against lock-only mode | Opt-in |
 | GPU placement | Low-end fork, `crates/pengvin-vk/src/vk/memory.rs`, `targets_on_card` checks `card_unreached` | D3D12 heaps through VKD3D and a fully CPU-visible BAR on this machine | Keep current placement | Test on hardware with restricted visibility before changing heap selection | Not applicable to this RX 5700 setup |
 | Reuse fences | AMD fork, `crates/pengvin-gpu/src/pager_vram.rs`, `after_active_submits` can include unsubmitted lists | `crates/victory-gpu/src/host.rs`, `retire` covers submissions and `HostList::keep` retains list references | Preserve both forms of ownership | Trace allocation reuse separately from COM object lifetime before shortening any wait | Requires further investigation |
-| Decoded storage | AMD fork, `crates/pengvin-hle/src/modules/dstorage/blocks.rs`, `one_keep` avoids duplicate decoded entries | `crates/victory-hle/src/modules/dstorage/inflate_cache.rs`, `Miss::remember_stored` promotes recyclable disk scratch into a bounded RAM cache | Preserve ownership of scratch and the 192 MiB working set on 16 GB systems | Measure promotion copies and cache hits before changing retention | Requires benchmarking |
+| Decoded storage | AMD fork, `crates/pengvin-hle/src/modules/dstorage/blocks.rs`, `one_keep` avoids duplicate decoded entries | `crates/victory-hle/src/modules/dstorage/store.rs`, `Store::share` retains the decoded buffer after a successful destination write | Charge its full capacity against the writer budget | Measure cold streaming separately | Implemented |
+| Submission scratch | AMD fork, `crates/pengvin-gpu/src/d3d12x/sync.rs` reuses queue storage | `crates/victory-gpu/src/list/thin.rs`, `submitted` recycles three vectors per thread | Release all handles and discard capacities over 256 | Verify nested submission and oversized batches | Implemented |
 | Cache pruning | RDNA1 `a3b264b0e1543043136cd9cedaf39c0a35bc66fd`, `crates/pengvin-gpu/src/d3d12x/object_store/catalog/prune.rs` uses indexed SQLite queries and eight-row write batches | `crates/victory-gpu/src/pipeline/manifest.rs`, `load_from` and `flush_loaded` handle versioned binary manifests | Keep the binary format | Exclude only settings that cannot affect a pipeline description | Different storage model |
 | Simulation cadence | Upstream `ebcfd966`, `apps/pengvin/src/title/native_jobs/entity_rates/crowd/unwatched.rs` synchronizes offscreen groups | Subrender workers prepare GPU commands | Preserve crowd density and simulation cadence | Requires a compatible entity scheduler | Architectural change |
 | Shader loops | Upstream `3480e177b5be277a4793831587646ad2d8e77d5f` spans several compiler and renderer changes including SPIR-V lowering | Bittersweet emits DXIL for VKD3D | Keep existing loop guards | Isolate an affected program and compare emitted control flow before attributing a freeze to a compiler pass | Unverified on Navi 10 |
@@ -157,3 +158,27 @@ shader results copied immediately after dispatch on the RX 5700. It
 serializes the test bindings explicitly because the Wine compiler may
 drop an embedded root signature. These tests do not establish the cause
 of any previous mission crash.
+
+### CPU scheduling and allocation trials
+
+Five 48-second warm-cache samples used the same copied street save and
+camera on the Ryzen 5 5600 and RX 5700. Series S used the game's own
+1280×720 upscale to 1920×1080 with frame generation off. The two original
+runs preceded the submission and storage changes. All runs included the
+same local renderer edits. The pool and wake options were tested separately.
+
+| Build and option | FPS | 1% low FPS | P99 ms | Mesh items/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Original | 26.74 | 15.09 | 53.74 | 5,259 |
+| Original with seven-worker wake limit | 27.08 | 15.99 | 52.49 | 5,407 |
+| Buffer reuse | 26.09 | 16.74 | 54.96 | 5,435 |
+| Buffer reuse with pool guard | 26.83 | 16.37 | 50.26 | 5,350 |
+| Buffer reuse with seven-worker wake limit | 26.60 | 15.98 | 51.06 | 5,292 |
+
+The wake limit improved average FPS in both pairs. The second pair had a
+lower 1% low with the limit and the average advantage reversed when grouped
+by comparable mesh counts. Keep both scheduling controls optional. The
+captures showed the character, car, street and shadows intact. All runs
+reported about eight dropped draws per frame and zero pipeline wait frames.
+These samples cannot isolate cold cache write costs, establish mission
+stability or predict performance in heavy traffic.

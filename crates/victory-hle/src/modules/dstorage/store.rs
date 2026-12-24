@@ -38,7 +38,7 @@ use std::sync::atomic::{
     AtomicBool, AtomicU8, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
-use std::sync::{Condvar, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use super::scratch::{RETAIN_CAP, Scratch};
 use super::{BCPACK, MEMORY_SOURCE, Request, ZLIB};
@@ -942,30 +942,71 @@ enum Unread {
     Bad,
 }
 
+// PengVIn AMD a430b208 ONE_KEEP, adapted to the asynchronous disk writer.
+enum Payload {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+impl std::ops::Deref for Payload {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(bytes) => bytes,
+        }
+    }
+}
+
 /// Decoded bytes held for the writer; their room in its queue is given
 /// back when they are dropped.
 pub(crate) struct Kept {
-    data: Vec<u8>,
+    data: Payload,
+    charge: u64,
     store: &'static Store,
 }
 
 impl Drop for Kept {
     fn drop(&mut self) {
-        let n = self.data.len() as u64;
+        let n = self.charge;
         // Return the reservation only after freeing the payload. Another
         // producer may claim the entire allowance immediately.
-        drop(std::mem::take(&mut self.data));
+        drop(std::mem::replace(
+            &mut self.data,
+            Payload::Owned(Vec::new()),
+        ));
         self.store.pending.fetch_sub(n, Relaxed);
     }
 }
 
 impl Store {
     fn keep(&'static self, bytes: &[u8]) -> Option<Kept> {
+        self.reserve_payload(bytes.len(), || {
+            let mut data = Vec::new();
+            data.try_reserve_exact(bytes.len()).ok()?;
+            data.extend_from_slice(bytes);
+            Some(Payload::Owned(data))
+        })
+    }
+
+    fn share(&'static self, bytes: &Arc<Vec<u8>>) -> Option<Kept> {
+        // Short zlib streams can retain the full output allocation.
+        self.reserve_payload(bytes.capacity(), || {
+            Some(Payload::Shared(Arc::clone(bytes)))
+        })
+    }
+
+    fn reserve_payload(
+        &'static self,
+        charge: usize,
+        make: impl FnOnce() -> Option<Payload>,
+    ) -> Option<Kept> {
         if !self.writing.load(Acquire) {
             return None;
         }
         // A rejected reservation must never consume another producer's room.
-        let n = bytes.len() as u64;
+        let n = charge as u64;
         let reserved = self.pending.fetch_update(Relaxed, Relaxed, |used| {
             used.checked_add(n).filter(|&total| total <= QUEUE_BYTES)
         });
@@ -975,14 +1016,16 @@ impl Store {
         }
         // A disk cache is optional. A failed copy allocation must leave
         // the decoded destination and all future reservations usable.
-        let mut data = Vec::new();
-        if data.try_reserve_exact(bytes.len()).is_err() {
+        let Some(data) = make() else {
             self.pending.fetch_sub(n, Relaxed);
             self.dropped.fetch_add(1, Relaxed);
             return None;
-        }
-        data.extend_from_slice(bytes);
-        Some(Kept { data, store: self })
+        };
+        Some(Kept {
+            data,
+            charge: n,
+            store: self,
+        })
     }
 }
 
@@ -1047,6 +1090,14 @@ impl Wanted<'_> {
 
     /// A copy of `bytes` for the writer, if its queue has room for them.
     pub(crate) fn keep(&self, bytes: &[u8]) -> Option<Kept> {
+        self.admit(bytes.len())?.keep(bytes)
+    }
+
+    pub(super) fn share(&self, bytes: &Arc<Vec<u8>>) -> Option<Kept> {
+        self.admit(bytes.len())?.share(bytes)
+    }
+
+    fn admit(&self, len: usize) -> Option<&'static Store> {
         let store = current_store()?;
         let remaining = if self.key.plain_zlib() {
             store
@@ -1057,11 +1108,11 @@ impl Wanted<'_> {
                 .bcpack_cap
                 .saturating_sub(store.bcpack_bytes.load(Relaxed))
         };
-        if (RECORD_HEAD + self.file.path.len() + bytes.len()) as u64 > remaining {
+        if (RECORD_HEAD + self.file.path.len() + len) as u64 > remaining {
             store.over_cap.fetch_add(1, Relaxed);
             return None;
         }
-        store.keep(bytes)
+        Some(store)
     }
 
     /// Hands a request's decoded bytes (its decode and destination done) to
@@ -1342,7 +1393,7 @@ mod tests {
         };
         let flush = |files: &mut Files| {
             let entry = store.queue.lock().unwrap().pop_front().unwrap();
-            assert_eq!(entry.bytes.data, payload);
+            assert_eq!(&entry.bytes.data[..], payload);
             append_entry(store, files, &entry, &mut Vec::new()).unwrap();
         };
         assert!(matches!(run(req), Served::Decoded));
@@ -1427,6 +1478,28 @@ mod tests {
 
         wanted(4).put(delayed);
         assert!(store.queue.lock().unwrap().is_empty());
+        assert_eq!(store.pending.load(Relaxed), 0);
+    }
+
+    #[test]
+    fn shared_writer_charges_capacity_and_survives_ram_eviction() {
+        static LOCAL: LazyLock<Store> = LazyLock::new(|| Store::new(Path::new(""), u64::MAX));
+        let store = &*LOCAL;
+        let mut block = Vec::with_capacity(128);
+        block.extend_from_slice(&[3, 7]);
+        let data = Arc::new(block);
+        let capacity = data.capacity() as u64;
+        let address = data.as_ptr();
+        store.pending.store(QUEUE_BYTES - capacity + 1, Relaxed);
+        assert!(store.share(&data).is_none());
+        assert_eq!(Arc::strong_count(&data), 1);
+        store.pending.store(0, Relaxed);
+        let kept = store.share(&data).unwrap();
+        drop(data);
+        assert_eq!(kept.data.as_ptr(), address);
+        assert_eq!(&kept.data[..], &[3, 7]);
+        assert_eq!(store.pending.load(Relaxed), capacity);
+        drop(kept);
         assert_eq!(store.pending.load(Relaxed), 0);
     }
 
@@ -1620,7 +1693,10 @@ mod tests {
                 key: entry.key,
                 file: &file,
             };
-            assert_eq!(hit.get_from(&reopened).unwrap().bytes(), entry.bytes.data);
+            assert_eq!(
+                hit.get_from(&reopened).unwrap().bytes(),
+                &entry.bytes.data[..]
+            );
         }
     }
 

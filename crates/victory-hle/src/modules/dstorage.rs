@@ -1828,6 +1828,15 @@ fn execute(request: &Request, into: Option<&Destination>) -> Result<Served, HRES
     let source = unpacked_source(request, bc)?;
     if let Some(miss) = miss {
         let entry = miss.serve(request, source)?;
+        if let inflate_cache::Entry::Decoded(data) = &entry
+            && let Some(writer) = wanted
+        {
+            write_decoded(request, into, None, |out| entry.fill(request, out))?;
+            if let Some(kept) = stats::timed(Phase::Store, || writer.share(data)) {
+                writer.put(kept);
+            }
+            return Ok(Served::Decoded);
+        }
         return write_decoded(request, into, wanted, |out| entry.fill(request, out));
     }
     write_decoded(request, into, wanted, |out| {

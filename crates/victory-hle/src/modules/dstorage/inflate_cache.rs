@@ -230,8 +230,8 @@ pub(super) enum Entry<'a> {
 }
 
 impl Entry<'_> {
-    pub(super) fn fill(self, request: &Request, out: &mut [u8]) -> Result<usize, HRESULT> {
-        let bytes: &[u8] = match &self {
+    pub(super) fn fill(&self, request: &Request, out: &mut [u8]) -> Result<usize, HRESULT> {
+        let bytes: &[u8] = match self {
             Self::Decoded(bytes) => bytes,
             Self::Uncached(bytes) => bytes,
             Self::Replay(source) => {

@@ -2155,3 +2155,37 @@ had some system swap reads and no swap writes during sampling.
 Both captures showed the character, road, traffic and trees. Neither run
 logged a pipeline wait or GPU reset. Both logged a suspend timeout on
 close. Around ten dropped indirect executions per frame remain unresolved.
+
+### Diagnosing dropped indirect dispatches
+
+Set `VICTORY_EARLY_RT_GUARD=1` to check single-stage compute dispatches
+before refreshing the argument buffer, recording a clamp or binding the
+pipeline. This applies only to walks through console structure memory
+already rejected by the bind-time guard. Shaders using host structures
+or heap structures take the normal path. The existing unbuilt-structure
+policy still decides whether a walk is safe. The early check leaves the
+non-RT lighting fallback and pipeline cache keys unchanged.
+
+Compare `early_rt` with `indirect_count` in the runtime log. These are
+interval totals. Workers can cross a reporting boundary, so also check
+the cumulative dropped-draw count in the frame CSV. The early check
+preserves the drop count. It saves preparation work for rejected calls.
+
+On the RX 5700, all 78 reported intervals with early rejections matched.
+The 19,668 rejections also matched the final CSV count over the entire
+launch. This explains the dropped executions in this sample. It cannot
+establish that every material or lighting pass rendered correctly.
+
+The same release executable ran both 48-second street trials with
+Wine page reservation on and adaptive dispatch off.
+
+| Early guard | FPS | 1% low FPS | P99 ms | Mesh items/frame | Matched FPS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| On | 25.57 | 14.24 | 61.63 | 5,801 | 25.39 |
+| Off | 25.10 | 15.37 | 57.52 | 5,897 | 25.45 |
+
+Matching used the same 100-item method as above. The raw gain disappeared
+at comparable mesh counts. Keep the early check off by default. Both
+captures showed the character, road, cars and trees, with different
+traffic. Both logged a suspend timeout on exit. Neither sample logged
+a pipeline wait or kernel GPU reset.

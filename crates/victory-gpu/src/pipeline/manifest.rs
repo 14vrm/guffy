@@ -249,6 +249,9 @@ const RUNTIME_ONLY: &[&str] = &[
     "VICTORY_LATEWARP_PATH",
     "VICTORY_INPUT_SCRIPT",
     "VICTORY_CONTROLS",
+    "VICTORY_DUALSENSE",
+    "VICTORY_PAD_EFFECTS_LOG",
+    "VICTORY_HAPTICS_LOG",
     "VICTORY_PROMPTS",
     "VICTORY_MNK_BINDINGS",
     "VICTORY_DS_TRIGGERS",
@@ -271,6 +274,7 @@ const RUNTIME_ONLY: &[&str] = &[
     "VICTORY_CARD_CLOCK",
     "VICTORY_HEAP_DIRECT",
     "VICTORY_HEAP_SCATTER",
+    "VICTORY_EARLY_COPY_KIB",
     "VICTORY_HEAP_GAP",
     "VICTORY_HEAP_GAP_BUDGET_MB",
     "VICTORY_DSTORAGE_STORE_ZLIB",
@@ -1133,7 +1137,7 @@ mod tests {
             "VICTORY_SHADER_REPLACE",
             "VKD3D_CONFIG",
             "VICTORY_PRELOADX",
-            "Larp_Pipeline_Blobs",
+            "Victory_Pipeline_Blobs",
         ];
         let env = blob_env(
             vars.iter()
@@ -1146,8 +1150,8 @@ mod tests {
             [
                 &b"VICTORY_PRELOADX"[..],
                 b"VICTORY_SHADER_REPLACE",
-                b"Larp_Pipeline_Blobs",
-                b"VKD3D_CONFIG"
+                b"VKD3D_CONFIG",
+                b"Victory_Pipeline_Blobs",
             ]
         );
     }
@@ -1165,7 +1169,7 @@ mod tests {
         let absent = base.identity();
         assert_eq!(with("VICTORY_VIEW_STRIPES", "0"), absent);
         assert_eq!(with("VICTORY_VIEW_STRIPES", "1"), absent);
-        assert_eq!(with("Larp_View_Stripes", "1"), absent);
+        assert_eq!(with("Victory_View_Stripes", "1"), absent);
         assert_ne!(with("VICTORY_VIEW_STRIPES_EXTRA", "1"), absent);
     }
 
@@ -1193,7 +1197,7 @@ mod tests {
             "VICTORY_OVERLAY_THEME",
             "VICTORY_DLSS_PRESET",
             "VICTORY_XESS_FG",
-            "Larp_Input_Script",
+            "Victory_Input_Script",
             "VICTORY_PROMPTS",
             "VICTORY_MNK_BINDINGS",
             "VICTORY_DS_TRIGGERS",
@@ -1227,6 +1231,9 @@ mod tests {
             "VICTORY_PRELOAD_THREADS",
             "VICTORY_PRELOAD_CPU",
             "VICTORY_CONTROLS",
+            "VICTORY_DUALSENSE",
+            "VICTORY_PAD_EFFECTS_LOG",
+            "VICTORY_HAPTICS_LOG",
             "VICTORY_NV_COMPILER_PRIO",
             "VICTORY_LAZY_PIPELINES",
             "VICTORY_LAZY_DRAWN_REPLAY",
@@ -1285,6 +1292,7 @@ mod tests {
             "VICTORY_HEAP_PASS_DEFER_WAIT",
             "VICTORY_ENTRY_BUSY_DIRECT",
             "VICTORY_HEAP_SCATTER",
+            "VICTORY_EARLY_COPY_KIB",
             "VICTORY_HEAP_GAP",
             "VICTORY_HEAP_GAP_BUDGET_MB",
             "VICTORY_ASYNC_PRELUDE_SPLIT",
@@ -1325,6 +1333,8 @@ mod tests {
         for key in [
             "VICTORY_INPUT_SCRIPT_2",
             "VICTORY_DS_UNKNOWN",
+            "VICTORY_DUALSENSE_UNKNOWN",
+            "VICTORY_EARLY_COPY_KIB_UNKNOWN",
             "VICTORY_MIP_BIAS",
             "VICTORY_SHADER_REPLACE",
             "VICTORY_DLSS_INT8",
@@ -1361,7 +1371,7 @@ mod tests {
             "VICTORY_LIGHTING_SPLIT",
             "VICTORY_P11_SPLIT",
         ] {
-            for spelling in [key.to_owned(), key.replace("VICTORY_", "Larp_")] {
+            for spelling in [key.to_owned(), key.replace("VICTORY_", "Victory_")] {
                 assert!(!affects_blobs(OsStr::new(&spelling)));
                 assert!(affects_blobs(OsStr::new(&format!("{spelling}_EXTRA"))));
                 for value in ["0", "1"] {

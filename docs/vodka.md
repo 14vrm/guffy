@@ -1792,7 +1792,14 @@ queued and running reads, pending statuses and staging usage. An unavailable
 lock means the observer could not sample that state. A title streaming
 request count alone does not establish that any worker is blocked.
 
-With `tasks/stall_watch.py --frames`, the Linux monitor records thread
+With `tasks/stall_watch.py --frames`, each activity sample includes
+process RSS, file-backed RSS, process swap and system available memory
+in KiB, plus device-wide VRAM and GTT in bytes where available.
+`system_pswpin_pages` and `system_pswpout_pages` measure system-wide
+swap activity between samples. A process major fault can also reflect
+file-backed I/O. It does not establish that the game was swapped out.
+
+After a frame gap, the Linux monitor records thread
 names, wait channels and cumulative CPU ticks after a three-second gap
 and about every ten seconds thereafter. Compare names and times since
 Linux thread IDs can differ from Wine IDs. A stationary GPU and sleeping

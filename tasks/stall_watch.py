@@ -51,11 +51,30 @@ def read(path):
         return ""
 
 
+def memory_sample(proc, gpu):
+    """Keep instantaneous readings separate from cumulative fault and I/O deltas."""
+    values = {}
+    for path, fields in (
+        (proc / "status", {"VmRSS": "rss_kib", "VmSwap": "swap_kib", "RssFile": "file_rss_kib"}),
+        (proc.parent / "meminfo", {"MemAvailable": "available_kib", "SwapFree": "swap_free_kib"}),
+    ):
+        for name, value in re.findall(r"^(\w+):[ \t]+(\d+) kB$", read(path), re.M):
+            if name in fields:
+                values[fields[name]] = int(value)
+    for pool in ("vram", "gtt"):
+        value = read(gpu.parent / f"mem_info_{pool}_used").strip()
+        if value.isdecimal():
+            values[pool + "_bytes"] = int(value)
+    return values
+
+
 def counters(proc):
     result = {}
     fields = read(proc / "stat").rpartition(") ")[2].split()
     if len(fields) >= 10:
         result["major_faults"] = int(fields[9])
+    for key, value in re.findall(r"^(pswpin|pswpout) (\d+)$", read(proc.parent / "vmstat"), re.M):
+        result[f"system_{key}_pages"] = int(value)
     for resource in ("memory", "io"):
         pressure = read(Path("/proc/pressure") / resource)
         for kind, total in re.findall(r"^(some|full) .*total=(\d+)", pressure, re.M):
@@ -107,7 +126,7 @@ def frame_activity(proc, gpu, frames):
         previous = current
         idle = round(now - last_change, 2)
         row = dict(epoch=time.time(), csv_bytes=size, unchanged_s=idle,
-                   gpu_pct=read(gpu).strip(), delta=delta)
+                   gpu_pct=read(gpu).strip(), delta=delta, memory=memory_sample(proc, gpu))
         # The runtime flushes once a second. Sample waits only on longer gaps.
         if idle >= 3:
             waits = {path.parent: read(path).strip() or "unknown"

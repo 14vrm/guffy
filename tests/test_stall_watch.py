@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 
 from unittest.mock import patch
 
-from tasks.stall_watch import counters, episodes, frame_activity
+from tasks.stall_watch import counters, episodes, frame_activity, memory_sample
 
 
 def sample(second, gpu="0", fps="18"):
@@ -37,6 +37,28 @@ class StallWatch(unittest.TestCase):
             self.assertNotIn("threads", next(rows))
             frames.write_text("header\nfirst frame")
             self.assertEqual(next(rows)["unchanged_s"], 0)
+
+    def test_streaming_memory_samples_and_swap_deltas(self):
+        with TemporaryDirectory() as tmp, patch("tasks.stall_watch.time.sleep"):
+            root = Path(tmp)
+            proc = root / "42"
+            proc.mkdir()
+            gpu = root / "gpu_busy_percent"
+            self.assertEqual(memory_sample(proc, gpu), {})
+            (proc / "status").write_text("VmRSS: 123 kB\nVmSwap:\t0 kB\nRssFile: 51 kB\n")
+            (root / "meminfo").write_text("MemAvailable: 97 kB\nSwapFree: 10 kB\n")
+            (root / "mem_info_vram_used").write_text("512\n")
+            (root / "mem_info_gtt_used").write_text("unavailable")
+            vm = root / "vmstat"
+            vm.write_text("pswpin 42\npswpout 90\n")
+            rows = frame_activity(proc, gpu, root / "frames")
+            self.assertEqual(next(rows)["memory"], dict(
+                rss_kib=123, swap_kib=0, file_rss_kib=51, available_kib=97,
+                swap_free_kib=10, vram_bytes=512))
+            vm.write_text("pswpin 45\npswpout 90\n")
+            delta = next(rows)["delta"]
+            self.assertEqual(delta["system_pswpin_pages"], 3)
+            self.assertEqual(delta["system_pswpout_pages"], 0)
 
     def test_freeze_and_recovery(self):
         rows = [sample(0, "98"), *(sample(i) for i in range(1, 20)), sample(20, "99")]

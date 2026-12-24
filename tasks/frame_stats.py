@@ -50,6 +50,7 @@ def summarize(rows, start, end):
                   p95_ms=times[math.ceil(n * .95) - 1],
                   p99_ms=times[math.ceil(n * .99) - 1],
                   worst_ms=times[-1],
+                  frames_over_100ms=sum(t > 100 for t in times),
                   over_30fps_budget_pct=100 * sum(t > 1000 / 30 for t in times) / n)
     # Cumulative recording counters include startup and can predate the scene.
     # Use the same endpoints as the native-present check. Older CSVs may
@@ -68,11 +69,16 @@ def summarize(rows, start, end):
         result[key + "_per_frame"] = totals[key] / n
     if totals.get("mesh_batches") and "mesh_batch_items" in totals:
         result["mesh_items_per_batch"] = totals["mesh_batch_items"] / totals["mesh_batches"]
-    for key in ("submission_prepare_us", "submission_wait_us", "pso_wait_us",
+    # Keep all timings on the same slow frame. Worker waits can overlap.
+    worst = max(samples, key=lambda row: int(row["frame_us"]))
+    result["worst_frame_elapsed_us"] = int(worst["elapsed_us"])
+    for key in ("submission_prepare_us", "submission_wait_us", "thin_wait_us", "pso_wait_us",
                 "present_call_us", "pacer_wait_us", "heapfeed_us"):
         values = [int(r[key]) for r in samples if r.get(key) not in (None, "")]
         if values:
             result[key[:-3] + "_mean_ms"] = statistics.mean(values) / 1000
+        if worst.get(key) not in (None, ""):
+            result["worst_frame_" + key[:-3] + "_ms"] = int(worst[key]) / 1000
     # Several recorders can wait for the same pipeline concurrently.
     # Count affected presents and measure their observed duration directly.
     waits = [(int(r["pso_wait_us"]), int(r["frame_us"])) for r in samples

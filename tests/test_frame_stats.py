@@ -37,6 +37,19 @@ class FrameStats(unittest.TestCase):
         self.assertEqual(result["worst_ms"], 2000)
         self.assertNotIn("pso_samples", summarize(frames(), 0, 10))
 
+    def test_worst_frame_uses_corresponding_waits(self):
+        rows = list(frames())
+        rows[0].update(frame_us=500000, submission_wait_us=400000)
+        rows[1].update(frame_us=100000, submission_wait_us=90000, thin_wait_us=3000)
+        rows[2].update(frame_us=100001, submission_wait_us=42000, thin_wait_us="", pso_wait_us=0)
+        result = summarize(rows, 0, 10)
+        self.assertEqual(result["frames_over_100ms"], 1)
+        self.assertEqual(result["worst_frame_elapsed_us"], 20000)
+        self.assertEqual(result["worst_frame_submission_wait_ms"], 42)
+        self.assertEqual(result["worst_frame_pso_wait_ms"], 0)
+        self.assertEqual(result["thin_wait_mean_ms"], 3)
+        self.assertNotIn("worst_frame_thin_wait_ms", result)
+
     def test_sparse_heapfeed_timings(self):
         rows = list(frames())
         rows[0]["heapfeed_us"] = 50000

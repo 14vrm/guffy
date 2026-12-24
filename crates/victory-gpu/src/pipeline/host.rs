@@ -2197,23 +2197,50 @@ mod builder {
                     {
                         return None;
                     }
+                    use std::sync::Once;
+                    use victory_shader::emit::validator::Validator;
+
+                    static TRANSLATION: Once = Once::new();
+                    static INTERFACE: Once = Once::new();
+                    static LOAD: Once = Once::new();
+                    static VALIDATION: Once = Once::new();
+                    static PIPELINE: Once = Once::new();
+                    let report = |once: &Once, stage: &str, reason: &dyn std::fmt::Display| {
+                        once.call_once(|| {
+                            tracing::info!(?shaders, stage, %reason, "mesh output pruning fallback");
+                        });
+                    };
                     let mut cs = crate::shader_cache::mesh_output_pruned_shader(
                         &ms_shader.container,
                         &emu_meta,
                         ps_dxil,
                     )
+                    .inspect_err(|e| report(&TRANSLATION, "translation", e))
                     .ok()?;
                     if !mesh_fast_interface_matches(&ms_translated.host, &cs)
                         || cs.mesh_emu.as_ref() != Some(&emu_meta)
                     {
+                        report(&INTERFACE, "interface", &"bindings or mesh layout changed");
                         return None;
                     }
-                    let mut validator = victory_shader::emit::validator::Validator::load(
-                        victory_shader::emit::validator::Validator::default_path().as_deref(),
-                    )
-                    .ok()?;
-                    validator.validate(&mut cs.dxil).ok()?;
-                    let pso = create_cs(&cs.dxil).ok()?;
+                    static VALIDATORS: std::sync::Mutex<Vec<Validator>> =
+                        std::sync::Mutex::new(Vec::new());
+                    let pool = || VALIDATORS.lock().unwrap_or_else(|e| e.into_inner());
+                    let available = pool().pop();
+                    let mut validator = match available {
+                        Some(v) => v,
+                        None => Validator::load(Validator::default_path().as_deref())
+                            .inspect_err(|e| report(&LOAD, "load", e))
+                            .ok()?,
+                    };
+                    let result = validator.validate(&mut cs.dxil);
+                    pool().push(validator);
+                    result
+                        .inspect_err(|e| report(&VALIDATION, "validation", e))
+                        .ok()?;
+                    let pso = create_cs(&cs.dxil)
+                        .inspect_err(|e| report(&PIPELINE, "pipeline", e))
+                        .ok()?;
                     tracing::info!(
                         ?shaders,
                         depth_only = ps_dxil.is_none(),

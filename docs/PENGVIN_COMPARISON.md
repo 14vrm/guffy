@@ -182,3 +182,28 @@ captures showed the character, car, street and shadows intact. All runs
 reported about eight dropped draws per frame and zero pipeline wait frames.
 These samples cannot isolate cold cache write costs, establish mission
 stability or predict performance in heavy traffic.
+
+### Follow-up CPU trials on the Ryzen 5 5600
+
+Each pair used 48 seconds of warm street gameplay, a copied save, the
+Series S profile and the game's own 1280×720 to 1920×1080 reconstruction.
+Frame generation and async compute stayed off. Compare within each pair.
+
+| Configuration | FPS | 1% low FPS | P99 ms | Process CPU ms/frame |
+| --- | ---: | ---: | ---: | ---: |
+| Original queue | 27.73 | 16.24 | 50.73 | 334.12 |
+| Lazy fence scan and reusable retirement buffers | 27.31 | 15.95 | 53.79 | 342.04 |
+| Original mixer | 26.91 | 15.07 | 58.02 | 340.77 |
+| PengVIn AMD mixer | 26.26 | 14.82 | 58.85 | 347.01 |
+
+CPU time sums the process threads. The queue experiment was removed.
+The regression test for writes behind a blocked fence remains. The mixer
+in `apps/victory/src/hooks/mixer.rs` remains opt-in for comparison.
+Matching mesh counts in 100-item bins with at least 20 frames per run
+gave 27.21 FPS with the original mixer and 26.37 FPS with the AVX2 mixer.
+These single pairs do not establish a repeatable improvement.
+
+CPU samples reached all four mixer paths. Both mixer runs reused 4,408
+pipeline blobs with zero shader misses. Both showed active audio streams.
+The focus check skipped both mixer screenshots. The tests did not verify
+audible quality or long-session dropout recovery.

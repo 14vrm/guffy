@@ -89,6 +89,23 @@ cache identity. Set one at a time before launch and unset it to revert.
   `empty pool slot avoided lock`. An uneventful load alone cannot confirm
   that a previous crash is fixed.
 
+## Experimental CPU audio mixing
+
+Set `VICTORY_NATIVE_MIXER=1` before launch to test four routines from
+PengVIn AMD on an x86-64 processor with AVX2 and FMA. The experiment
+covers clearing a block, computing speaker gains, distributing levels
+and filtering audio. It leaves Opus decoding, audio device selection
+and audio thread scheduling unchanged. Native libopus is already the
+default decoder.
+
+The log should contain `native mixer: AVX2 hooks installed` with
+`installed=4` for a complete installation. A different game build or
+signature leaves the original routines in place. An individual detour
+failure can result in fewer than four hooks. Speaker level distribution
+requires a working speaker gain fallback. Unset the variable and relaunch
+to restore the original mixer. This setting does not change the shader
+cache identity.
+
 ## Validation and benchmarking
 
 A Ryzen 5 5600, 16 GB RAM, RX 5700 8 GB, Arch kernel 7.3.8-arch1-1,

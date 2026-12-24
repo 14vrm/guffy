@@ -673,3 +673,10 @@ AVX2/FMA kernels and numerical tests from
 (GPL-3.0, upstream attribution `628b3745`). Bittersweet uses its own
 loader, checks the build and function signatures, and keeps the original
 mixer as the default.
+
+The experimental pedestrian scheduler in `apps/victory/src/hooks/crowd.rs`
+adapts the visibility history, rate lookup and group safeguards from
+[PengVIn](https://git.gtahub.st/Panzanella/PengVIn) (GPL-3.0),
+commits `66d550ab9c9046da07c5c4eb015ead6977c2c93d` and
+`ebcfd966d99fe83bb1b181a848c66d8d65de8f64`. Bittersweet leaves the
+global simulation rate unchanged.

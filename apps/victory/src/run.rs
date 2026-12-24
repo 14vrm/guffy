@@ -310,6 +310,8 @@ pub fn run(
     crate::hooks::install_simulation(&hash, image.base(), image.info().size_of_image as usize);
     crate::hooks::pool::install(&hash, image.base(), image.info().size_of_image as usize);
     // SAFETY: the image is mapped and no game thread has started.
+    unsafe { crate::hooks::crowd::install(&hash, image.base(), image.info().size_of_image as usize) };
+    // SAFETY: the image is mapped and no game thread has started.
     unsafe { crate::hooks::mixer::install(&hash, image.base(), image.info().size_of_image as usize) };
     crate::hooks::spatial_audio_init(&hash, image.base());
     // SAFETY: the image matches the original hash and the title has not started.

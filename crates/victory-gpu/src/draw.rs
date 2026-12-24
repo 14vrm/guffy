@@ -16162,6 +16162,12 @@ impl State {
     }
 }
 
+static EARLY_RT_REJECTIONS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn take_early_rt_rejections() -> u64 {
+    EARLY_RT_REJECTIONS.swap(0, Ordering::Relaxed)
+}
+
 impl State {
     /// Indirect execution of a one-argument signature of `kind` (PC
     /// numbering: 0 draw, 1 indexed draw, 2 dispatch, 10 mesh dispatch) with
@@ -16266,6 +16272,21 @@ impl State {
                 "pipeline mismatch (compute {}, mesh {}, topology {})",
                 p.compute, p.mesh, self.topology
             ));
+            return false;
+        }
+        // No argument refresh, clamp dispatch or PSO bind for a walk
+        // that bind_inner would reject before recording the dispatch.
+        if kind == DISPATCH
+            && let [stage] = p.stages.as_slice()
+            && crate::rt::reject_before_clamp(
+                &stage.shader.hash,
+                stage.plan.memory,
+                stage.plan.structures,
+                stage.heap_structures,
+            )
+        {
+            EARLY_RT_REJECTIONS.fetch_add(1, Ordering::Relaxed);
+            why("unbuilt RT walk");
             return false;
         }
         let (arguments, len, count) = (records.address, records.bytes, records.counter);

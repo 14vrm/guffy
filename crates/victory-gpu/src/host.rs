@@ -21526,6 +21526,14 @@ impl Meter {
         let dropped = dropped_count as f64 / frames;
         self.plots.taken(&TAKEN_EACH_SECOND);
         let indirect_count = crate::list::take_indirect();
+        let early_rt = crate::draw::take_early_rt_rejections();
+        if early_rt != 0 {
+            tracing::info!(
+                early_rt,
+                indirect_count,
+                "indirect: unbuilt RT walks rejected before argument preparation"
+            );
+        }
         let indirect = indirect_count as f64 / frames;
         // A single lost draw can round to zero in the per-frame summary.
         // Reuse the same interval and counters without draining them twice.

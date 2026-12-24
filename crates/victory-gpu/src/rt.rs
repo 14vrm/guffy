@@ -2716,6 +2716,33 @@ fn in_structure_memory(at: u64) -> bool {
         .is_some_and(|(&gpu, block)| at - gpu < block.width)
 }
 
+fn console_walk_only(memory: bool, structures: bool, heap: bool) -> bool {
+    memory && !structures && !heap
+}
+
+#[test]
+fn early_guard_preserves_host_and_heap_structures() {
+    for bits in 0..8 {
+        assert_eq!(
+            console_walk_only(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0),
+            bits == 1
+        );
+    }
+}
+
+// Match the existing bind-time rejection only for a single compute stage.
+// Heap structures still need their normal list lifetime checks.
+pub(crate) fn reject_before_clamp(hash: &str, memory: bool, structures: bool, heap: bool) -> bool {
+    static EARLY: OnceLock<bool> = OnceLock::new();
+    if !console_walk_only(memory, structures, heap) || !drop_unbuilt() {
+        return false;
+    }
+    if !*EARLY.get_or_init(|| std::env::var("VICTORY_EARLY_RT_GUARD").as_deref() == Ok("1")) {
+        return false;
+    }
+    !walks_unbuilt(hash)
+}
+
 /// Radeon can hang while tracing a top level that is still waiting
 /// for its first build (vodka-rdna 48c2cb4, SousaTrashBin 747eec1).
 /// Cards without inline ray queries also cannot safely walk console structures.

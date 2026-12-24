@@ -8191,6 +8191,16 @@ fn first_unconfirmed(line: &[Option<(usize, u64)>], completed: [Option<u64>; 2])
 }
 
 #[test]
+fn retirement_stops_before_writes_behind_a_blocked_flight() {
+    let line = [None, Some((1, 9)), None, Some((0, 2))];
+    assert_eq!(landable(&line, [2, 8]), Some(1));
+    assert_eq!(landable(&line, [1, 9]), Some(3));
+    assert_eq!(landable(&line, [2, 9]), Some(4));
+    assert_eq!(landable(&line, [u64::MAX, 9]), None);
+    assert_eq!(landable(&[], [0, 0]), Some(0));
+}
+
+#[test]
 fn retirement_check_identifies_the_first_unconfirmed_flight() {
     let line = [Some((0, 40)), None, Some((0, 42)), Some((1, 17))];
     assert_eq!(first_unconfirmed(&line, [Some(41), Some(17)]), Some(2));

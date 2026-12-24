@@ -160,6 +160,13 @@ fn list_files(root: &Path, staged: bool) -> Result<Vec<String>> {
 
 /// All problems with one file. Pure, for testing.
 pub fn check(path: &str, content: &[u8]) -> Vec<String> {
+    // Only the exact launcher icon approved for distribution.
+    if path == "launcher/guffy.png"
+        && blake3::hash(content).to_hex().as_str()
+            == "c0cf80a245efdece58c3f8956e2a4b36b7557f6186bcc1fe93f8e3cb6ce37f3b"
+    {
+        return Vec::new();
+    }
     let mut problems = Vec::new();
     let name = path.rsplit('/').next().unwrap_or(path);
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());

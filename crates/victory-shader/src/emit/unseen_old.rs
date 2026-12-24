@@ -1,5 +1,5 @@
 //! Guard analysis adapted from gabztoo/LumeGX-RDNA1, SonicRaT, 6548792377643992ffc11137d0af73d24f44a40f.
-//! GPL-3.0-or-later. Bittersweet enables it only on explicit request.
+//! GPL-3.0-or-later. Güffy enables it only on explicit request.
 //! Guarded VGPR writes whose kept old value no lane ever reads (`VICTORY_TRIM_GUARDS=1`).
 //!
 //! A vector instruction whose EXEC the structurisation cannot prove is lowered with a guard:

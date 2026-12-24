@@ -1,6 +1,6 @@
 > **Archive** · This document predates the Vodka integration. For current instructions, see the [Linux setup](../../README.md) and [compatibility report](../STATUS.md).
 
-# Earlier Bittersweet architecture
+# Earlier Güffy architecture
 
 In diagnostics builds, selected character draws can copy bounded material
 records from their bound GPU buffer. Completion callbacks run after the
@@ -110,9 +110,9 @@ clear. The title's later lighting pass still samples its own materials.
 | `victory-formats` | the GPU's texture layouts (sizes, tiling, detiling), audio codecs; planned: BCPack |
 | `victory-pipeline` | converter trait, content-addressed cache |
 | `victory-game` | the title-specific formats, build identities, hooks |
-| `bittersweet-host` | Linux host policy: probe, environment plan, GPU/wave/VRAM rules, cache and log paths |
+| `guffy-host` | Linux host policy: probe, environment plan, GPU/wave/VRAM rules, cache and log paths |
 | `apps/victory` | command-line front end |
-| `apps/bittersweet` | Linux host CLI (`doctor`, `plan`, `check`, `pipeline`) |
+| `apps/guffy` | Linux host CLI (`doctor`, `plan`, `check`, `pipeline`) |
 | `xtask` | asset-policy check, git hooks |
 | `tests/fixtures/hle-probe` | a stand-in "title" (our own code) for loader tests |
 
@@ -121,14 +121,14 @@ any Xbox Series title.
 
 ## Host layer and Linux builds
 
-`bittersweet-host` is dependency-free (std only) and is the only crate that
+`guffy-host` is dependency-free (std only) and is the only crate that
 reads the Linux host. It turns a probe into an ordered environment:
 
 ```
 /sys, /proc, /etc/os-release
         │
         ▼
-   probe.rs ──► plan.rs ──► bittersweet.env
+   probe.rs ──► plan.rs ──► guffy.env
         │         │
         │         ├─ gpu.rs     vendor family, wave width, mesh support
         │         ├─ vram.rs    texture budget and mip bias
@@ -138,7 +138,7 @@ reads the Linux host. It turns a probe into an ordered environment:
         │         ├─ logging.rs log filter (empty env vars ignored)
         │         └─ kernel.rs  vm.max_map_count advice
         ▼
-   apps/bittersweet: doctor, plan, check, pipeline
+   apps/guffy: doctor, plan, check, pipeline
 ```
 
 The probe prefers the DRM card with the most reported VRAM, with stable

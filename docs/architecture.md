@@ -1,14 +1,14 @@
-# Bittersweet architecture
+# Güffy architecture
 
-Bittersweet builds two executables. The Linux CLI inspects the host and
+Güffy builds two executables. The Linux CLI inspects the host and
 prepares settings. The Windows runtime loads and executes the title under
 Proton. Both come from this repository.
 
 ```text
 Linux host                           Windows environment under Proton
 setup.sh
-  ├─ bittersweet doctor
-  ├─ bittersweet plan
+  ├─ guffy doctor
+  ├─ guffy plan
   └─ .runtime/*.env ───────────────► victory.exe run
                                       ├─ loader and console API translation
                                       ├─ file access and persistent storage
@@ -19,10 +19,10 @@ setup.sh
 ## From setup to launch
 
 1. [setup.sh](../setup.sh) checks tools and runs the
-   [host CLI](../apps/bittersweet). The [host planner](../crates/bittersweet-host)
+   [host CLI](../apps/guffy). The [host planner](../crates/guffy-host)
    reads Linux hardware information and chooses settings for memory,
    shader preparation and GPU compatibility.
-2. Setup writes `.runtime/bittersweet.env` for the host plan and
+2. Setup writes `.runtime/guffy.env` for the host plan and
    `.runtime/prefix.env` for Proton and Wine. The generated
    `.runtime/launch.sh` sources both files and executes a supplied command.
    The [README](../README.md) sources them directly so users can apply overrides.

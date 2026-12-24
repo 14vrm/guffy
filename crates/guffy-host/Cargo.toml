@@ -1,6 +1,6 @@
 [package]
-name = "bittersweet-host"
-description = "Linux/Proton host policy for bittersweet: GPU capabilities, VRAM budget and environment tuning."
+name = "guffy-host"
+description = "Linux/Proton host policy for guffy: GPU capabilities, VRAM budget and environment tuning."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

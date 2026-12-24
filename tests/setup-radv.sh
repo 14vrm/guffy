@@ -4,19 +4,19 @@ set -euo pipefail
 repo="$(cd -- "$(dirname "$0")/.." && pwd)"
 root="$(mktemp -d)"
 trap 'rm -rf "$root"' EXIT
-export BITTERSWEET_RUNTIME="$root/runtime" BITTERSWEET_CACHE_DIR="$root/test cache"
+export GUFFY_RUNTIME="$root/runtime" GUFFY_CACHE_DIR="$root/test cache"
 export XDG_DATA_HOME="$root/data"
 mkdir -p "$root/target/release" "$root/tasks" "$root/source"
 cp "$repo/setup.sh" "$root/"
 cp "$repo/tasks/install_radv.py" "$root/tasks/"
-export TEST_HOST_PLANNER="$repo/target/release/bittersweet"
-[[ -x "$TEST_HOST_PLANNER" ]] || { echo "Build bittersweet in release mode first" >&2; exit 1; }
+export TEST_HOST_PLANNER="$repo/target/release/guffy"
+[[ -x "$TEST_HOST_PLANNER" ]] || { echo "Build guffy in release mode first" >&2; exit 1; }
 cd "$root"
-cat >target/release/bittersweet <<'SH'
+cat >target/release/guffy <<'SH'
 #!/usr/bin/env bash
 exec "$TEST_HOST_PLANNER" "$@" --vendor amd --device 0x731f --vram 8192
 SH
-chmod +x target/release/bittersweet
+chmod +x target/release/guffy
 setup() { ./setup.sh --proton none --non-interactive --no-sysctl "$@"; }
 if setup >missing.log 2>&1; then exit 1; fi
 grep -q 'requires PengVIn Mesa' missing.log
@@ -36,7 +36,7 @@ runtime/launch.sh bash -ec '
   [[ -d ${VICTORY_CACHE_DIR#Z:} ]]
   test -f "$(jq -r .ICD.library_path "$VK_DRIVER_FILES")"
 '
-echo damaged >> "$BITTERSWEET_CACHE_DIR/pengvin-radv/driver/libvulkan_radeon.so"
+echo damaged >> "$GUFFY_CACHE_DIR/pengvin-radv/driver/libvulkan_radeon.so"
 if runtime/launch.sh true; then exit 1; fi
 setup --radv-icd moved/driver.json
 runtime/launch.sh true

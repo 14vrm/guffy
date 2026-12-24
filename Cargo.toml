@@ -5,7 +5,7 @@ members = ["crates/*", "apps/*", "xtask"]
 exclude = ["tests/fixtures"]
 # Linux hosts build and test the portable half of the workspace: PE and
 # format readers, the shader translator, the pipeline format, and the
-# bittersweet host layer.  The D3D12 runtime (victory-gpu/victory-hle and
+# guffy host layer.  The D3D12 runtime (victory-gpu/victory-hle and
 # the `victory` app) is Windows-target code; Scarlight and TuxBox cross-build
 # theirs with `cargo xwin`.  Keep `cargo build`/`cargo test` green on Linux
 # without pretending the Windows half was ported.
@@ -16,8 +16,8 @@ default-members = [
     "crates/victory-formats",
     "crates/victory-pipeline",
     "crates/victory-game",
-    "crates/bittersweet-host",
-    "apps/bittersweet",
+    "crates/guffy-host",
+    "apps/guffy",
     "xtask",
 ]
 

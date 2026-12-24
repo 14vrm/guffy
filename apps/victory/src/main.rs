@@ -1,4 +1,4 @@
-//! Bittersweet's Windows runtime runs under Proton on Linux.
+//! Güffy's Windows runtime runs under Proton on Linux.
 
 #[cfg(windows)]
 include!("windows.rs");

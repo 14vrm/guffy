@@ -1,7 +1,7 @@
 //! Turn a host probe into a concrete tuning plan.
 //!
 //! The plan is data: an ordered list of environment variables, a VRAM
-//! budget, and advisories. `setup.sh` writes it to `bittersweet.env`; the
+//! budget, and advisories. `setup.sh` writes it to `guffy.env`; the
 //! launcher sources that file. Nothing in this module touches a game binary
 //! or writes to the kernel.
 
@@ -46,7 +46,7 @@ impl TuningPlan {
         let mut out = String::new();
         let _ = writeln!(
             out,
-            "# bittersweet host plan — generated; re-run `bittersweet plan --write`"
+            "# guffy host plan — generated; re-run `guffy plan --write`"
         );
         let _ = writeln!(
             out,
@@ -65,7 +65,7 @@ impl TuningPlan {
                 r#"unset VK_ICD_FILENAMES VK_ADD_DRIVER_FILES
 if ! (cd -- "${VK_DRIVER_FILES%/*}" && sha256sum --quiet -c SHA256SUMS); then
     export VK_DRIVER_FILES=/dev/null
-    echo "Bittersweet requires patched RADV on RDNA1. Run setup.sh --radv-icd FILE." >&2
+    echo "Güffy requires patched RADV on RDNA1. Run setup.sh --radv-icd FILE." >&2
     return 1 2>/dev/null || exit 1
 fi
 "#,
@@ -207,27 +207,24 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
     put!("MESA_SHADER_CACHE_MAX_SIZE", "12G");
 
     // The runtime reads these; they are policy, not driver options.
-    put!("BITTERSWEET_VRAM_BUDGET_MB", budget.texture_mb.to_string());
-    put!("BITTERSWEET_MIP_BIAS", budget.mip_bias.to_string());
+    put!("GUFFY_VRAM_BUDGET_MB", budget.texture_mb.to_string());
+    put!("GUFFY_MIP_BIAS", budget.mip_bias.to_string());
     put!(
-        "BITTERSWEET_PIPELINE_KEY_CAP",
+        "GUFFY_PIPELINE_KEY_CAP",
         crate::pipeline::EARLY_MAX.to_string()
     );
-    put!("BITTERSWEET_SHADER_WARM_BUDGET_SECS", "45");
+    put!("GUFFY_SHADER_WARM_BUDGET_SECS", "45");
     put!(
-        "BITTERSWEET_WAVE64",
+        "GUFFY_WAVE64",
         if wave64_emulation {
             "emulate"
         } else {
             "native"
         },
     );
-    put!(
-        "BITTERSWEET_MESH_PIPELINES",
-        if mesh_safe { "1" } else { "0" },
-    );
+    put!("GUFFY_MESH_PIPELINES", if mesh_safe { "1" } else { "0" },);
     // Ray tracing is an experiment on every tracked build in the table.
-    put!("BITTERSWEET_ENABLE_RT", "0");
+    put!("GUFFY_ENABLE_RT", "0");
     if profile.amd_family == AmdFamily::Rdna1 && !mesh_safe {
         // VKD3D consumes the emitted DXIL. Route guards through real loop
         // exits and merge empty edges before it reconstructs SPIR-V.
@@ -273,7 +270,7 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
                 put!("VKD3D_CONFIG", "no_upload_hvv");
             }
             if let Some(family) = mesh_refusal {
-                put!("BITTERSWEET_MESH_REFUSAL", family);
+                put!("GUFFY_MESH_REFUSAL", family);
             }
         }
         Vendor::Nvidia => {
@@ -307,7 +304,7 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
             if let Some(line) = kernel::assess(profile.max_map_count).suggested_sysctl() {
                 advisories.push(Advisory {
                     level: Level::Info,
-                    text: format!("suggested: /etc/sysctl.d/99-bittersweet.conf -> {line}"),
+                    text: format!("suggested: /etc/sysctl.d/99-guffy.conf -> {line}"),
                 });
             }
         }
@@ -419,9 +416,9 @@ mod tests {
                 .map(|(_, v)| v.as_str())
         };
         assert_eq!(get("PROTON_ENABLE_NVAPI"), Some("1"));
-        assert_eq!(get("BITTERSWEET_VRAM_BUDGET_MB"), Some("4915"));
-        assert_eq!(get("BITTERSWEET_WAVE64"), Some("emulate"));
-        assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some("1"));
+        assert_eq!(get("GUFFY_VRAM_BUDGET_MB"), Some("4915"));
+        assert_eq!(get("GUFFY_WAVE64"), Some("emulate"));
+        assert_eq!(get("GUFFY_MESH_PIPELINES"), Some("1"));
         assert!(plan.budget.pressure == vram::Pressure::High);
     }
 
@@ -436,8 +433,8 @@ mod tests {
         };
         assert_eq!(get("AMD_VULKAN_ICD"), Some("RADV"));
         assert_eq!(get("RADV_PERFTEST"), Some("gpl"));
-        assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some("1"));
-        assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
+        assert_eq!(get("GUFFY_MESH_PIPELINES"), Some("1"));
+        assert_eq!(get("GUFFY_WAVE64"), Some("native"));
         assert!(!get("VKD3D_CONFIG").is_some_and(|v| v.contains("no_upload_hvv")));
     }
 
@@ -496,7 +493,7 @@ mod tests {
                     .find(|(k, _)| k == key)
                     .map(|(_, v)| v.as_str())
             };
-            assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some(mesh));
+            assert_eq!(get("GUFFY_MESH_PIPELINES"), Some(mesh));
             for key in [
                 "VICTORY_LOOP_EXIT",
                 "VICTORY_JOIN_EDGES",
@@ -515,7 +512,7 @@ mod tests {
                 get("VICTORY_AMBIENT_PROBE_GRID"),
                 (device == 0x731f).then_some("64")
             );
-            assert_eq!(get("BITTERSWEET_WAVE64"), Some("native"));
+            assert_eq!(get("GUFFY_WAVE64"), Some("native"));
             assert_eq!(get("MESA_SHADER_CACHE_MAX_SIZE"), Some("12G"));
             assert_eq!(get("AMD_VULKAN_ICD"), Some("RADV"));
             assert_eq!(plan.budget.texture_mb, budget);
@@ -532,8 +529,8 @@ mod tests {
                 .find(|(key, _)| key == k)
                 .map(|(_, v)| v.as_str())
         };
-        assert_eq!(get("BITTERSWEET_MESH_PIPELINES"), Some("0"));
-        assert_eq!(get("BITTERSWEET_MESH_REFUSAL"), Some("gfx9 (Vega)"));
+        assert_eq!(get("GUFFY_MESH_PIPELINES"), Some("0"));
+        assert_eq!(get("GUFFY_MESH_REFUSAL"), Some("gfx9 (Vega)"));
         assert_eq!(get("VKD3D_CONFIG"), Some("no_upload_hvv"));
         assert!(
             plan.advisories
@@ -556,7 +553,7 @@ mod tests {
         assert_eq!(get("VICTORY_COMMIT_RESERVE_MB"), Some("2048"));
         assert_eq!(
             get("VICTORY_TEXTURE_BUDGET_MB"),
-            get("BITTERSWEET_VRAM_BUDGET_MB")
+            get("GUFFY_VRAM_BUDGET_MB")
         );
 
         let roomy = plan_for_ids(0x1002, 0x7550, 16384, Path::new("/tmp/bs"));

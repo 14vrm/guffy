@@ -32,7 +32,7 @@ jobs:
       - name: Linux setup and frame statistics
         run: |
           bash tests/setup-ge.sh
-          cargo build --locked --release -p bittersweet
+          cargo build --locked --release -p guffy
           bash tests/setup-radv.sh
           python3 -B -m unittest discover -s tests
       - name: Clippy, default features

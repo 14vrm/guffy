@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bittersweet setup — Linux/Proton-GE host preparation.
+# guffy setup — Linux/Proton-GE host preparation.
 #
 # Idempotent. Re-running it repairs what is missing and leaves everything
 # else alone. It never looks for, copies or launches a game executable; the
@@ -20,8 +20,8 @@
 set -euo pipefail
 
 SELF_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
-RUNTIME="${BITTERSWEET_RUNTIME:-$SELF_DIR/.runtime}"
-PREFIX="${BITTERSWEET_PREFIX:-$RUNTIME/prefix}"
+RUNTIME="${GUFFY_RUNTIME:-$SELF_DIR/.runtime}"
+PREFIX="${GUFFY_PREFIX:-$RUNTIME/prefix}"
 PROTON_MODE="ask"           # ask | auto | none | <path>
 PROTON_PATH_IN=""
 RADV_ICD=""
@@ -123,46 +123,46 @@ mkdir -p "$RUNTIME"
 
 # ------------------------------------------------------------- GPU / env ---
 say "== 2/5  GPU and kernel"
-PLANNER="$SELF_DIR/target/release/bittersweet"
+PLANNER="$SELF_DIR/target/release/guffy"
 if have cargo && [ -f "$SELF_DIR/Cargo.toml" ] && {
     [ ! -x "$PLANNER" ] || [ "$SELF_DIR/Cargo.lock" -nt "$PLANNER" ] ||
-    [ -n "$(find "$SELF_DIR/crates/bittersweet-host" "$SELF_DIR/apps/bittersweet" -type f -newer "$PLANNER" -print -quit)" ]
+    [ -n "$(find "$SELF_DIR/crates/guffy-host" "$SELF_DIR/apps/guffy" -type f -newer "$PLANNER" -print -quit)" ]
 }; then
   info "building the host planner (release)"
-  ( cd "$SELF_DIR" && cargo build -q --locked --release -p bittersweet ) || die "host planner build failed; refusing to use a stale GPU plan"
+  ( cd "$SELF_DIR" && cargo build -q --locked --release -p guffy ) || die "host planner build failed; refusing to use a stale GPU plan"
 fi
 
 if [ -x "$PLANNER" ]; then
   "$PLANNER" doctor || true
   "$PLANNER" plan --write "$RUNTIME" >/dev/null
-  info "wrote $RUNTIME/bittersweet.env"
+  info "wrote $RUNTIME/guffy.env"
 else
   for card in /sys/class/drm/card[0-9]*/device; do
     [[ -r "$card/vendor" && -r "$card/device" ]] || continue
     if [[ $(<"$card/vendor") == 0x1002 && $(<"$card/device") =~ ^0x73[146][[:xdigit:]]$ ]]; then
-      die "RDNA1 needs the host planner to configure patched RADV. Build bittersweet first."
+      die "RDNA1 needs the host planner to configure patched RADV. Build guffy first."
     fi
   done
   warn "no planner binary; writing a minimal environment file"
-  : > "$RUNTIME/bittersweet.env"
-  cat >> "$RUNTIME/bittersweet.env" <<'EOF'
-# Minimal fallback plan: run `cargo build --release -p bittersweet` and
+  : > "$RUNTIME/guffy.env"
+  cat >> "$RUNTIME/guffy.env" <<'EOF'
+# Minimal fallback plan: run `cargo build --release -p guffy` and
 # re-run setup.sh for vendor-specific tuning.
 export WINEDEBUG="-all"
 export DXVK_STATE_CACHE="1"
 export MESA_SHADER_CACHE_MAX_SIZE="12G"
-export BITTERSWEET_ENABLE_RT="0"
+export GUFFY_ENABLE_RT="0"
 EOF
 fi
 
-if grep -q '^export VK_DRIVER_FILES=' "$RUNTIME/bittersweet.env"; then
-  cache="${BITTERSWEET_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/bittersweet}/pengvin-radv"
+if grep -q '^export VK_DRIVER_FILES=' "$RUNTIME/guffy.env"; then
+  cache="${GUFFY_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/guffy}/pengvin-radv"
   if [[ -n "$RADV_ICD" || ! -f "$cache/driver/SHA256SUMS" ]]; then
     manifest="${RADV_ICD:-${XDG_DATA_HOME:-$HOME/.local/share}/PengVIn/deps/mesa-inst/share/vulkan/icd.d/radeon_icd.x86_64.json}"
     [[ -f "$manifest" ]] || die "RDNA1 requires PengVIn Mesa. Pass --radv-icd FILE (see docs/GUIDE.md)."
     python3 "$SELF_DIR/tasks/install_radv.py" "$manifest" "$cache"
   fi
-  ( . "$RUNTIME/bittersweet.env" ) || die "Patched RADV verification failed."
+  ( . "$RUNTIME/guffy.env" ) || die "Patched RADV verification failed."
   mkdir -p "$cache"/{mesa,vkd3d,dxvk-log,dxvk-state,victory}
   info "verified the isolated RDNA1 driver"
 elif [[ -n "$RADV_ICD" ]]; then
@@ -173,9 +173,9 @@ MAX_MAP="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"
 if [ "${MAX_MAP:-0}" -lt "$MAX_MAP_MIN" ] 2>/dev/null; then
   warn "vm.max_map_count=$MAX_MAP is too low for console memory-page aliasing."
   say  "  Suggested: vm.max_map_count=$MAX_MAP_REC"
-  if [ "$ALLOW_SYSCTL" -eq 1 ] && ask "Write /etc/sysctl.d/99-bittersweet.conf and apply it now? [y/N]" n; then
+  if [ "$ALLOW_SYSCTL" -eq 1 ] && ask "Write /etc/sysctl.d/99-guffy.conf and apply it now? [y/N]" n; then
     if have sudo; then
-      printf 'vm.max_map_count=%s\n' "$MAX_MAP_REC" | sudo tee /etc/sysctl.d/99-bittersweet.conf >/dev/null
+      printf 'vm.max_map_count=%s\n' "$MAX_MAP_REC" | sudo tee /etc/sysctl.d/99-guffy.conf >/dev/null
       sudo sysctl --system >/dev/null 2>&1 || warn "sysctl --system failed; reboot to apply"
       info "applied vm.max_map_count=$MAX_MAP_REC"
     else
@@ -289,7 +289,7 @@ if [ ! -d "$PREFIX/pfx" ]; then
 fi
 
 cat > "$RUNTIME/prefix.env" <<EOF
-# Prefix and compatibility-tool settings. Source after bittersweet.env.
+# Prefix and compatibility-tool settings. Source after guffy.env.
 export STEAM_COMPAT_DATA_PATH="$PREFIX"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH="$RUNTIME/steam-client"
 export WINEPREFIX="$PREFIX/pfx"
@@ -308,7 +308,7 @@ if [ "$INIT_PREFIX" -eq 1 ] && [ -n "${PROTONPATH:-}" ]; then
   say "  creating the Wine prefix with wineboot (the game is not involved)"
   # shellcheck disable=SC1090
   . "$RUNTIME/prefix.env"
-  . "$RUNTIME/bittersweet.env"
+  . "$RUNTIME/guffy.env"
   ( cd "$PROTONPATH" && ./proton run wineboot -u ) || warn "wineboot returned non-zero"
 fi
 
@@ -321,7 +321,7 @@ cat > "$RUNTIME/launch.sh" <<'LAUNCH'
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC1091
-. "$HERE/bittersweet.env"
+. "$HERE/guffy.env"
 # shellcheck disable=SC1091
 . "$HERE/prefix.env"
 [ $# -gt 0 ] || { echo "usage: $0 <program> [args...]" >&2; exit 2; }
@@ -332,7 +332,7 @@ info "wrote $RUNTIME/launch.sh"
 
 # ---------------------------------------------------------------- report ---
 say "== 5/5  Done"
-say "  environment : $RUNTIME/bittersweet.env"
+say "  environment : $RUNTIME/guffy.env"
 say "  prefix      : $RUNTIME/prefix.env  (prefix at $PREFIX)"
 say "  launcher    : $RUNTIME/launch.sh"
 [ -n "${PROTONPATH:-}" ] && say "  proton      : $PROTONPATH"

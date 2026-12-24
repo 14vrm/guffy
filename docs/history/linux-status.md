@@ -5,7 +5,7 @@
 ## Validation: 2026-12-08
 
 GE-Proton 11-17 and VKD3D-Proton 3.2 passed 30 focused host tests on
-the RX 7600 with a new prefix. An older Bittersweet executable reached
+the RX 7600 with a new prefix. An older Güffy executable reached
 world rendering in a 155-second cold-cache trial on the stock GE build.
 Three world samples had a median of 0.1 fps with pipelines still pending.
 There was no logged GPU fault or memory-monitor stop. This establishes a
@@ -356,8 +356,8 @@ programs still need investigation.
 |---|---|
 | Workspace build | `cargo build --workspace` and `--release` succeed on Linux |
 | Tests | `cargo test --workspace` passes; Windows-only self-image tests are gated |
-| Host probe | `bittersweet doctor` reads sysfs, procfs and `/etc/os-release` only |
-| Host plan | `bittersweet plan` writes cache paths, VRAM budget, wave policy, vendor flags |
+| Host probe | `guffy doctor` reads sysfs, procfs and `/etc/os-release` only |
+| Host plan | `guffy plan` writes cache paths, VRAM budget, wave policy, vendor flags |
 | Setup | `setup.sh` prepares Proton-GE, prefix and `vm.max_map_count`; idempotent |
 | Windows runtime | Windows-target release cross-builds on Linux; account/player prompt rendered under GE-Proton11-12 |
 | First mission | Not verified; simple scaling presents changing 3D and composed credits, but frame times remain far above the target |

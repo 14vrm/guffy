@@ -1,4 +1,4 @@
-"""Stage a trusted PengVIn Mesa install for Bittersweet's RDNA1 launch plan."""
+"""Stage a trusted PengVIn Mesa install for Güffy's RDNA1 launch plan."""
 
 import hashlib
 import json

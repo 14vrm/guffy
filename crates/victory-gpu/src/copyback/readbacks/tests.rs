@@ -404,7 +404,7 @@ void main() {
 #[ignore = "requires a hardware D3D12 adapter with enhanced barriers"]
 fn a_shader_write_right_before_the_copy_lands_on_hardware() {
     const ROUNDS: u32 = 2_000_000;
-    let host = crate::host::host().expect("Bittersweet D3D12 host");
+    let host = crate::host::host().expect("Güffy D3D12 host");
     let queue = adapter_and_queue(host);
     let code = crate::host::compile(
         SLOW_STORE,

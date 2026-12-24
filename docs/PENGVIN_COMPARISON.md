@@ -1,8 +1,8 @@
 # PengVIn RDNA1 comparison
 
 This is an interim comparison against [PengVIn-for-RDNA1 at 0dd61cb](https://github.com/bit-twins/PengVIn-for-RDNA1/tree/0dd61cbbc2172b580312b50c551c752cc0206806)
-and Bittersweet at `3ffbdb1f2aeaf183f82c882732cb1bb8bda7a39d`. The local
-Bittersweet checkout also had experimental index policy changes. The
+and Güffy at `3ffbdb1f2aeaf183f82c882732cb1bb8bda7a39d`. The local
+Güffy checkout also had experimental index policy changes. The
 [RDNA1 setup guide](GUIDE.md#patched-radv-on-rdna1) covers installation.
 
 ## Evidence and limits
@@ -13,7 +13,7 @@ Three HUD snapshots outside a shop showed 20 FPS with 1% lows of 14.7 to
 17.6 FPS. The built-in route failed before a valid result. One earlier
 attempt coincided with a reboot and a CPU hardware error. The successful
 retry used a warm SSD cache and restricted initial CPU affinity.
-These observations cannot establish an advantage over Bittersweet or
+These observations cannot establish an advantage over Güffy or
 a 30 FPS result in dense areas.
 
 GE-Proton11-19 mapped the imported library in a separate prefix. A device
@@ -24,12 +24,12 @@ performance and cutscene stability with the new driver still need testing.
 ## Implementation matrix
 
 Paths in the PengVIn column are relative to `crates/pengvin-` and those in
-the Bittersweet column to `crates/victory-`, except paths starting with
+the Güffy column to `crates/victory-`, except paths starting with
 `apps/`, `tasks/`, `patches/` or `crates/`.
 
-| Subsystem | PengVIn implementation | Bittersweet implementation | Preferred approach | Required changes | Status |
+| Subsystem | PengVIn implementation | Güffy implementation | Preferred approach | Required changes | Status |
 |---|---|---|---|---|---|
-| RADV selection | `patches/mesa.patch` on Mesa 26.3.1 | `crates/bittersweet-host/src/plan.rs` build and env_file, `tasks/install_radv.py` | Private ICD for RDNA1 | Import and check manifest and library, isolate caches | Directly portable, device probe passed |
+| RADV selection | `patches/mesa.patch` on Mesa 26.3.1 | `crates/guffy-host/src/plan.rs` build and env_file, `tasks/install_radv.py` | Private ICD for RDNA1 | Import and check manifest and library, isolate caches | Directly portable, device probe passed |
 | Barycentrics | `vk/src/vk/context.rs` requests KHR feature | `gpu/src/host.rs` barycentrics_supported and require_shader_caps | Keep OPTIONS3 gate | Compare provoking vertex order, corners and per-primitive attributes in motion | Requires further benchmarking |
 | Mesh expansion | `gpu/src/d3d12x/list/mesh_stream.rs` draw_stream | `gpu/src/mesh_emu.rs` flush_batch | Preserve compute fallback and conservative barriers | Compare dispatch and raster cost with matched captures | Requires further benchmarking |
 | Scratch packing | `shader/src/spirv/mesh_stream.rs` MeshStream::new and group_bytes | `shader/src/emit/mesh_emu.rs` output_mask, `shader/src/emit/mod.rs` translate_mesh_output_pruned | Retain known pixel reads and position guards | Test linked packing with the matching unpack shader | Requires further benchmarking |
@@ -82,7 +82,7 @@ candidate work but cannot substitute for this comparison.
 
 ## RX 5700 house tests
 
-PengVIn at `0dd61cb` packs a compute mesh stream. Bittersweet tested
+PengVIn at `0dd61cb` packs a compute mesh stream. Güffy tested
 linked packing separately from command recording changes on Navi 10.
 The test used Series S, 720p internal rendering, 1080p output, grid 64,
 no frame generation, no async compute and DRED markers enabled. Each
@@ -92,7 +92,7 @@ less scratch space. Its camera faced the TV and averaged 3,909 mesh
 items per frame versus 3,189 in the first control. The 26.0 and 26.4 FPS
 results cannot isolate packing. It stays off by default.
 
-A separate Bittersweet optimization in `3cb09f8` reuses the oldest trace
+A separate Güffy optimization in `3cb09f8` reuses the oldest trace
 string and encodes short markers inline. The table includes frames with
 3,150 to 3,249 mesh items from 25-second CPU profiling windows, filtering
 out much lighter idle camera shots. The two control windows came from
@@ -118,7 +118,7 @@ reviewed through `b2ccf8311e6f7f020493883125d992e942cca489`.
 The low-end reference is [3846781](https://github.com/LuckyVand/PengVIn_AMD_Low_End_PC/commit/3846781c87f1c64445717610ce8c1c95a5fcae24).
 The machine reported 8,573,157,376 bytes for both total VRAM and CPU-visible VRAM.
 
-| Subsystem | PengVIn implementation | Bittersweet implementation | Preferred approach | Required changes | Status |
+| Subsystem | PengVIn implementation | Güffy implementation | Preferred approach | Required changes | Status |
 | --- | --- | --- | --- | --- | --- |
 | Worker wakeups | AMD fork, `apps/pengvin/src/title/native_jobs/ready.rs`, `wake_capped` limits simulation signals and helper spillover | `apps/victory/src/hooks/simulation.rs`, `wake` limits signals only for queue zero with eight workers | Preserve subrender scheduling | Repeat under crowd load | Opt-in |
 | Pool locks | AMD fork, `crates/pengvin-game/src/x3d_fixes.rs` verifies a mask before skipping locks | `apps/victory/src/hooks/pool.rs`, `worker` checks the pending bit before locking | Serialize active work with recursive entry | Compare repeated loads against lock-only mode | Opt-in |
@@ -128,7 +128,7 @@ The machine reported 8,573,157,376 bytes for both total VRAM and CPU-visible VRA
 | Submission scratch | AMD fork, `crates/pengvin-gpu/src/d3d12x/sync.rs` reuses queue storage | `crates/victory-gpu/src/list/thin.rs`, `submitted` recycles three vectors per thread | Release all handles and discard capacities over 256 | Verify nested submission and oversized batches | Implemented |
 | Cache pruning | RDNA1 `a3b264b0e1543043136cd9cedaf39c0a35bc66fd`, `crates/pengvin-gpu/src/d3d12x/object_store/catalog/prune.rs` uses indexed SQLite queries and eight-row write batches | `crates/victory-gpu/src/pipeline/manifest.rs`, `load_from` and `flush_loaded` handle versioned binary manifests | Keep the binary format | Exclude only settings that cannot affect a pipeline description | Different storage model |
 | Simulation cadence | PengVIn `66d550ab` and `ebcfd966`, `apps/pengvin/src/title/native_jobs/entity_rates/crowd.rs` and `crowd/unwatched.rs` distribute offscreen work and protect synchronized groups | `apps/victory/src/hooks/crowd.rs` checks eligibility in `share` after distribution | Keep group updates and all camera and physics completion paths intact | Allow a one-frame delay beyond 50 m after nine hidden frames with `VICTORY_CROWD_OFFSCREEN=1` | Adapted, experimental |
-| Shader loops | Upstream `3480e177b5be277a4793831587646ad2d8e77d5f` spans several compiler and renderer changes including SPIR-V lowering | Bittersweet emits DXIL for VKD3D | Keep existing loop guards | Isolate an affected program and compare emitted control flow before attributing a freeze to a compiler pass | Unverified on Navi 10 |
+| Shader loops | Upstream `3480e177b5be277a4793831587646ad2d8e77d5f` spans several compiler and renderer changes including SPIR-V lowering | Güffy emits DXIL for VKD3D | Keep existing loop guards | Isolate an affected program and compare emitted control flow before attributing a freeze to a compiler pass | Unverified on Navi 10 |
 | Vehicle history | RDNA1 `c3d2eb2` and `dd89cad`, `crates/pengvin-vk/src/vk/dlssg/vehdis.comp` and `vehdis.rs` target generated frames | Native TAAU benchmark has frame generation disabled | Keep native measurement independent | Evaluate only in a separate frame generation test | Outside this benchmark |
 
 The RDNA1 reference was fetched through `7feb4fb4aafb3ddaca28fe4f3cf2649814ff135b`.
@@ -142,12 +142,12 @@ The source review used [Vodka 0.9.2](https://git.gtahub.st/skuza/vodka/commit/33
 and [Vodka RDNA 1.5.0-pre.3](https://git.gtahub.st/VGLALALA/vodka-rdna/commit/84034f3640bd9ada041d774323a9e817baae41ce).
 The compatibility changes below preserve the Proton launcher.
 
-| Area | Source | Bittersweet path and decision |
+| Area | Source | Güffy path and decision |
 | --- | --- | --- |
 | Wine remapping | `ac00bbb8c03eb25766e743aa7769d7e1ffa6e313` | `crates/victory-hle/src/modules/xmem.rs`, `XMemAllocatePhysicalPages` reserves sections under Wine and commits through a private view. Alias pool pages still commit on demand. Set `VICTORY_WINE_RESERVED_PAGES=0` to compare the prior path. |
 | Shader writes followed by readback | `c73e23335727266c369837da9c7c450649666c2b` | `crates/victory-gpu/src/copyback/readbacks.rs`, `record` scopes the copy dependency to each source through `barriers::around_buffer_reads`. The before and after barriers reuse one buffer list. |
 | Incomplete mip growth | `bc51c2dc99eb97bc08b1ca208795b76b72598be1` | `crates/victory-gpu/src/mips.rs`, `level_delta`, `read_levels` and `complete` already track missing levels and preserve complete textures. Keep the existing implementation. |
-| Presentation | `2c42a212c8a0a4edd84b3a2c0101829ab775dbdb` | Upstream `frame/cadence.rs` shares a deadline between flip and present. Bittersweet uses the event clock in `crates/victory-gpu/src/frame.rs`. A capped comparison needs a route with headroom and separate measurements of deadline misses. |
+| Presentation | `2c42a212c8a0a4edd84b3a2c0101829ab775dbdb` | Upstream `frame/cadence.rs` shares a deadline between flip and present. Güffy uses the event clock in `crates/victory-gpu/src/frame.rs`. A capped comparison needs a route with headroom and separate measurements of deadline misses. |
 | Water motion | `19c7c9ff951e7d0f0a60262fe501281d14b58ab8` | Upstream `water_order.rs` requires build-specific rotation and writer hooks. Deferred pending compatibility checks and a reproducible water route. |
 | Headlights | `c4ef4b5806c4936ccaf7a7dfa57b09abc83ed099` | `crates/victory-gpu/src/resource.rs` translates format 118 to 45. `pipeline/host.rs` reads the rasterizer and depth subobjects independently. Scaling the integer bias requires preserving the original format across both orderings and checking nighttime shadows. Deferred. |
 

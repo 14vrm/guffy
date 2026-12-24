@@ -1,27 +1,27 @@
-//! `bittersweet` — host checker and tuning planner.
+//! `guffy` — host checker and tuning planner.
 //!
 //! No subcommand starts Wine, Proton or a game binary. `doctor` reads
 //! sysfs/procfs; `plan` writes an environment file; the rest are pure
 //! policy checks.
 
-use bittersweet_host as host;
+use guffy_host as host;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-bittersweet — Linux/Proton host checker
+guffy — Linux/Proton host checker
 
 USAGE:
-    bittersweet doctor [--json]
-    bittersweet plan   [--json] [--write DIR] [--no-proton]
+    guffy doctor [--json]
+    guffy plan   [--json] [--write DIR] [--no-proton]
                        [--vendor amd|nvidia|intel] [--device 0xID] [--vram MB]
-    bittersweet check  [--warm] [--cache]
-    bittersweet pipeline [--cap N] KEY...
-    bittersweet help
+    guffy check  [--warm] [--cache]
+    guffy pipeline [--cap N] KEY...
+    guffy help
 
 COMMANDS:
     doctor     Probe the host (read-only) and print capabilities + advice.
-    plan       Print the environment plan, or write it to DIR/bittersweet.env.
+    plan       Print the environment plan, or write it to DIR/guffy.env.
     check      Validate shader warm-up vs pipeline pre-build mode selection.
     pipeline   Apply the early-pipeline key cap and report what was dropped.
 
@@ -40,7 +40,7 @@ fn main() -> ExitCode {
         Some("check") => check(&args[1..]),
         Some("pipeline") => pipeline(&args[1..]),
         Some(other) => {
-            eprintln!("bittersweet: unknown command `{other}`");
+            eprintln!("guffy: unknown command `{other}`");
             eprint!("{HELP}");
             ExitCode::from(2)
         }
@@ -59,7 +59,7 @@ fn value<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 fn cache_root() -> PathBuf {
-    host::paths::cache_root().unwrap_or_else(|_| PathBuf::from("./bittersweet-cache"))
+    host::paths::cache_root().unwrap_or_else(|_| PathBuf::from("./guffy-cache"))
 }
 
 fn doctor(args: &[String]) -> ExitCode {
@@ -86,7 +86,7 @@ fn overridden_report(args: &[String]) -> host::probe::HostReport {
             "nvidia" => (host::gpu::Vendor::Nvidia, 0x2684),
             "intel" => (host::gpu::Vendor::Intel, 0xe20b),
             other => {
-                eprintln!("bittersweet: unknown --vendor `{other}`");
+                eprintln!("guffy: unknown --vendor `{other}`");
                 std::process::exit(2);
             }
         };
@@ -116,12 +116,12 @@ fn plan(args: &[String]) -> ExitCode {
     if let Some(dir) = value(args, "--write") {
         let dir = Path::new(dir);
         if let Err(err) = std::fs::create_dir_all(dir) {
-            eprintln!("bittersweet: cannot create {}: {err}", dir.display());
+            eprintln!("guffy: cannot create {}: {err}", dir.display());
             return ExitCode::from(1);
         }
-        let path = dir.join("bittersweet.env");
+        let path = dir.join("guffy.env");
         if let Err(err) = std::fs::write(&path, plan.env_file()) {
-            eprintln!("bittersweet: cannot write {}: {err}", path.display());
+            eprintln!("guffy: cannot write {}: {err}", path.display());
             return ExitCode::from(1);
         }
         println!("wrote {}", path.display());
@@ -144,7 +144,7 @@ fn check(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("bittersweet: {err}");
+            eprintln!("guffy: {err}");
             ExitCode::from(1)
         }
     }

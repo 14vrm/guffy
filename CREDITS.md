@@ -1,6 +1,6 @@
 # Credits and provenance
 
-Bittersweet combines a Linux host layer with a Vodka-based Windows
+Güffy combines a Linux host layer with a Vodka-based Windows
 runtime. The project is distributed under **GPL-3.0-or-later**.
 Third-party components retain their own notices and licenses.
 
@@ -22,20 +22,20 @@ Both changes were adapted from the GPL-3.0-or-later Vodka runtime.
 The experimental texture view checks adapt the view lifetime work from
 [Vodka PR 2424](https://github.com/skuza-oss/vodka/pull/2424) as integrated in
 [0.8.1](https://github.com/skuza-oss/vodka/commit/da4549a766325faecbd58d7c0b830b1614d2b44b).
-Bittersweet uses its own descriptor scratch storage and hold queue.
+Güffy uses its own descriptor scratch storage and hold queue.
 
 The experimental NoMesh pixel read filter takes its approach from
 [PengVIn](https://radicle.network/nodes/iris.radicle.network/rad%3Az2K8fticzSEZb5PF9YDFk2GHY3V3b)
 0.3.0, GPL-3.0-or-later, commit `9293224623de3e6800214d2cdaad20cc475cdb5d`.
 The reference is `crates/pengvin-shader/src/spirv/mesh_stream.rs`.
-Bittersweet implements the filter using DXIL input signatures.
+Güffy implements the filter using DXIL input signatures.
 
 The scoped indirect argument barrier optimization adapts Sazory's
 [Vodka NoMesh LowSpec implementation](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf871a031eabcb18eff0236277ea45f32f).
-Bittersweet passes the resource history through internal ring splits
+Güffy passes the resource history through internal ring splits
 and discards it at command boundaries.
 
-The streaming pool change uses the diagnosis in [Vodka issue 2950](https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730) with Bittersweet’s call redirection helper.
+The streaming pool change uses the diagnosis in [Vodka issue 2950](https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730) with Güffy’s call redirection helper.
 
 The runtime derives from [Vodka](https://github.com/skuza-oss/vodka)
 and [Vodka Legacy](https://github.com/cgz12345/vodka-legacy), GPL-3.0-or-later.
@@ -135,7 +135,7 @@ repository.
   frame-time measurement was performed. GPL-3.0-or-later.
 - **JMAN730/project-flamingo #405**, commit
   `74c87f82d6dcbaaafc857aeb96d26790052d87c8`: GFX10 lowering for
-  `v_mad_u32_u16`, `v_mad_i32_i16`, and `v_lerp_u8`. Adapted to bittersweet's
+  `v_mad_u32_u16`, `v_mad_i32_i16`, and `v_lerp_u8`. Adapted to guffy's
   integer operand decoding; unsupported modifiers remain rejected. This
   commit is also present in the high-rated Belobug AMD fork. Linux lowering
   tests cover translation, with runtime cases for Windows GPU/WARP. No RX
@@ -265,7 +265,7 @@ Source file `crates/victory-hle/src/modules/dstorage.rs` SHA-256:
 
 The bounded `VICTORY_PIPELINE_WORKERS` override follows `cool_fox`'s
 `crates/victory-gpu/src/pipeline/make.rs`, from the same archive. This
-adaptation preserves bittersweet's default of half the logical processors,
+adaptation preserves guffy's default of half the logical processors,
 bounded to 2 through 8 workers, and its larger Proton pipeline stack.
 Source file SHA-256:
 `e329581b29607a54a8e5a076b323ab31382e88ebcbe67ce85894c8cc2d93b3ca`.
@@ -380,7 +380,7 @@ Large submission coverage lookup follows unmerged
 [`DoubleGhosty/cool_fox` PR 5](https://github.com/DoubleGhosty/cool_fox/pull/5),
 head `bbcb014787a3454c4361ecce486de44816463ee8`. That PR is closed because
 its upstream main branch adopted a larger concurrent journal refactor.
-This adaptation retains bittersweet's journal and indexes only its queried
+This adaptation retains guffy's journal and indexes only its queried
 ranges. Overlapping or adjacent queries do not imply union coverage.
 Seven focused tests pass under GE-Proton11-14, including exhaustive
 comparison with the prior linear containment rule through promotion and
@@ -394,7 +394,7 @@ The opt-in `VICTORY_DIRECT_COPY=1` path follows open
 head `ee53a8465ecbf1868d306511e4cff45ee63dbfe1`, including its tests.
 That PR attributes the base copy routine to BitWuehler's
 `fxceless/victory-fork` PR 154 and adds guard-page preservation.
-This adaptation reuses bittersweet's write-watch handler and falls back
+This adaptation reuses guffy's write-watch handler and falls back
 to the kernel copy if vectored-handler registration fails. The default
 path is unchanged. Synthetic Proton checks cover guarded, reserved and
 read-only pages, sparse remapping and write-watch visibility.
@@ -513,7 +513,7 @@ suppression, UAV stores for vertex/primitive/index outputs, group-id-relative
 index offsetting) are ported from
 `frojo2211-ctrl/VIctory-RDNA1-Hybrid` public snapshot `f8297c2` (GPL-3.0-or-later).
 
-The port adapts field names and struct layout to the `bittersweet` / `klbf-lab`
+The port adapts field names and struct layout to the `guffy` / `klbf-lab`
 `HostShader` (which carries no `space_shift`), introduces `emit_program_with`
 to share signature and lowering logic between normal and compute-lowered paths,
 and gates the compute path explicitly on the `mesh_as_compute` flag in
@@ -540,14 +540,14 @@ compute entry point. The passthrough vertex shader keeps the output signature.
 
 ### Process termination and pipeline diagnostics
 
-Bittersweet records intercepted abnormal title termination in the existing
+Güffy records intercepted abnormal title termination in the existing
 crash log. `VICTORY_PSO_TRACE=1` also logs the start and result of host pipeline
 creation with its cache key and shader labels. These diagnostics were added
 after the RX 5700 runs that ended with code 3 without a crash entry.
 
 ### Structured shader loop limits on RDNA 1
 
-Bittersweet applies the iteration limit at a loop's existing exit when a
+Güffy applies the iteration limit at a loop's existing exit when a
 single conditional exit dominates the only latch. The RX 5700 trace showed
 that adding a separate return at the latch produced an unstructured exit
 in SPIR-V for a fallback graphics pipeline. With the limit moved to the
@@ -558,7 +558,7 @@ RDNA 1.
 
 ### Mesh argument conversion under Wine
 
-Bittersweet adapts the Hybrid snapshot's indirect mesh argument pass to
+Güffy adapts the Hybrid snapshot's indirect mesh argument pass to
 use the read-only byte address buffers, structured output UAV and separate
 root signature already used by this project's indirect argument clamp.
 The conversion, dispatch and draw each advance buffer state tracking at
@@ -601,7 +601,7 @@ pixel stage. Native shader bindings keep their original spaces.
 ### Float depth for console depth and stencil
 
 Adapted the host depth format from Marvisak/VIctory commit `98c654b`.
-Bittersweet's existing depth twin pass already writes the float used by
+Güffy's existing depth twin pass already writes the float used by
 the Series runtime's depth tests. The D32_FLOAT_S8X24 host format
 preserves that value, and the readback covers depth equality and stencil.
 
@@ -615,7 +615,7 @@ The GPU readback exercises eight active lane counts.
 ### Raw title memory copy-back
 
 Adapted the separate raw-memory write tracking from
-Linox-IDK/LNX-victory commit `eca04c7`. Bittersweet classifies writes
+Linox-IDK/LNX-victory commit `eca04c7`. Güffy classifies writes
 with its existing native instruction scan. Descriptor writes keep their
 own copy-back ranges; raw stores, atomics and unknown code keep the
 conservative treatment for the whole address directory.
@@ -624,7 +624,7 @@ conservative treatment for the whole address directory.
 
 Adapted the per-list CPU movie-plane upload technique from
 [Pavl3000/cgbj-fork commit 8cc31ab37afcae231e46696042342bb5af2f0f2a](https://github.com/Pavl3000/cgbj-fork/commit/8cc31ab37afcae231e46696042342bb5af2f0f2a),
-originally authored by codec_d. This port reuses bittersweet's list-owned
+originally authored by codec_d. This port reuses guffy's list-owned
 upload buffers and conservative submission callbacks. A synthetic GPU
 readback test covers changed frames after unchanged frames. The user subsequently
 confirmed smooth intro playback and main-menu arrival under Proton.
@@ -634,7 +634,7 @@ confirmed smooth intro playback and main-menu arrival under Proton.
 Adapted the key-aliasing technique from
 [fxceless/victory-fork PR 1362](https://github.com/fxceless/victory-fork/pull/1362),
 head `74cc91f397a56d242abda703e4201ea9b1cf0c89`.
-Bittersweet keeps aliases in a separate index so they do not retain GPU
+Güffy keeps aliases in a separate index so they do not retain GPU
 buffers or change the existing idle-retirement ownership checks. This port
 covers lookup reuse, canonical accounting and alias invalidation; it does
 not add the PR's immediate reclamation of superseded windows.
@@ -646,31 +646,31 @@ the descriptor heap.
 
 The native compute description decoder and container writer are adapted
 from [DexNom/VIctory PR #64](https://github.com/DexNom/VIctory/pull/64)
-at `3f48fd433e1ebb058f1c27abba770cd26dd08e07`. Bittersweet bounds reads of
+at `3f48fd433e1ebb058f1c27abba770cd26dd08e07`. Güffy bounds reads of
 the description and its blocks and validates the root layout before using
 its existing shader translator.
 
 Per-heap texture remap delivery follows [Vice-Tay PR #371](https://github.com/TaynanGT/Vice-Tay/commit/bc44a9fc22c437d64e72f3e68e956e9c5cebe26d)
-at `bc44a9fc22c437d64e72f3e68e956e9c5cebe26d`. Bittersweet uses a bounded
+at `bc44a9fc22c437d64e72f3e68e956e9c5cebe26d`. Güffy uses a bounded
 shared history with an independent cursor for each heap.
 
 The optional inactive-lane register analysis is adapted from SonicRaT's
 [LumeGX-RDNA1 translator](https://github.com/gabztoo/LumeGX-RDNA1/commit/6548792377643992ffc11137d0af73d24f44a40f)
 at `6548792377643992ffc11137d0af73d24f44a40f` (GPL-3.0-or-later).
-Bittersweet also excludes first-lane reads from the optimization.
+Güffy also excludes first-lane reads from the optimization.
 
 CPU scheduling and allocation changes follow
 [PengVIn AMD](https://github.com/bulletforce885-commits/pengvin-amd/commit/a430b208107df142c894eb79c8bb25100884753a)
 at `a430b208107df142c894eb79c8bb25100884753a` (GPL-3.0).
 The simulation wake policy follows `native_jobs/ready.rs`. The load pool
 guard follows `x3d_fixes.rs`, which credits mythical-larp and VIne-xmem.
-Bittersweet adapts the queue scratch and single-copy storage ideas from
+Güffy adapts the queue scratch and single-copy storage ideas from
 `d3d12x/sync.rs` and `dstorage/blocks.rs` to its own submission and cache lifetimes.
 
 The optional native mixer in `apps/victory/src/hooks/mixer.rs` adapts the
 AVX2/FMA kernels and numerical tests from
 [PengVIn AMD's mixer](https://github.com/bulletforce885-commits/pengvin-amd/blob/a430b208107df142c894eb79c8bb25100884753a/apps/pengvin/src/title/mixer.rs)
-(GPL-3.0, upstream attribution `628b3745`). Bittersweet uses its own
+(GPL-3.0, upstream attribution `628b3745`). Güffy uses its own
 loader, checks the build and function signatures, and keeps the original
 mixer as the default.
 
@@ -678,5 +678,5 @@ The experimental pedestrian scheduler in `apps/victory/src/hooks/crowd.rs`
 adapts the visibility history, rate lookup and group safeguards from
 [PengVIn](https://git.gtahub.st/Panzanella/PengVIn) (GPL-3.0),
 commits `66d550ab9c9046da07c5c4eb015ead6977c2c93d` and
-`ebcfd966d99fe83bb1b181a848c66d8d65de8f64`. Bittersweet leaves the
+`ebcfd966d99fe83bb1b181a848c66d8d65de8f64`. Güffy leaves the
 global simulation rate unchanged.

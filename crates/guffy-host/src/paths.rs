@@ -18,9 +18,9 @@ pub fn nonempty_str(env: impl Fn(&str) -> Option<String>, key: &str) -> Option<S
     env(key).filter(|v| !v.is_empty())
 }
 
-/// `$XDG_CACHE_HOME/bittersweet/<name>`, else `$HOME/.cache/bittersweet/<name>`.
+/// `$XDG_CACHE_HOME/guffy/<name>`, else `$HOME/.cache/guffy/<name>`.
 ///
-/// `Bittersweet_CACHE_DIR` (checked by the caller) wins over both; this
+/// `GUFFY_CACHE_DIR` (checked by the caller) wins over both; this
 /// function only resolves the default.
 pub fn default_cache_dir_from(
     name: &str,
@@ -29,8 +29,8 @@ pub fn default_cache_dir_from(
     let base = nonempty(&env, "XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| nonempty(&env, "HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .ok_or("cannot determine a cache directory; set BITTERSWEET_CACHE_DIR")?;
-    Ok(base.join("bittersweet").join(name))
+        .ok_or("cannot determine a cache directory; set GUFFY_CACHE_DIR")?;
+    Ok(base.join("guffy").join(name))
 }
 
 /// Data directory (saves, pipeline libraries), same empty-value rule.
@@ -41,36 +41,36 @@ pub fn default_data_dir_from(
     let base = nonempty(&env, "XDG_DATA_HOME")
         .map(PathBuf::from)
         .or_else(|| nonempty(&env, "HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .ok_or("cannot determine a data directory; set BITTERSWEET_DATA_DIR")?;
-    Ok(base.join("bittersweet").join(name))
+        .ok_or("cannot determine a data directory; set GUFFY_DATA_DIR")?;
+    Ok(base.join("guffy").join(name))
 }
 
 /// The real environment, with the documented override.
 pub fn cache_dir(name: &str) -> Result<PathBuf, &'static str> {
     let env = |k: &str| std::env::var_os(k);
-    if let Some(dir) = nonempty(env, "BITTERSWEET_CACHE_DIR") {
+    if let Some(dir) = nonempty(env, "GUFFY_CACHE_DIR") {
         return Ok(PathBuf::from(dir).join(name));
     }
     default_cache_dir_from(name, env)
 }
 
-/// The root of every bittersweet cache (the parent of `dxvk-state`,
+/// The root of every guffy cache (the parent of `dxvk-state`,
 /// `vkd3d`, `mesa`, ...).
 pub fn cache_root() -> Result<PathBuf, &'static str> {
     let env = |k: &str| std::env::var_os(k);
-    if let Some(dir) = nonempty(env, "BITTERSWEET_CACHE_DIR") {
+    if let Some(dir) = nonempty(env, "GUFFY_CACHE_DIR") {
         return Ok(PathBuf::from(dir));
     }
     let base = nonempty(env, "XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| nonempty(env, "HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .ok_or("cannot determine a cache directory; set BITTERSWEET_CACHE_DIR")?;
-    Ok(base.join("bittersweet"))
+        .ok_or("cannot determine a cache directory; set GUFFY_CACHE_DIR")?;
+    Ok(base.join("guffy"))
 }
 
 pub fn data_dir(name: &str) -> Result<PathBuf, &'static str> {
     let env = |k: &str| std::env::var_os(k);
-    if let Some(dir) = nonempty(env, "BITTERSWEET_DATA_DIR") {
+    if let Some(dir) = nonempty(env, "GUFFY_DATA_DIR") {
         return Ok(PathBuf::from(dir).join(name));
     }
     default_data_dir_from(name, env)
@@ -96,7 +96,7 @@ mod tests {
     fn empty_variables_are_not_directories() {
         let env = env_from(&[("XDG_CACHE_HOME", ""), ("HOME", "/tmp/bs-home")]);
         let dir = default_cache_dir_from("cache", env).unwrap();
-        assert_eq!(dir, PathBuf::from("/tmp/bs-home/.cache/bittersweet/cache"));
+        assert_eq!(dir, PathBuf::from("/tmp/bs-home/.cache/guffy/cache"));
 
         let env = env_from(&[("XDG_CACHE_HOME", ""), ("HOME", "")]);
         assert!(default_cache_dir_from("cache", env).is_err());
@@ -110,7 +110,7 @@ mod tests {
         ]);
         assert_eq!(
             default_cache_dir_from("vkd3d", env).unwrap(),
-            PathBuf::from("/tmp/xdg-cache/bittersweet/vkd3d")
+            PathBuf::from("/tmp/xdg-cache/guffy/vkd3d")
         );
     }
 
@@ -119,7 +119,7 @@ mod tests {
         let env = env_from(&[("XDG_DATA_HOME", "/tmp/xdg-data"), ("HOME", "/tmp/h")]);
         assert_eq!(
             default_data_dir_from("saves", env).unwrap(),
-            PathBuf::from("/tmp/xdg-data/bittersweet/saves")
+            PathBuf::from("/tmp/xdg-data/guffy/saves")
         );
     }
 }

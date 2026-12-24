@@ -8,9 +8,9 @@ here.
 
 This repository is a Linux/Proton compatibility fork of `victory`:
 
-- `crates/bittersweet-host` contains the dependency-free Linux host probe,
+- `crates/guffy-host` contains the dependency-free Linux host probe,
   planning policy and environment logic.
-- `apps/bittersweet` contains the host CLI.
+- `apps/guffy` contains the host CLI.
 - `crates/victory-*` and `apps/victory` contain the inherited Windows runtime.
 - `docs/` contains architecture, status and human-facing guidance.
 
@@ -53,7 +53,7 @@ Run the smallest relevant checks first:
 
 ```bash
 cargo test -p xtask
-cargo test -p bittersweet
+cargo test -p guffy
 cargo test --workspace
 ```
 

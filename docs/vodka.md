@@ -9,7 +9,7 @@ For hardware recommendations and gameplay results, see the
 
 | Source | Revision | Role |
 |---|---|---|
-| Dany0443/bittersweet | `4eca90004e60a2455bc8511f2b68dac7670fe49e` | Linux host, CLI contract, configuration and prefix |
+| 14vrm/guffy | `4eca90004e60a2455bc8511f2b68dac7670fe49e` | Linux host, CLI contract, configuration and prefix |
 | skuza-oss/vodka | `6a4f304a73eb96a7ba3504a956ec93f4d6527614` | 0.7.7 engine and build inputs |
 | cgz12345/vodka-legacy | `89e7e3bd9da594239dbc4f1847b14e68c8edd8ed` | vodka-dev overlay, NoMesh and Radeon fixes including `60cb75ed338b9c813d0e1154efd763af83b70464` |
 | GPUOpen-LibrariesAndSDKs/FidelityFX-SDK | `7539ae8b6568ad29ed78a753404351daf3b5cca7` | Pinned shader includes |
@@ -27,7 +27,7 @@ nerofrizzy/Whiskey reference was unavailable during review.
 ## Linux integration
 
 The host probes the GPU and writes the environment via setup.sh. Proton
-loads victory.exe. The Windows entry point loads Bittersweet configuration,
+loads victory.exe. The Windows entry point loads Güffy configuration,
 dispatches CLI commands and passes title execution to the Vodka CPU, memory,
 HLE and GPU crates. VKD3D-Proton owns Vulkan device exposure, synchronization
 and presentation. The runtime queries D3D12 options on that device.
@@ -95,7 +95,7 @@ Set `VICTORY_CROWD_OFFSCREEN=probe` to sample the scheduling decisions
 without changing updates. Use `1` for the experiment and unset the variable
 to restore the original scheduler. Neither mode changes shader cache identity.
 
-After the game distributes simulation work, Bittersweet can postpone a
+After the game distributes simulation work, Güffy can postpone a
 pending pedestrian update by one frame. The pedestrian must be more than
 50 meters from the player and outside all tracked views for nine consecutive
 frames. Entity and frame parity stagger the requests. Nearby people,
@@ -147,7 +147,7 @@ cache identity.
 ## Validation and benchmarking
 
 A Ryzen 5 5600, 16 GB RAM, RX 5700 8 GB, Arch kernel 7.3.8-arch1-1,
-Mesa RADV 26.3.2 and ext4 were used. Original Bittersweet exited during
+Mesa RADV 26.3.2 and ext4 were used. Original Güffy exited during
 world loading. GE-Proton11-12 with the new engine failed in compute PSO
 creation. spirv-val found invalid control flow in dumped shaders. GE11-19
 advanced through those pipelines with the same structured exit settings.
@@ -563,7 +563,7 @@ No speedup can be attributed to the change from these samples.
 
 The review covered [LowSpec v1.2.0](https://github.com/sazory28/vodka-nomesh-lowspec/tree/2d5d3ef3cffaa5dc53755e0056a90c2be2131a45)
 and the [original mesh change](https://github.com/sazory28/vodka-nomesh-lowspec/commit/595bddcf871a031eabcb18eff0236277ea45f32f).
-Bittersweet already had preparation binding reuse, a 32 MiB texture
+Güffy already had preparation binding reuse, a 32 MiB texture
 block policy for tight budgets and persistent decompression caching.
 The new code reuses scoped argument barriers across internal ring splits,
 narrows changed constant uploads in both compute and raster stages, and
@@ -1030,7 +1030,7 @@ was reviewed at `bd66bedcb0c35edd55cee7e90a3a0a9e207dce47`.
 Its 0.3.0 shader code selects compact mesh streams on GFX10.1 even
 though the README lists RDNA2 through RDNA4. Its native Vulkan path
 maps pixel reads back to mesh exports before assigning stream storage.
-Bittersweet keeps its D3D12 buffer layout and existing Proton launcher.
+Güffy keeps its D3D12 buffer layout and existing Proton launcher.
 
 With a runtime built from this revision, set
 `VICTORY_MESH_PIXEL_READS=1` after sourcing the environment to try
@@ -1081,7 +1081,7 @@ recorded zero pruned draws. The executable lacked the pixel read filter.
 Keep both options off by default pending a same-scene gameplay comparison
 with a runtime that includes the filter.
 
-Other PengVIn techniques need separate measurements. Bittersweet
+Other PengVIn techniques need separate measurements. Güffy
 already has changed-only mesh constants. Its streaming allocator
 would need new demand counters before trying PengVIn's reserve growth
 policy. PengVIn's Vulkan command buffer allocation and Mesa patch
@@ -1468,7 +1468,7 @@ Keep the existing cache directory between runs.
 Based on [cgz12345/vodka-legacy v0.8.10](https://github.com/cgz12345/vodka-legacy/releases/tag/v0.8.10)
 at `1302003b44fac401577b1c48031dca028a91a6cf`. The development tip
 `3d6289895650a88d9d88827d4c1ee025b8b8a058` at review time added
-documentation. Bittersweet uses its own setup and launch workflow.
+documentation. Güffy uses its own setup and launch workflow.
 
 Setup enables these switches on RDNA1 with NoMesh. For an existing
 environment, set each variable after loading the environment and before
@@ -1573,7 +1573,7 @@ geometry completeness or sustained performance while driving.
 
 ### Texture recovery on cards with limited VRAM
 
-Bittersweet uses the recovery timing from
+Güffy uses the recovery timing from
 [Vodka PR #3040](https://github.com/skuza-oss/vodka/pull/3040) and the
 [LowSpec 1.4.0 integration](https://github.com/sazory28/vodka-nomesh-lowspec/commit/f36ee5c9100918a3d016486db09252be87bb2627).
 After 150 eligible frames the runtime can restore one level of texture

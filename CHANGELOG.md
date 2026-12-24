@@ -1,9 +1,9 @@
-# Bittersweet changelog
+# Güffy changelog
 
 ## Vodka integration · 18 December 2026
 
 - Integrated the Vodka 0.7.7 runtime and Legacy rendering changes behind
-  Bittersweet's existing Linux setup and Proton launch workflow.
+  Güffy's existing Linux setup and Proton launch workflow.
 - Added automatic mesh shader and barycentric fallback selection. The
   RDNA1 profile uses a 64×36 lighting grid with asynchronous compute off.
 - Precompiled ambient lighting shaders for Wine and adjusted streaming

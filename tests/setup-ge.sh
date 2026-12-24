@@ -7,15 +7,15 @@ cp "$(dirname "$0")/../setup.sh" "$root/"
 cd "$root"
 mkdir -p bin target/release
 # Keep the GE download fixture independent of the machine's installed GPU.
-cat >target/release/bittersweet <<'SH'
+cat >target/release/guffy <<'SH'
 #!/usr/bin/env bash
-if [[ $1 == plan ]]; then : > "$3/bittersweet.env"; fi
+if [[ $1 == plan ]]; then : > "$3/guffy.env"; fi
 SH
-chmod +x target/release/bittersweet
-export PATH="$root/bin:$PATH" BITTERSWEET_RUNTIME="$root/runtime" XDG_CACHE_HOME="$root/cache"
+chmod +x target/release/guffy
+export PATH="$root/bin:$PATH" GUFFY_RUNTIME="$root/runtime" XDG_CACHE_HOME="$root/cache"
 cat >bin/gh <<'SH'
 #!/usr/bin/env bash
-cat "$BITTERSWEET_RUNTIME.json"
+cat "$GUFFY_RUNTIME.json"
 SH
 chmod +x bin/gh
 for stem in GE-Proton11-12 GE-Proton11-19-x86_64; do

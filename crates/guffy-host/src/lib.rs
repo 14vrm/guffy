@@ -1,4 +1,4 @@
-//! Linux/Proton host policy for bittersweet.
+//! Linux/Proton host policy for guffy.
 //!
 //! This crate is deliberately dependency-free (std only) so it can be
 //! built and unit-tested on a Linux host without the Windows runtime. It
@@ -31,7 +31,7 @@ use probe::HostReport;
 pub fn doctor(report: &HostReport, cache_root: &std::path::Path) -> (String, bool) {
     let plan = plan::build(report, cache_root, true);
     let mut out = String::new();
-    out.push_str("bittersweet host check\n");
+    out.push_str("guffy host check\n");
     out.push_str("-----------------------\n");
     out.push_str(&format!("GPU:     {}\n", plan::capability_line(report)));
     if let Some(name) = &report.gpu_name {

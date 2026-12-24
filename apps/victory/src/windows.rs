@@ -76,7 +76,7 @@ static BUILD_ID: &str = concat!("VODKA-BUILD-ID:", env!("VODKA_BUILD_ID"), ";");
 #[command(
     name = "victory",
     version,
-    about = "Bittersweet with Vodka for Windows and Linux via Proton"
+    about = "Güffy with Vodka for Windows and Linux via Proton"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -537,7 +537,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_preparation_accepts_bittersweet_arguments() {
+    fn cache_preparation_accepts_guffy_arguments() {
         let cli = Cli::try_parse_from([
             "victory",
             "translate",

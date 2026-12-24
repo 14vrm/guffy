@@ -5,11 +5,11 @@
 //! behaviour is reimplemented here against a plain string, because the host
 //! layer deliberately has no `tracing-subscriber` dependency.
 
-/// Resolve the filter string: `BITTERSWEET_LOG`, then `RUST_LOG`, then the
+/// Resolve the filter string: `GUFFY_LOG`, then `RUST_LOG`, then the
 /// built-in default. Empty values are skipped, not treated as a filter.
 pub fn resolve_filter(default_level: &str, env: impl Fn(&str) -> Option<String>) -> String {
     let get = |k: &str| super::paths::nonempty_str(&env, k).filter(|v| !v.trim().is_empty());
-    get("BITTERSWEET_LOG")
+    get("GUFFY_LOG")
         .or_else(|| get("RUST_LOG"))
         .unwrap_or_else(|| default_level.to_owned())
 }
@@ -30,19 +30,19 @@ mod tests {
     // Ported test from VIctory PR #2578.
     #[test]
     fn empty_values_fall_through_to_the_next_source() {
-        let env = env_from(&[("BITTERSWEET_LOG", ""), ("RUST_LOG", "warn")]);
+        let env = env_from(&[("GUFFY_LOG", ""), ("RUST_LOG", "warn")]);
         assert_eq!(resolve_filter("info", env), "warn");
 
-        let env = env_from(&[("BITTERSWEET_LOG", ""), ("RUST_LOG", "")]);
+        let env = env_from(&[("GUFFY_LOG", ""), ("RUST_LOG", "")]);
         assert_eq!(resolve_filter("info", env), "info");
 
-        let env = env_from(&[("BITTERSWEET_LOG", "  "), ("RUST_LOG", "debug")]);
+        let env = env_from(&[("GUFFY_LOG", "  "), ("RUST_LOG", "debug")]);
         assert_eq!(resolve_filter("info", env), "debug");
     }
 
     #[test]
     fn an_explicit_filter_wins() {
-        let env = env_from(&[("BITTERSWEET_LOG", "bittersweet_host=trace")]);
-        assert_eq!(resolve_filter("info", env), "bittersweet_host=trace");
+        let env = env_from(&[("GUFFY_LOG", "guffy_host=trace")]);
+        assert_eq!(resolve_filter("info", env), "guffy_host=trace");
     }
 }

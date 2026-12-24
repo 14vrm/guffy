@@ -1,8 +1,8 @@
-# Bittersweet
+# Güffy
 
-Bittersweet is an experimental Linux compatibility layer for Xbox Series X|S
+Güffy is an experimental Linux compatibility layer for Xbox Series X|S
 software. Its Vodka-based runtime translates console graphics to Direct3D 12.
-Proton and VKD3D-Proton run that workload on Vulkan. Bittersweet handles
+Proton and VKD3D-Proton run that workload on Vulkan. Güffy handles
 hardware detection, setup and configuration.
 
 **What works today?** On a Radeon RX 5700, testing reached the end of the
@@ -32,14 +32,14 @@ for the remaining steps. Rustup reads the toolchain and target from
 [rust-toolchain.toml](rust-toolchain.toml).
 
 ```bash
-git clone https://github.com/Dany0443/bittersweet.git
-cd bittersweet
+git clone https://github.com/14vrm/guffy.git
+cd guffy
 cargo install --locked cargo-xwin
 cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p victory -j2
 ```
 
 The executable is named `victory.exe`. A native Linux build of the
-`bittersweet` command provides host diagnostics only.
+`guffy` command provides host diagnostics only.
 
 ## 2. Set up Proton once
 
@@ -55,7 +55,7 @@ and initializes a Wine prefix outside the repository. The prefix holds
 the Windows environment, including the default save directory.
 
 ```bash
-./setup.sh --proton auto --prefix "$HOME/.local/share/bittersweet/prefix" \
+./setup.sh --proton auto --prefix "$HOME/.local/share/guffy/prefix" \
   --init-prefix --no-sysctl
 ```
 
@@ -72,7 +72,7 @@ Run this block in each new shell from the repository root. Replace
 Wine maps Linux `/games/Title` to `Z:\games\Title`.
 
 ```bash
-source .runtime/bittersweet.env
+source .runtime/guffy.env
 source .runtime/prefix.env
 export VICTORY_GAME_DIR='Z:\games\Title'
 export SteamAppId=0 STEAM_COMPAT_APP_ID=0
@@ -134,6 +134,6 @@ translation. They do not build the Windows executable or verify rendering under 
 - [Investigate long gameplay pauses on Linux](docs/vodka.md#investigating-long-gameplay-pauses-on-linux) with `tasks/stall_watch.py`
 - [Changelog](CHANGELOG.md), [credits](CREDITS.md) and [asset policy](docs/asset-policy.md)
 
-Bittersweet is an independent project distributed under
+Güffy is an independent project distributed under
 [GPL-3.0-or-later](LICENSE). It is unaffiliated with the platform holder or
 publisher. No game files or console SDKs are included.

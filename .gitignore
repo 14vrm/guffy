@@ -77,7 +77,7 @@
 Thumbs.db
 .DS_Store
 
-# bittersweet generated runtime (Proton, prefix, caches)
+# guffy generated runtime (Proton, prefix, caches)
 .runtime/
 
 # Python bytecode

@@ -1,4 +1,4 @@
-# Running Bittersweet on Linux
+# Running Güffy on Linux
 
 Start with the [build and launch instructions](../README.md). Run the
 commands below in Bash from the repository root. They assume setup has
@@ -27,7 +27,7 @@ including Meson, Ninja, Python and the Mesa build dependencies first.
 ```
 
 Run the regular [setup command](../README.md#2-set-up-proton-once) from
-Bittersweet. Setup looks in
+Güffy. Setup looks in
 `$XDG_DATA_HOME/PengVIn/deps/mesa-inst/share/vulkan/icd.d/` (default
 `~/.local/share/PengVIn/deps/mesa-inst/share/vulkan/icd.d/`). To import
 another installation or replace an existing copy, pass
@@ -43,20 +43,20 @@ Replace the example manifest path with your installed file.
 ```bash
 (
   set -e
-  cargo build --locked --release -p bittersweet
-  root="${BITTERSWEET_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/bittersweet}/pengvin-radv"
+  cargo build --locked --release -p guffy
+  root="${GUFFY_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/guffy}/pengvin-radv"
   python3 tasks/install_radv.py /path/to/radeon_icd.x86_64.json "$root"
   mkdir -p "$root"/{mesa,vkd3d,dxvk-log,dxvk-state,victory}
-  target/release/bittersweet plan --write .runtime
-  source .runtime/bittersweet.env
+  target/release/guffy plan --write .runtime
+  source .runtime/guffy.env
   echo "$VK_DRIVER_FILES"
 )
 ```
 
-Back up any manual edits to `bittersweet.env` before regenerating it.
+Back up any manual edits to `guffy.env` before regenerating it.
 Start a fresh shell for the regular launch commands. Avoid overriding the
 driver or cache paths in old benchmark scripts. The first launch uses
-fresh caches. Deleting the entire Bittersweet cache also removes the
+fresh caches. Deleting the entire Güffy cache also removes the
 local driver copy. Reimport the manifest before launching again.
 The PengVIn runtime, save profile and source checkout are unnecessary
 after import. Keep Mesa's system library dependencies installed.
@@ -64,13 +64,13 @@ after import. Keep Mesa's system library dependencies installed.
 ## Check your configuration
 
 ```bash
-source .runtime/bittersweet.env
+source .runtime/guffy.env
 source .runtime/prefix.env
 export SteamAppId=0 STEAM_COMPAT_APP_ID=0
 export VICTORY_GAME_DIR='Z:\games\Title'
 runtime="$PWD/target/x86_64-pc-windows-msvc/release/victory.exe"
 
-cargo run --locked -p bittersweet -- doctor
+cargo run --locked -p guffy -- doctor
 "$PROTONPATH/proton" runinprefix "$runtime" config
 ```
 
@@ -153,7 +153,7 @@ that version. Use the same prefix as before.
 ```bash
 git pull --ff-only
 cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p victory -j2
-./setup.sh --proton auto --prefix "$HOME/.local/share/bittersweet/prefix" --no-sysctl
+./setup.sh --proton auto --prefix "$HOME/.local/share/guffy/prefix" --no-sysctl
 ```
 
 Repeat the [launch step](../README.md#3-launch) in a fresh shell. Setup
@@ -231,7 +231,7 @@ prebuilt executables may lack the menu entry.
 
 For a runtime log, set `VICTORY_LOG_FILE` to an absolute writable Wine
 filename outside the checkout. For Proton logging set `PROTON_LOG=1`
-and check `$PROTON_LOG_DIR`. When [reporting a problem](https://github.com/Dany0443/bittersweet/issues),
+and check `$PROTON_LOG_DIR`. When [reporting a problem](https://github.com/14vrm/guffy/issues),
 include the output of `git rev-parse --short HEAD`, hardware, driver and
 Proton versions, reproduction steps and relevant redacted log lines.
 Keep game files, saves, caches and shader dumps private.

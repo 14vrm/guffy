@@ -1,6 +1,6 @@
 [package]
-name = "bittersweet"
-description = "Linux/Proton host checker and tuning planner for the bittersweet runtime."
+name = "guffy"
+description = "Linux/Proton host checker and tuning planner for the guffy runtime."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,11 +8,11 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "bittersweet"
+name = "guffy"
 path = "src/main.rs"
 
 [dependencies]
-bittersweet-host = { path = "../../crates/bittersweet-host" }
+guffy-host = { path = "../../crates/guffy-host" }
 
 [lints]
 workspace = true

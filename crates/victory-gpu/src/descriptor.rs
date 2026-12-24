@@ -2734,7 +2734,7 @@ mod placed_view_tests {
             }
         };
         let mut out = [[0; 4]; 64];
-        for len in [1usize, 2, 3, 4, 5, 64] {
+        for len in [1usize, 2, 3, 4, 5, 31, 32, 33, 63, 64] {
             let target = (len - 1).min(43);
             store(target, 0);
             let overlap = Barrier::new(2);

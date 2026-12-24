@@ -2105,3 +2105,28 @@ A separate adaptive dispatch run reached 25.87 FPS and a 16.13 FPS
 showed no consistent gameplay improvement. One launch of that experiment
 failed during loading with an access violation. The cause is unresolved.
 The descriptor loop was removed before both synchronization runs above.
+
+### Isolating Wine page reservation on Navi 10
+
+Two more warm launches used the same executable and GPU readback
+barriers as the synchronization trials above. Only
+`VICTORY_WINE_RESERVED_PAGES=0` changed. Each row covers a 48-second
+street interval after 16 seconds of settling. Both launches used
+copies of the same save. The last column measures the submission
+wait recorded on the slowest frame.
+
+| Wine reservation | FPS | 1% low FPS | P99 ms | Frames over 100 ms | Worst ms | Wait on worst ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| On | 25.89 | 13.88 | 63.21 | 1 | 113.48 | 80.60 |
+| On | 26.07 | 11.75 | 61.66 | 3 | 171.64 | 139.41 |
+| Off | 25.75 | 14.12 | 65.17 | 0 | 90.17 | 0.00 |
+| Off | 26.34 | 15.57 | 58.30 | 0 | 77.17 | 2.67 |
+
+There were no pipeline waits. The off runs averaged 5,883 and 5,842
+mesh items per frame versus 6,023 and 5,977 with reservation enabled.
+Traffic changed between launches. These short, sequential trials cannot
+establish that mapping caused the hitches. Keep the Wine remapping
+safeguard while investigating the longer waits. On both off runs the
+street captures showed the character, road, vehicles and foliage. Both
+logged a suspend timeout on exit without a recorded game exception or
+kernel GPU reset.

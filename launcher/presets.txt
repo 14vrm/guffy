@@ -1,54 +1,54 @@
-directional_shadow_quality medium medium medium low
-global_illumination_quality medium medium medium high
-lighting_quality medium medium medium medium
-local_shadow_quality low high high low
-mirror_quality high high high high
-particle_quality medium medium medium medium
-reflection_quality low low low low
-subsurface_scatter_quality medium medium medium medium
-tessellation low high high high
-texture_quality medium high high high
-alpha_transmission high high high high
-damage_models_enabled on on on on
-decal_quality high high high high
-decoration_resolution_shift 1 0 0 0
-deepsurface_quality high high high high
-directional_screen_space_shadow_quality 0 0 0 0
-fur_display_quality medium medium medium medium
-grass_lod 0.8 1 1 1
-hair_gpu_memory_budget low high high high
-hair_simulation_quality low high high high
-lod_scale 1 1 1 1
-max_tex_upgrades_per_frame 5 5 5 5
-texture_streaming_quality low medium medium medium
-motion_blur on on on on
-motion_blur_limit 16 16 16 16
-motion_blur_scale 1 1 1 1.5
-pom_quality medium medium medium medium
-shadow_alpha_shadow_quality low medium medium high
-shadow_alpha_tinted_shadows off on on on
-shadow_grass_shadows low medium medium medium
-shadow_long_shadows off off off off
-shadow_particle_shadows on on on on
-shadow_soft_shadows high high high high
-ssro_sample_count 2 2 2 2
-tree_quality low medium medium medium
-tree_tessellation_enabled off off off off
-imposter_quality low medium medium medium
-vehicle_lod_bias 0 0 0 0
-vehicle_max_texture_quality medium ultra ultra ultra
-vehicle_hd_count 0 2 2 2
-volumetrics_lighting_quality low medium medium medium
-volumetrics_raymarch_resolution_unclamped off off off off
-water_lighting_quality high high high high
-water_reflection_res_x 512 512 512 512
-water_reflection_res_y 256 256 256 256
-water_reflection_ssr on on on on
-water_simulation_quality medium high high high
-water_surface_wave_sim_quality medium high high high
-water_tessellation_quality low low low low
-weapon_max_texture_quality low medium medium medium
-world_height_shadow_quality 0 0 0 0
-vrs_enabled off off off off
-timecycle_quality low medium medium medium
-manual_mip_bias -1.5 0 0 0
+directional_shadow_quality medium medium medium low low ultra
+global_illumination_quality medium medium medium high low ultra
+lighting_quality medium medium medium medium low ultra
+local_shadow_quality low high high low low ultra
+mirror_quality high high high high low ultra
+particle_quality medium medium medium medium low ultra
+reflection_quality low low low low low ultra
+subsurface_scatter_quality medium medium medium medium low ultra
+tessellation low high high high low ultra
+texture_quality medium high high high low ultra
+alpha_transmission high high high high low ultra
+damage_models_enabled on on on on on on
+decal_quality high high high high low ultra
+decoration_resolution_shift 1 0 0 0 1 0
+deepsurface_quality high high high high low ultra
+directional_screen_space_shadow_quality 0 0 0 0 0 3
+fur_display_quality medium medium medium medium low ultra
+grass_lod 0.8 1 1 1 0.5 2
+hair_gpu_memory_budget low high high high low ultra
+hair_simulation_quality low high high high low ultra
+lod_scale 1 1 1 1 0.75 2
+max_tex_upgrades_per_frame 5 5 5 5 5 5
+texture_streaming_quality low medium medium medium low ultra
+motion_blur on on on on off on
+motion_blur_limit 16 16 16 16 16 16
+motion_blur_scale 1 1 1 1.5 1 1
+pom_quality medium medium medium medium low ultra
+shadow_alpha_shadow_quality low medium medium high low ultra
+shadow_alpha_tinted_shadows off on on on off on
+shadow_grass_shadows low medium medium medium low ultra
+shadow_long_shadows off off off off off on
+shadow_particle_shadows on on on on off on
+shadow_soft_shadows high high high high low ultra
+ssro_sample_count 2 2 2 2 1 8
+tree_quality low medium medium medium low ultra
+tree_tessellation_enabled off off off off off on
+imposter_quality low medium medium medium low ultra
+vehicle_lod_bias 0 0 0 0 0 0
+vehicle_max_texture_quality medium ultra ultra ultra low ultra
+vehicle_hd_count 0 2 2 2 0 8
+volumetrics_lighting_quality low medium medium medium low ultra
+volumetrics_raymarch_resolution_unclamped off off off off off on
+water_lighting_quality high high high high low ultra
+water_reflection_res_x 512 512 512 512 256 2048
+water_reflection_res_y 256 256 256 256 128 1024
+water_reflection_ssr on on on on on on
+water_simulation_quality medium high high high low ultra
+water_surface_wave_sim_quality medium high high high low ultra
+water_tessellation_quality low low low low low ultra
+weapon_max_texture_quality low medium medium medium low ultra
+world_height_shadow_quality 0 0 0 0 0 3
+vrs_enabled off off off off off off
+timecycle_quality low medium medium medium low ultra
+manual_mip_bias -1.5 0 0 0 0 0

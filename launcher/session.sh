@@ -4,9 +4,9 @@ set -eo pipefail
 umask 077
 if [[ -v GUFFY_LD_PATH ]];then export LD_LIBRARY_PATH="$GUFFY_LD_PATH";fi
 app=$(cd "$(dirname "$0")/.." && pwd)
-op=$1 root=$2 game=$3 saves=$4 proton=$5 icd=$6 resolution=$7 cap=$8 scaler=$9
+op=$1 root=$2 game=$3 saves=$4 proton=$5 icd=$6 resolution=$7
 shift 9
-window=$1 vsync=$2 console=${3:-series-s} graphics=${4:-}
+vsync=$2 console=${3:-series-s}
 fail(){ echo "$*" >&2; exit 1; }
 [[ $console == series-s || $console == series-x ]] || fail "Invalid console profile."
 for path in "$root" "$game" "$saves" "$proton" "$icd"; do
@@ -89,12 +89,7 @@ play)
   verify
   cd "$root"
   export VICTORY_GAME_DIR="Z:${game//\//\\}" SteamAppId=0 STEAM_COMPAT_APP_ID=0
-  export GUFFY_GRAPHICS="$graphics"
-  if [[ $scaler == 3 ]]; then scaler=4; fi # legacy launcher XeSS index
   export VICTORY_RESOLUTION="$resolution"
-  [[ $cap == Default ]] || export VICTORY_FRAME_RATE=$cap
-  [[ $scaler == Default ]] || export VICTORY_UPSCALER=$scaler
-  [[ $window == Default ]] || export VICTORY_DISPLAY_MODE=$window
   [[ $vsync == Default ]] || export VICTORY_VSYNC=$vsync
   if [[ -n $saves ]];then export VICTORY_DATA_DIR="Z:$saves";fi
   if [[ -f $app/launcher/font.ttf ]];then export GUFFY_OVERLAY_FONT="Z:$app/launcher/font.ttf";fi

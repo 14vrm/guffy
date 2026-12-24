@@ -49,22 +49,23 @@ with the runtime included skips that build.
 Under **Graphics**, choose the **console profile** that the game sees.
 Series S remains the default. Series X may require more memory.
 Separately, the optional **graphics preset** sets 54 shared quality values.
-Series S, Series X, PS5 style and PS5 Pro style use the matching columns of
-[the preset table](launcher/presets.txt). The two middle columns currently
-match on the supported fields. These are partial quality profiles. They
-leave hardware ray tracing, display resolution and upscaling alone.
+**Series S**, **Series X**, **PS5**, **PS5 Pro**, **Low-end** and **Max quality**
+follow the columns of [the preset table](launcher/presets.txt). Series X
+and PS5 match on these fields. PS5 presets only adjust image quality.
+Low-end and Max quality are experimental Güffy profiles. Max quality can
+exceed 8 GB of VRAM. Presets preserve ray tracing controls, resolution,
+frame generation and upscaling.
 
-In **Advanced**, search by name, tap a value to override it, or select the
-first item to inherit the preset or F10 value again. Hold a label for help.
-**Overrides only** shows your custom choices. **Clear overrides** keeps the
-preset. **Reset graphics** returns to Series S and F10 settings. Changes
-take effect after saving and launching. Experimental fields may have no
-effect on your hardware. Keep the console and preset matched for initial tests.
+**Advanced** lets you search by name. Hold a label for help. **Overrides only**
+shows non-default values. Choose **Game default** to clear one value.
+**Clear overrides** resets the Advanced page. Review before saving.
 
-The launcher stores choices in `launcher.conf`. It passes validated values
-via `GUFFY_GRAPHICS` without rewriting the game's settings file. Explicit
-runtime environment variables still take priority. F10 changes to overridden
-fields can be saved but the launcher reapplies its choices at the next start.
+The launcher reads the title's `settings.ini` when you open settings. Save
+changes to update individual fields in the same file as F10. Selecting a
+preset fills in its values once. Later in-game changes persist and can
+turn the preset into **Custom**. Explicit environment variables still take
+priority. Resolution, V-sync and console selection remain launch options.
+The save data folder determines which settings file you see.
 
 ### In-game controls
 

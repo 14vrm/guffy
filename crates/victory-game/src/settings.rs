@@ -354,6 +354,33 @@ impl Setting {
             || (self.target == Target::UpscalerScale && value.eq_ignore_ascii_case("auto"))
     }
 
+    /// A recognized INI value, with an inner None for the game default.
+    pub fn parse_choice(&self, value: &str) -> Option<Option<usize>> {
+        if self.is_default_value(value) {
+            return Some(None);
+        }
+        if let Some(i) = self
+            .choices
+            .iter()
+            .position(|c| c.text.eq_ignore_ascii_case(value))
+        {
+            return Some(Some(i));
+        }
+        let mut n = value.parse::<f64>().ok()?;
+        if matches!(self.target, Target::Upscaler | Target::FrameGenerator) {
+            if n == 3.0 {
+                return None;
+            }
+            if self.target == Target::Upscaler && n == 4.0 {
+                n = 3.0;
+            }
+        }
+        self.choices
+            .iter()
+            .position(|c| (c.value - n).abs() < 1e-4)
+            .map(Some)
+    }
+
     /// Display and upscaler controls already have dedicated launcher fields.
     pub fn launcher_advanced(&self) -> bool {
         !matches!(

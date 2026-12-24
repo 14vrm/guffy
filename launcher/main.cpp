@@ -11,6 +11,7 @@
 #include <iostream>
 #include <map>
 #include <png.h>
+#include <sstream>
 #include <string>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -25,24 +26,51 @@ struct Option {
   string key, label, about;
   bool experimental;
   std::vector<string> choices;
-  std::array<string, 4> preset;
+  std::array<string, 6> preset;
 };
 #include "catalog.h"
-static const std::array<string, 4> profiles = {"series-s", "series-x", "ps5",
-                                               "ps5-pro"};
-static string base(const Config &c, const Option &o) {
-  auto i = std::find(profiles.begin(), profiles.end(), c[11]);
-  return i == profiles.end() ? "" : o.preset[i - profiles.begin()];
-}
-static string graphics(const Config &c, const Overrides &values, bool resolve) {
-  string out;
-  for (auto &o : catalog) {
-    auto v =
-        values.count(o.key) ? values.at(o.key) : (resolve ? base(c, o) : "");
-    if (!v.empty())
-      out += o.key + "=" + v + "\n";
+static const std::array<string, 6> profiles = {
+    "Series S", "Series X", "PS5", "PS5 Pro", "Low-end", "Max quality"};
+extern "C" char *guffy_settings(const char *, const char *);
+extern "C" void guffy_free(char *);
+static fs::path settingsPath(const Config &c) {
+  if (c[1].empty())
+    return {};
+  std::ifstream xml(fs::path(c[1]) / "MicrosoftGame.Config");
+  string line;
+  while (std::getline(xml, line)) {
+    auto at = line.find("<TitleId>");
+    if (at == string::npos)
+      continue;
+    at += 9;
+    auto id = line.substr(at, line.find("</TitleId>", at) - at);
+    if (id.size() != 8 ||
+        id.find_first_not_of("0123456789abcdefABCDEF") != string::npos)
+      break;
+    for (auto &ch : id)
+      ch = std::toupper(static_cast<unsigned char>(ch));
+    fs::path root = c[2].empty()
+                        ? fs::path(c[0]) / "prefix/pfx/drive_c/users/steamuser/"
+                                           "AppData/Local/victory/data"
+                        : fs::path(c[2]);
+    return root / id / "settings.ini";
   }
-  return out;
+  return {};
+}
+static string value(const Overrides &values, const string &key) {
+  auto i = values.find(key);
+  return i == values.end() ? "default" : i->second;
+}
+static bool matches(const Overrides &values, size_t n) {
+  for (auto &o : catalog)
+    if (!o.preset[n].empty() && value(values, o.key) != o.preset[n])
+      return false;
+  return true;
+}
+static void applyProfile(Overrides &values, size_t n) {
+  for (auto &o : catalog)
+    if (!o.preset[n].empty())
+      values[o.key] = o.preset[n];
 }
 static const auto black = IM_COL32(24, 23, 24, 255),
                   white = IM_COL32(251, 250, 251, 255),
@@ -117,19 +145,6 @@ struct App {
         cfg[i] = "";
     if (cfg[10] != "series-x")
       cfg[10] = "series-s";
-    if (cfg[7] == "3")
-      cfg[7] = "4";
-    string line;
-    while (std::getline(in, line)) {
-      auto eq = line.find('=');
-      if (eq == string::npos)
-        continue;
-      auto key = line.substr(0, eq), value = line.substr(eq + 1);
-      for (auto &o : catalog)
-        if (key == o.key && std::find(o.choices.begin(), o.choices.end(),
-                                      value) != o.choices.end())
-          saved[key] = value;
-    }
     if (cfg[1].empty() && getenv("VICTORY_GAME_DIR")) {
       string game = getenv("VICTORY_GAME_DIR");
       if (game.rfind("Z:", 0) == 0)
@@ -146,15 +161,98 @@ struct App {
     if (!cfg[1].empty())
       run("check");
   }
+  fs::path shared;
+  bool readable = false;
+  static constexpr const char *quick[] = {"frame_rate", "upscaler",
+                                          "display_mode"};
+  void loadShared() {
+    shared = settingsPath(edit);
+    saved.clear();
+    draft.clear();
+    for (int i = 0; i < 3; i++)
+      original[i] = edit[6 + i] = "default";
+    readable = false;
+    if (!shared.empty()) {
+      char *data = guffy_settings(shared.c_str(), "");
+      if (!data) {
+        message = "Cannot read settings.ini. Check file permissions.";
+        return;
+      }
+      readable = true;
+      std::istringstream input(data);
+      guffy_free(data);
+      string line;
+      while (std::getline(input, line)) {
+        auto eq = line.find('=');
+        auto key = line.substr(0, eq), v = line.substr(eq + 1);
+        if (v == "default")
+          saved.erase(key);
+        else
+          saved[key] = v;
+      }
+    }
+    for (int i = 0; i < 3; i++) {
+      original[i] = edit[i + 6] = value(saved, quick[i]);
+      saved.erase(quick[i]);
+    }
+    for (auto it = saved.begin(); it != saved.end();) {
+      if (std::none_of(catalog.begin(), catalog.end(),
+                       [&](auto &o) { return o.key == it->first; }))
+        it = saved.erase(it);
+      else
+        ++it;
+    }
+    draft = saved;
+    refreshProfile();
+  }
+  void refreshProfile() {
+    for (size_t i = 0; i < profiles.size(); i++)
+      if (edit[11] == profiles[i] && matches(draft, i))
+        return;
+    edit[11] = draft.empty() ? "Game default" : "Custom";
+    for (size_t i = 0; i < profiles.size(); i++)
+      if (matches(draft, i)) {
+        edit[11] = profiles[i];
+        break;
+      }
+  }
+  bool saveShared() {
+    if (settingsPath(edit) != shared) {
+      loadShared();
+      message =
+          "Data folder changed. Review its graphics settings and save again.";
+      return false;
+    }
+    string delta;
+    for (auto &o : catalog)
+      if (value(saved, o.key) != value(draft, o.key))
+        delta += o.key + "=" + value(draft, o.key) + "\n";
+    for (int i = 0; i < 3; i++)
+      if (edit[6 + i] != original[i])
+        delta += string(quick[i]) + "=" + edit[i + 6] + "\n";
+    if (delta.empty())
+      return true;
+    char *result =
+        readable ? guffy_settings(shared.c_str(), delta.c_str()) : nullptr;
+    if (!result) {
+      message =
+          "Cannot save settings.ini. Check the game folder and write access.";
+      return false;
+    }
+    guffy_free(result);
+    return true;
+  }
+  std::array<string, 3> original;
   void open(int tab) {
     edit = cfg;
-    draft = saved;
+
     search.clear();
     customOnly = false;
     offset = 0;
     settings = true;
     page = tab;
     message.clear();
+    loadShared();
   }
   void save() {
     for (int i = 0; i < 5; i++)
@@ -196,8 +294,12 @@ struct App {
     }
     string data;
     for (int i = 1; i < 12; i++)
-      data += edit[i] + "\n";
-    data += graphics(edit, draft, false);
+      data += (i >= 6 && i <= 8 ? string("Shared") : edit[i]) + "\n";
+    if (settingsPath(edit) != shared && draft == saved &&
+        std::equal(original.begin(), original.end(), edit.begin() + 6))
+      loadShared();
+    if (!saveShared())
+      return;
     try {
       store(fs::path(edit[0]) / "launcher.conf", data);
       store(location, edit[0] + "\n");
@@ -224,8 +326,7 @@ struct App {
                                       job.c_str()};
     for (int i = 0; i <= 10; i++)
       args.push_back(cfg[i].c_str());
-    auto values = graphics(cfg, saved, true);
-    args.push_back(values.c_str());
+
     args.push_back(nullptr);
     pid = fork();
     if (pid == 0) {
@@ -336,9 +437,7 @@ struct App {
     for (int n = offset; n < int(rows.size()) && n < offset + count; n++) {
       const auto &o = *rows[n];
       float y = 149 + 63 * (n - offset);
-      auto inherited = base(edit, o);
-      string hint =
-          inherited.empty() ? "Use F10 settings" : "Preset  /  " + inherited;
+      string hint = "Game default";
       auto it = draft.find(o.key);
       bool changed = it != draft.end();
       label(320, y + 3, 22, o.label, changed ? gold : white, 452);
@@ -404,6 +503,8 @@ struct App {
                  page == i ? white : muted)) {
         page = i;
         message.clear();
+        if ((i == 1 || i == 2 || i == 4) && settingsPath(edit) != shared)
+          loadShared();
       }
       i++;
     }
@@ -433,11 +534,11 @@ struct App {
               {"3440x1440", "3440 × 1440"},
               {"3840x2400", "3840 × 2400"}});
       choice(8, 194, "Window mode",
-             {{"Default", "Game default"},
+             {{"default", "Game default"},
               {"borderless", "Borderless"},
               {"windowed", "Windowed"}});
       choice(6, 282, "Frame rate limit",
-             {{"Default", "Game default"},
+             {{"default", "Game default"},
               {"20", "20 fps"},
               {"30", "30 fps"},
               {"40", "40 fps"},
@@ -447,31 +548,39 @@ struct App {
     } else if (page == 2) {
       choice(10, 106, "Console profile",
              {{"series-s", "Xbox Series S"}, {"series-x", "Xbox Series X"}});
-      choice(11, 183, "Graphics preset",
-             {{"Default", "Use F10 settings"},
-              {"series-s", "Series S"},
-              {"series-x", "Series X"},
-              {"ps5", "PS5 style"},
-              {"ps5-pro", "PS5 Pro style"}});
+      refreshProfile();
+      label(320, 193, 22, "Graphics preset", white);
+      SetCursorPos(xy(770, 183));
+      SetNextItemWidth(378 * k);
+      if (BeginCombo("##preset", edit[11].c_str())) {
+        for (size_t i = 0; i < profiles.size(); i++)
+          if (Selectable(profiles[i].c_str(), edit[11] == profiles[i], 0,
+                         xy(0, 42))) {
+            applyProfile(draft, i);
+            edit[11] = profiles[i];
+          }
+        EndCombo();
+      }
       choice(7, 260, "Upscaler",
-             {{"Default", "Use F10 settings"},
-              {"0", "Game default (TAAU)"},
-              {"1", "DLSS"},
-              {"2", "FSR"},
-              {"4", "XeSS"},
+             {{"default", "Automatic"},
+              {"off", "Game default (TAAU)"},
+              {"dlss", "DLSS"},
+              {"fsr", "FSR"},
+              {"xess", "XeSS"},
               {"dittosr", "DittoSR"}});
       text(320, 344, 20,
-           "Presets change quality only. Console profile controls the game's "
-           "base settings.",
+           "Graphics settings are shared with F10. Presets leave the upscaler "
+           "unchanged.",
            muted);
       text(320, 386, 20,
-           "Advanced choices override presets at launch. Some effects require "
-           "specific hardware.",
-           muted);
+           edit[11] == "Max quality"
+               ? "Max quality can exceed 8 GB of VRAM. Check memory use during "
+                 "play."
+               : "A preset changes 54 values. Fine-tune them in Advanced.",
+           gold);
       if (button(320, 442, 314, 52, "Advanced settings", white, black))
         page = 4;
-      text(663, 456, 20, std::to_string(draft.size()) + " individual overrides",
-           gold);
+      text(663, 456, 20, std::to_string(draft.size()) + " custom values", gold);
     } else if (page == 4) {
       advanced();
     } else {
@@ -491,13 +600,13 @@ struct App {
     } else if (page == 2) {
       if (button(28, 575, 260, 48, "Reset graphics", 0, muted)) {
         edit[10] = "series-s";
-        edit[11] = edit[7] = "Default";
+        edit[7] = "default";
         draft.clear();
       }
     } else if (button(28, 575, 218, 48, "Reset display", 0, muted)) {
       edit[5] = "1920x1080";
       for (int j = 6; j < 10; j++)
-        edit[j] = "Default";
+        edit[j] = j == 9 ? "Default" : "default";
     }
     if (button(743, 575, 156, 48, "Discard", 0, white) ||
         IsKeyPressed(ImGuiKey_Escape)) {
@@ -634,18 +743,12 @@ int main(int argc, char **argv) {
   ImGui_ImplSDL2_InitForSDLRenderer(win, renderer);
   ImGui_ImplSDLRenderer2_Init(renderer);
   if (smoke) {
-    Config test{};
-    if (!graphics(test, {}, true).empty())
-      return 3;
-    test[11] = "series-s";
-    auto values = graphics(test, {{"texture_quality", "ultra"}}, true);
-    if (values.find("texture_quality=ultra\n") == string::npos ||
-        values.find("grass_lod=0.8\n") == string::npos ||
-        values.find("texture_quality=medium") != string::npos)
-      return 3;
-    test[11] = "series-x";
-    if (graphics(test, {}, true).find("texture_quality=high\n") == string::npos)
-      return 3;
+    Overrides values;
+    for (size_t i = 0; i < profiles.size(); i++) {
+      applyProfile(values, i);
+      if (!matches(values, i) || values.size() != 54)
+        return 3;
+    }
   }
   App app;
   bool quit = false;

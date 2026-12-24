@@ -190,29 +190,7 @@ fn state() -> std::sync::MutexGuard<'static, Option<State>> {
 /// The choice of `s` whose text is `value` (any case) or whose number it
 /// is; `Some(None)` for `default`, `None` if it is neither.
 fn parse(s: &Setting, value: &str) -> Option<Pick> {
-    if s.is_default_value(value) {
-        return Some(None);
-    }
-    if let Some(i) = s
-        .choices
-        .iter()
-        .position(|c| c.text.eq_ignore_ascii_case(value))
-    {
-        return Some(Some(i));
-    }
-    let mut n = value.parse::<f64>().ok()?;
-    if matches!(s.target, Target::Upscaler | Target::FrameGenerator) {
-        if n == 3.0 {
-            return None;
-        }
-        if s.target == Target::Upscaler && n == 4.0 {
-            n = 3.0;
-        }
-    }
-    s.choices
-        .iter()
-        .position(|c| (c.value - n).abs() < 1e-4)
-        .map(Some)
+    s.parse_choice(value)
 }
 
 /// VICTORY_PANEL_SCALE accepts either a percentage (120 or 120%) or the
@@ -678,26 +656,10 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
             ),
         }
     }
-    if let Ok(text) = std::env::var("GUFFY_GRAPHICS") {
-        apply_launcher_choices(&mut opts, &text);
-    }
     for o in &mut opts {
         o.running = o.wanted;
     }
     opts
-}
-
-// Share the same choices between offline preparation and gameplay. Keep the
-// parsed file intact so F10 writes only the option the player actually edits.
-fn apply_launcher_choices(opts: &mut [Opt], text: &str) {
-    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
-        if let Some(o) = opts.iter_mut().find(|o| o.def.key == key)
-            && o.def.launcher_advanced()
-            && let Some(index) = o.def.choices.iter().position(|c| c.text == value)
-        {
-            o.wanted = Some(index);
-        }
-    }
 }
 
 fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
@@ -1748,21 +1710,6 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn launcher_profiles_preserve_the_file_and_ignore_invalid_choices() {
-        let text = "[untested]\ntexture_quality = low\n";
-        let file = file::File::parse(text);
-        let mut opts = options(Path::new("settings.ini"), &file);
-        apply_launcher_choices(
-            &mut opts,
-            "texture_quality=high\ntexture_quality=99\nunknown=on\nframe_rate=20\ngrass_lod=0.8",
-        );
-        let get = |name: &str| opts.iter().find(|o| o.def.key == name).unwrap();
-        assert_eq!(get("texture_quality").wanted, Some(2));
-        assert_eq!(get("frame_rate").wanted, None);
-        assert_eq!(get("grass_lod").text(get("grass_lod").wanted), "0.8");
-        assert_eq!(file.text(), text);
-    }
 
     #[test]
     fn own_scale_is_ready_before_first_settings_apply() {

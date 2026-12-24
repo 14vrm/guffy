@@ -44,6 +44,28 @@ with the runtime included skips that build.
 5. After verification, choose **Play**. Open **View log** for setup or launch
    errors. The log is replaced on the next setup or launch.
 
+### Console graphics and individual settings
+
+Under **Graphics**, choose the **console profile** that the game sees.
+Series S remains the default. Series X may require more memory.
+Separately, the optional **graphics preset** sets 54 shared quality values.
+Series S, Series X, PS5 style and PS5 Pro style use the matching columns of
+[the preset table](launcher/presets.txt). The two middle columns currently
+match on the supported fields. These are partial quality profiles. They
+leave hardware ray tracing, display resolution and upscaling alone.
+
+In **Advanced**, search by name, tap a value to override it, or select the
+first item to inherit the preset or F10 value again. Hold a label for help.
+**Overrides only** shows your custom choices. **Clear overrides** keeps the
+preset. **Reset graphics** returns to Series S and F10 settings. Changes
+take effect after saving and launching. Experimental fields may have no
+effect on your hardware. Keep the console and preset matched for initial tests.
+
+The launcher stores choices in `launcher.conf`. It passes validated values
+via `GUFFY_GRAPHICS` without rewriting the game's settings file. Explicit
+runtime environment variables still take priority. F10 changes to overridden
+fields can be saved but the launcher reapplies its choices at the next start.
+
 ### In-game controls
 
 Open settings with **F10** or tap the top-right corner on a touchscreen

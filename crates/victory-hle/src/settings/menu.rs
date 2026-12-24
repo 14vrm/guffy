@@ -65,7 +65,7 @@ const HDR_FX_PAGE: usize = 1;
 const UNTESTED_PAGE: usize = 2;
 const CONTROLS_PAGE: usize = 3;
 const PAGE_COUNT: usize = 4;
-const PAGE_NAMES: [&str; PAGE_COUNT] = ["Picture", "HDR & FX", "Untested", "Controls"];
+const PAGE_NAMES: [&str; PAGE_COUNT] = ["Picture", "HDR & FX", "Advanced", "Controls"];
 
 const AIM_SENS_STEPS: &[f32] = &[
     0.0004, 0.0006, 0.0008, 0.0010, 0.0012, 0.0015, 0.0018, 0.0022, 0.0026, 0.0030, 0.0040, 0.0050,
@@ -1524,7 +1524,7 @@ mod tests {
 
     #[test]
     fn title_tabs_fit_with_room_between_spans_on_every_page() {
-        let names = ["Picture", "HDR & FX", "Untested", "Controls"];
+        let names = ["Picture", "HDR & FX", "Advanced", "Controls"];
         for page in 0..names.len() {
             let title = title_bar(page);
             assert_eq!(title.spans.len(), names.len() + 1);

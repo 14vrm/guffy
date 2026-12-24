@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <png.h>
 #include <string>
 #include <sys/stat.h>
@@ -18,7 +19,31 @@
 namespace fs = std::filesystem;
 using namespace ImGui;
 using std::string;
-using Config = std::array<string, 10>;
+using Config = std::array<string, 12>;
+using Overrides = std::map<string, string>;
+struct Option {
+  string key, label, about;
+  bool experimental;
+  std::vector<string> choices;
+  std::array<string, 4> preset;
+};
+#include "catalog.h"
+static const std::array<string, 4> profiles = {"series-s", "series-x", "ps5",
+                                               "ps5-pro"};
+static string base(const Config &c, const Option &o) {
+  auto i = std::find(profiles.begin(), profiles.end(), c[11]);
+  return i == profiles.end() ? "" : o.preset[i - profiles.begin()];
+}
+static string graphics(const Config &c, const Overrides &values, bool resolve) {
+  string out;
+  for (auto &o : catalog) {
+    auto v =
+        values.count(o.key) ? values.at(o.key) : (resolve ? base(c, o) : "");
+    if (!v.empty())
+      out += o.key + "=" + v + "\n";
+  }
+  return out;
+}
 static const auto black = IM_COL32(24, 23, 24, 255),
                   white = IM_COL32(251, 250, 251, 255),
                   muted = IM_COL32(187, 182, 185, 255),
@@ -75,7 +100,10 @@ struct App {
   fs::path home = getenv("HOME"), location = home / ".config/guffy/location";
   Config cfg = {}, edit = {};
   bool ready = false, settings = false, failed = false;
-  int page = 0;
+  int page = 0, offset = 0;
+  bool customOnly = false;
+  Overrides saved, draft;
+  string search;
   pid_t pid = 0;
   string job, message;
   fs::path log;
@@ -84,9 +112,24 @@ struct App {
     if (!std::getline(loc, cfg[0]) || cfg[0].empty() || cfg[0][0] != '/')
       cfg[0] = (home / ".guffy").string();
     std::ifstream in(fs::path(cfg[0]) / "launcher.conf");
-    for (int i = 1; i < 10; i++)
+    for (int i = 1; i < 12; i++)
       if (!std::getline(in, cfg[i]))
         cfg[i] = "";
+    if (cfg[10] != "series-x")
+      cfg[10] = "series-s";
+    if (cfg[7] == "3")
+      cfg[7] = "4";
+    string line;
+    while (std::getline(in, line)) {
+      auto eq = line.find('=');
+      if (eq == string::npos)
+        continue;
+      auto key = line.substr(0, eq), value = line.substr(eq + 1);
+      for (auto &o : catalog)
+        if (key == o.key && std::find(o.choices.begin(), o.choices.end(),
+                                      value) != o.choices.end())
+          saved[key] = value;
+    }
     if (cfg[1].empty() && getenv("VICTORY_GAME_DIR")) {
       string game = getenv("VICTORY_GAME_DIR");
       if (game.rfind("Z:", 0) == 0)
@@ -96,7 +139,7 @@ struct App {
     }
     if (cfg[5].empty())
       cfg[5] = "1920x1080";
-    for (int i = 6; i < 10; i++)
+    for (int i = 6; i < 12; i++)
       if (cfg[i].empty())
         cfg[i] = "Default";
     log = fs::path(cfg[0]) / "launcher.log";
@@ -105,6 +148,10 @@ struct App {
   }
   void open(int tab) {
     edit = cfg;
+    draft = saved;
+    search.clear();
+    customOnly = false;
+    offset = 0;
     settings = true;
     page = tab;
     message.clear();
@@ -148,8 +195,9 @@ struct App {
       return;
     }
     string data;
-    for (int i = 1; i < 10; i++)
+    for (int i = 1; i < 12; i++)
       data += edit[i] + "\n";
+    data += graphics(edit, draft, false);
     try {
       store(fs::path(edit[0]) / "launcher.conf", data);
       store(location, edit[0] + "\n");
@@ -158,6 +206,7 @@ struct App {
       return;
     }
     cfg = edit;
+    saved = draft;
     log = fs::path(cfg[0]) / "launcher.log";
     settings = false;
     ready = false;
@@ -173,8 +222,10 @@ struct App {
     message.clear();
     std::vector<const char *> args = {"bash", "launcher/session.sh",
                                       job.c_str()};
-    for (auto &v : cfg)
-      args.push_back(v.c_str());
+    for (int i = 0; i <= 10; i++)
+      args.push_back(cfg[i].c_str());
+    auto values = graphics(cfg, saved, true);
+    args.push_back(values.c_str());
     args.push_back(nullptr);
     pid = fork();
     if (pid == 0) {
@@ -254,6 +305,82 @@ struct App {
     }
     PopID();
   }
+  void advanced() {
+    SetCursorPos(xy(320, 86));
+    SetNextItemWidth(554 * k);
+    if (InputTextWithHint("##search", "Search graphics settings", &search))
+      offset = 0;
+    if (button(888, 86, 240, 46, customOnly ? "Show all" : "Overrides only",
+               customOnly ? gold : 0, customOnly ? black : white)) {
+      customOnly = !customOnly;
+      offset = 0;
+    }
+    std::vector<const Option *> rows;
+    ImGuiTextFilter filter(search.c_str());
+    for (auto &o : catalog)
+      if ((!customOnly || draft.count(o.key)) &&
+          (filter.PassFilter(o.label.c_str()) ||
+           filter.PassFilter(o.key.c_str())))
+        rows.push_back(&o);
+    constexpr int count = 5;
+    int last = rows.empty() ? 0 : (int(rows.size() - 1) / count) * count;
+    if (!IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+      if (GetIO().MouseWheel < 0)
+        offset += count;
+      if (GetIO().MouseWheel > 0)
+        offset -= count;
+    }
+    offset = std::clamp(offset, 0, last);
+    if (rows.empty())
+      label(320, 200, 23, "No matching settings", muted);
+    for (int n = offset; n < int(rows.size()) && n < offset + count; n++) {
+      const auto &o = *rows[n];
+      float y = 149 + 63 * (n - offset);
+      auto inherited = base(edit, o);
+      string hint =
+          inherited.empty() ? "Use F10 settings" : "Preset  /  " + inherited;
+      auto it = draft.find(o.key);
+      bool changed = it != draft.end();
+      label(320, y + 3, 22, o.label, changed ? gold : white, 452);
+      label(320, y + 31, 16,
+            o.experimental ? "Experimental   ·   Verify in game" : "", muted);
+      SetCursorPos(xy(320, y));
+      PushID(o.key.c_str());
+      InvisibleButton("help", xy(450, 51));
+      if (IsItemHovered() || IsItemActive()) {
+        BeginTooltip();
+        PushTextWrapPos(490 * k);
+        TextUnformatted(o.about.c_str());
+        PopTextWrapPos();
+        EndTooltip();
+      }
+      SetCursorPos(xy(782, y));
+      SetNextItemWidth(346 * k);
+      if (BeginCombo("##value", changed ? it->second.c_str() : hint.c_str())) {
+        if (Selectable(hint.c_str(), !changed, 0, xy(0, 42)))
+          draft.erase(o.key);
+        for (auto &v : o.choices)
+          if (Selectable(v.c_str(), draft.count(o.key) && draft.at(o.key) == v,
+                         0, xy(0, 42)))
+            draft[o.key] = v;
+        EndCombo();
+      }
+      PopID();
+    }
+    label(320, 485, 19,
+          std::to_string(rows.size()) + " settings    /    Page " +
+              std::to_string(offset / count + 1) + " of " +
+              std::to_string(last / count + 1),
+          muted);
+    BeginDisabled(offset == 0);
+    if (button(786, 474, 166, 45, "Previous", 0, white))
+      offset -= count;
+    EndDisabled();
+    BeginDisabled(offset >= last);
+    if (button(962, 474, 166, 45, "Next", 0, white))
+      offset += count;
+    EndDisabled();
+  }
   void options(float width, float height) {
     float x = (width - 1160) / 2, y = (height - 650) / 2;
     SetNextWindowPos(xy(x, y));
@@ -270,7 +397,8 @@ struct App {
     text(35, 30, 34, "Settings", white);
     text(968, 38, 19, "Esc to go back", muted);
     int i = 0;
-    for (auto title : {"Game files", "Display", "Graphics", "Local saves"}) {
+    for (auto title :
+         {"Game files", "Display", "Graphics", "Local saves", "Advanced"}) {
       if (button(28, 106 + 61 * i, 215, 52, title,
                  page == i ? IM_COL32(47, 45, 47, 255) : 0,
                  page == i ? white : muted)) {
@@ -296,29 +424,56 @@ struct App {
              {{"1920x1080", "1920 × 1080"},
               {"2560x1440", "2560 × 1440"},
               {"3840x2160", "3840 × 2160"},
-              {"1280x720", "1280 × 720"}});
+              {"1280x720", "1280 × 720"},
+              {"1280x800", "1280 × 800"},
+              {"1664x936", "1664 × 936"},
+              {"1680x1050", "1680 × 1050"},
+              {"1920x1200", "1920 × 1200"},
+              {"2560x1600", "2560 × 1600"},
+              {"3440x1440", "3440 × 1440"},
+              {"3840x2400", "3840 × 2400"}});
       choice(8, 194, "Window mode",
              {{"Default", "Game default"},
               {"borderless", "Borderless"},
               {"windowed", "Windowed"}});
       choice(6, 282, "Frame rate limit",
              {{"Default", "Game default"},
+              {"20", "20 fps"},
               {"30", "30 fps"},
               {"40", "40 fps"},
               {"60", "60 fps"}});
       choice(9, 370, "V-sync",
              {{"Default", "Game default"}, {"0", "Off"}, {"1", "On"}});
     } else if (page == 2) {
-      choice(7, 106, "Upscaler",
+      choice(10, 106, "Console profile",
+             {{"series-s", "Xbox Series S"}, {"series-x", "Xbox Series X"}});
+      choice(11, 183, "Graphics preset",
+             {{"Default", "Use F10 settings"},
+              {"series-s", "Series S"},
+              {"series-x", "Series X"},
+              {"ps5", "PS5 style"},
+              {"ps5-pro", "PS5 Pro style"}});
+      choice(7, 260, "Upscaler",
              {{"Default", "Use F10 settings"},
               {"0", "Game default (TAAU)"},
+              {"1", "DLSS"},
               {"2", "FSR"},
-              {"3", "XeSS"}});
-      text(320, 190, 20,
-           "Choose F10 settings to change the upscaler during gameplay.",
+              {"4", "XeSS"},
+              {"dittosr", "DittoSR"}});
+      text(320, 344, 20,
+           "Presets change quality only. Console profile controls the game's "
+           "base settings.",
            muted);
-      text(320, 240, 20, "Series S uses 720p rendering at 1080p by default.",
-           white);
+      text(320, 386, 20,
+           "Advanced choices override presets at launch. Some effects require "
+           "specific hardware.",
+           muted);
+      if (button(320, 442, 314, 52, "Advanced settings", white, black))
+        page = 4;
+      text(663, 456, 20, std::to_string(draft.size()) + " individual overrides",
+           gold);
+    } else if (page == 4) {
+      advanced();
     } else {
       field(2, 106, "Save data folder", "Use the Proton prefix");
       text(320, 205, 19,
@@ -330,7 +485,16 @@ struct App {
     }
     if (!message.empty())
       text(320, 511, 17, message, gold);
-    if (button(28, 575, 218, 48, "Reset display", 0, muted)) {
+    if (page == 4) {
+      if (button(28, 575, 250, 48, "Clear overrides", 0, muted))
+        draft.clear();
+    } else if (page == 2) {
+      if (button(28, 575, 260, 48, "Reset graphics", 0, muted)) {
+        edit[10] = "series-s";
+        edit[11] = edit[7] = "Default";
+        draft.clear();
+      }
+    } else if (button(28, 575, 218, 48, "Reset display", 0, muted)) {
       edit[5] = "1920x1080";
       for (int j = 6; j < 10; j++)
         edit[j] = "Default";
@@ -379,7 +543,8 @@ struct App {
       caption = lastline(log);
     if (caption.empty())
       caption =
-          ready ? "GTA VI    /    Series S    /    " + cfg[5]
+          ready ? string("GTA VI    /    Series ") +
+                      (cfg[10] == "series-x" ? "X" : "S") + "    /    " + cfg[5]
           : cfg[1].empty()
               ? "Choose your game folder and where to keep launcher files."
               : "Prepare the runtime and a private graphics driver.";
@@ -468,6 +633,20 @@ int main(int argc, char **argv) {
     normal = hero = io.Fonts->AddFontDefault();
   ImGui_ImplSDL2_InitForSDLRenderer(win, renderer);
   ImGui_ImplSDLRenderer2_Init(renderer);
+  if (smoke) {
+    Config test{};
+    if (!graphics(test, {}, true).empty())
+      return 3;
+    test[11] = "series-s";
+    auto values = graphics(test, {{"texture_quality", "ultra"}}, true);
+    if (values.find("texture_quality=ultra\n") == string::npos ||
+        values.find("grass_lod=0.8\n") == string::npos ||
+        values.find("texture_quality=medium") != string::npos)
+      return 3;
+    test[11] = "series-x";
+    if (graphics(test, {}, true).find("texture_quality=high\n") == string::npos)
+      return 3;
+  }
   App app;
   bool quit = false;
   int frame = 0;
@@ -532,7 +711,11 @@ int main(int argc, char **argv) {
         app.open(0);
       if (frame == 2)
         app.page = 1;
-      if (++frame > 4)
+      if (frame == 4)
+        app.page = 2;
+      if (frame == 6)
+        app.page = 4;
+      if (++frame > 8)
         quit = true;
     }
     SDL_RenderPresent(renderer);

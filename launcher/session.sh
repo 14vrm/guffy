@@ -6,8 +6,9 @@ if [[ -v GUFFY_LD_PATH ]];then export LD_LIBRARY_PATH="$GUFFY_LD_PATH";fi
 app=$(cd "$(dirname "$0")/.." && pwd)
 op=$1 root=$2 game=$3 saves=$4 proton=$5 icd=$6 resolution=$7 cap=$8 scaler=$9
 shift 9
-window=$1 vsync=$2
+window=$1 vsync=$2 console=${3:-series-s} graphics=${4:-}
 fail(){ echo "$*" >&2; exit 1; }
+[[ $console == series-s || $console == series-x ]] || fail "Invalid console profile."
 for path in "$root" "$game" "$saves" "$proton" "$icd"; do
   [[ -z $path || ( $path = /* && $path != *:* && $path != *$'\n'* && $path != *$'\r'* ) ]] ||
     fail 'Use absolute Linux paths without colons or line breaks.'
@@ -88,6 +89,8 @@ play)
   verify
   cd "$root"
   export VICTORY_GAME_DIR="Z:${game//\//\\}" SteamAppId=0 STEAM_COMPAT_APP_ID=0
+  export GUFFY_GRAPHICS="$graphics"
+  if [[ $scaler == 3 ]]; then scaler=4; fi # legacy launcher XeSS index
   export VICTORY_RESOLUTION="$resolution"
   [[ $cap == Default ]] || export VICTORY_FRAME_RATE=$cap
   [[ $scaler == Default ]] || export VICTORY_UPSCALER=$scaler
@@ -96,6 +99,6 @@ play)
   if [[ -n $saves ]];then export VICTORY_DATA_DIR="Z:$saves";fi
   if [[ -f $app/launcher/font.ttf ]];then export GUFFY_OVERLAY_FONT="Z:$app/launcher/font.ttf";fi
   unset VICTORY_KEYS
-  exec "$PROTONPATH/proton" run "$exe" run "$VICTORY_GAME_DIR\\game_scarlett_master.exe" --console series-s --execute;;
+  exec "$PROTONPATH/proton" run "$exe" run "$VICTORY_GAME_DIR\\game_scarlett_master.exe" --console "$console" --execute;;
 *) exit 2;;
 esac

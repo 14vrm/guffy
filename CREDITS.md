@@ -686,3 +686,11 @@ by Omar Cornut and contributors (MIT). The launcher uses SDL2 and libpng.
 The Linux bundle uses the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108)
 and includes the selected font license. The launcher icon was supplied by
 the project owner and is separate from the source code license.
+
+## Console quality profiles
+
+The numeric and quality references in `launcher/presets.txt` come from
+[PengVIn-for-RDNA1 graphics settings](https://github.com/bit-twins/PengVIn-for-RDNA1/blob/7feb4fb4aafb3ddaca28fe4f3cf2649814ff135b/crates/pengvin-loader/src/graphics_settings.rs)
+by the PengVIn contributors (GPL-3.0). Güffy uses the subset matching its
+own field offsets and accepted choices. It excludes ray tracing, BVH and
+transfer queue settings from automatic presets.

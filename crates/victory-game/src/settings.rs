@@ -354,6 +354,19 @@ impl Setting {
             || (self.target == Target::UpscalerScale && value.eq_ignore_ascii_case("auto"))
     }
 
+    /// Display and upscaler controls already have dedicated launcher fields.
+    pub fn launcher_advanced(&self) -> bool {
+        !matches!(
+            self.key,
+            "resolution"
+                | "display_mode"
+                | "frame_rate"
+                | "upscaler"
+                | "panel_scale"
+                | "perf_alerts"
+        ) && !self.key.contains("_stick_")
+    }
+
     /// Omitted from F10 and its generated settings.ini template. The launcher can opt in.
     /// None is now: Reflex 2 Frame Warp is listed in F10 with its reach.
     pub const fn ini_only(&self) -> bool {
@@ -1410,6 +1423,7 @@ pub const SETTINGS: &[Setting] = &[
             c("0.25", 0.25),
             c("0.5", 0.5),
             c("0.75", 0.75),
+            c("0.8", 0.8),
             c("1", 1.0),
             c("1.5", 1.5),
             c("2", 2.0),
@@ -2093,6 +2107,7 @@ pub const SETTINGS: &[Setting] = &[
         Kind::F32,
         &[
             c("-2", -2.0),
+            c("-1.5", -1.5),
             c("-1", -1.0),
             c("-0.5", -0.5),
             c("0", 0.0),

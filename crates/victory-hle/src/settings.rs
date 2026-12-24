@@ -678,10 +678,26 @@ fn options(path: &Path, file: &file::File) -> Vec<Opt> {
             ),
         }
     }
+    if let Ok(text) = std::env::var("GUFFY_GRAPHICS") {
+        apply_launcher_choices(&mut opts, &text);
+    }
     for o in &mut opts {
         o.running = o.wanted;
     }
     opts
+}
+
+// Share the same choices between offline preparation and gameplay. Keep the
+// parsed file intact so F10 writes only the option the player actually edits.
+fn apply_launcher_choices(opts: &mut [Opt], text: &str) {
+    for (key, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        if let Some(o) = opts.iter_mut().find(|o| o.def.key == key)
+            && o.def.launcher_advanced()
+            && let Some(index) = o.def.choices.iter().position(|c| c.text == value)
+        {
+            o.wanted = Some(index);
+        }
+    }
 }
 
 fn install(path: PathBuf, file: file::File, opts: Vec<Opt>) {
@@ -1732,6 +1748,21 @@ fn thread() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn launcher_profiles_preserve_the_file_and_ignore_invalid_choices() {
+        let text = "[untested]\ntexture_quality = low\n";
+        let file = file::File::parse(text);
+        let mut opts = options(Path::new("settings.ini"), &file);
+        apply_launcher_choices(
+            &mut opts,
+            "texture_quality=high\ntexture_quality=99\nunknown=on\nframe_rate=20\ngrass_lod=0.8",
+        );
+        let get = |name: &str| opts.iter().find(|o| o.def.key == name).unwrap();
+        assert_eq!(get("texture_quality").wanted, Some(2));
+        assert_eq!(get("frame_rate").wanted, None);
+        assert_eq!(get("grass_lod").text(get("grass_lod").wanted), "0.8");
+        assert_eq!(file.text(), text);
+    }
 
     #[test]
     fn own_scale_is_ready_before_first_settings_apply() {
@@ -2306,12 +2337,15 @@ mod tests {
     }
 
     #[test]
-    fn the_effect_rows_and_motion_blur_have_no_variable() {
-        for key in ["vignette", "film_grain", "lens_flares", "motion_blur"] {
+    fn screen_effects_expose_switches_but_motion_blur_is_file_only() {
+        for key in ["vignette", "aim_vignette", "dark_edges", "heat_haze"] {
             let def = SETTINGS.iter().find(|s| s.key == key).unwrap();
-            assert_eq!(def.env, None, "{key}");
-            assert!(env(def).is_none(), "{key}");
+            assert_eq!(def.env.unwrap(), format!("VICTORY_{}", key.to_uppercase()));
+            assert_eq!(from_env(key, "VICTORY_TEST_FX", "off"), Some(0.0));
+            assert_eq!(from_env(key, "VICTORY_TEST_FX", "on"), Some(1.0));
         }
+        let blur = SETTINGS.iter().find(|s| s.key == "motion_blur").unwrap();
+        assert_eq!(blur.env, None);
     }
 
     #[test]
@@ -2360,8 +2394,9 @@ mod tests {
         let file = file::File::parse(&file::default_text());
         for key in [
             "vignette",
-            "film_grain",
-            "lens_flares",
+            "aim_vignette",
+            "dark_edges",
+            "heat_haze",
             "motion_blur",
             "hdr",
             "hdr_paper_white",

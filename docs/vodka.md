@@ -2070,3 +2070,38 @@ ranged from 5.2 to 10.4 per frame. The captures showed intact street
 geometry, foliage, characters and vehicles. They cannot establish visual
 parity in motion or indoors. The default had the lowest P99 frame time.
 Repeat the comparison before adopting either small average FPS gain.
+
+### Wine remapping and GPU readback trials
+
+The [source comparison](PENGVIN_COMPARISON.md#december-24-source-review)
+describes the two synchronization changes. The warm pipeline manifest
+also ignores changes to DualSense selection, effect logging and early
+copy thresholds. A different executable can still change the manifest.
+
+The same stationary RX 5700 street protocol used 256 KiB early copy
+submission, the transfer queue, 1280×720 TAAU to 1920×1080, Series S,
+grid 64 and no frame generation. Each 48-second sample began after a
+16-second settling period. The earlier control used the same copied save.
+Traffic and parked vehicles varied.
+
+| Build | FPS | Matched FPS | 1% low FPS | P99 ms | Worst ms | Frames over 100 ms | Peak local GiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 25.85 | 25.78 | 14.92 | 58.35 | 74.60 | 0 | 7.03 |
+| Both fixes | 25.89 | 26.18 | 13.88 | 63.21 | 113.48 | 1 | 7.10 |
+| Both fixes, repeat | 26.07 | 26.30 | 11.75 | 61.66 | 171.64 | 3 | 7.07 |
+
+Matched FPS uses the intersection of mesh count groups across these
+three samples. The slowest frame in the repeat spent 139.41 ms waiting
+during submission. No sampled frame waited for pipelines. Neither run
+logged a GPU reset or a game exception. Both logged a suspend timeout
+on close. Dropped draws averaged approximately ten per frame versus five
+in the control. Street captures showed the character, road, vehicles
+and foliage, but cannot establish mission or interior correctness.
+The lower 1% lows warrant separate tests of each synchronization change
+before updating an existing play installation.
+
+A separate adaptive dispatch run reached 25.87 FPS and a 16.13 FPS
+1% low. An experimental descriptor loop reduced synthetic CPU time but
+showed no consistent gameplay improvement. One launch of that experiment
+failed during loading with an access violation. The cause is unresolved.
+The descriptor loop was removed before both synchronization runs above.

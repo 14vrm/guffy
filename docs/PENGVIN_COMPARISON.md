@@ -110,3 +110,50 @@ and 27.48 FPS with 3,189 and 3,185 mesh items per frame. P99 went from
 53.26 to 53.91 ms. Both had zero pipeline wait time. Idle animation,
 traffic and sampling variability limit this comparison. Sustained gains
 in dense areas and improved tail latency remain unverified.
+
+## December 24 source review
+
+The reference for the CPU changes is [PengVIn AMD a430b20](https://github.com/bulletforce885-commits/pengvin-amd/commit/a430b208107df142c894eb79c8bb25100884753a),
+reviewed through `b2ccf8311e6f7f020493883125d992e942cca489`.
+The low-end reference is [3846781](https://github.com/LuckyVand/PengVIn_AMD_Low_End_PC/commit/3846781c87f1c64445717610ce8c1c95a5fcae24).
+The machine reported 8,573,157,376 bytes for both total VRAM and CPU-visible VRAM.
+
+| Subsystem | PengVIn implementation | Bittersweet implementation | Preferred approach | Required changes | Status |
+| --- | --- | --- | --- | --- | --- |
+| Worker wakeups | AMD fork, `apps/pengvin/src/title/native_jobs/ready.rs`, `wake_capped` limits simulation signals and helper spillover | `apps/victory/src/subrender.rs`, `default_workers` sizes render recording workers | Keep separate pools | Identify the simulation queue and measure runnable jobs and waiters before changing wakes | Requires adaptation |
+| Pool locks | AMD fork, `crates/pengvin-game/src/x3d_fixes.rs` verifies a mask before skipping locks | No corresponding verified mask in subrender | Retain synchronization | Validate lifetime and memory ordering for the same pool | Requires further investigation |
+| GPU placement | Low-end fork, `crates/pengvin-vk/src/vk/memory.rs`, `targets_on_card` checks `card_unreached` | D3D12 heaps through VKD3D and a fully CPU-visible BAR on this machine | Keep current placement | Test on hardware with restricted visibility before changing heap selection | Not applicable to this RX 5700 setup |
+| Reuse fences | AMD fork, `crates/pengvin-gpu/src/pager_vram.rs`, `after_active_submits` can include unsubmitted lists | `crates/victory-gpu/src/host.rs`, `retire` covers submissions and `HostList::keep` retains list references | Preserve both forms of ownership | Trace allocation reuse separately from COM object lifetime before shortening any wait | Requires further investigation |
+| Decoded storage | AMD fork, `crates/pengvin-hle/src/modules/dstorage/blocks.rs`, `one_keep` avoids duplicate decoded entries | `crates/victory-hle/src/modules/dstorage/inflate_cache.rs`, `Miss::remember_stored` promotes recyclable disk scratch into a bounded RAM cache | Preserve ownership of scratch and the 192 MiB working set on 16 GB systems | Measure promotion copies and cache hits before changing retention | Requires benchmarking |
+| Cache pruning | RDNA1 `a3b264b0e1543043136cd9cedaf39c0a35bc66fd`, `crates/pengvin-gpu/src/d3d12x/object_store/catalog/prune.rs` uses indexed SQLite queries and eight-row write batches | `crates/victory-gpu/src/pipeline/manifest.rs`, `load_from` and `flush_loaded` handle versioned binary manifests | Keep the binary format | Exclude only settings that cannot affect a pipeline description | Different storage model |
+| Simulation cadence | Upstream `ebcfd966`, `apps/pengvin/src/title/native_jobs/entity_rates/crowd/unwatched.rs` synchronizes offscreen groups | Subrender workers prepare GPU commands | Preserve crowd density and simulation cadence | Requires a compatible entity scheduler | Architectural change |
+| Shader loops | Upstream `3480e177b5be277a4793831587646ad2d8e77d5f` spans several compiler and renderer changes including SPIR-V lowering | Bittersweet emits DXIL for VKD3D | Keep existing loop guards | Isolate an affected program and compare emitted control flow before attributing a freeze to a compiler pass | Unverified on Navi 10 |
+| Vehicle history | RDNA1 `c3d2eb2` and `dd89cad`, `crates/pengvin-vk/src/vk/dlssg/vehdis.comp` and `vehdis.rs` target generated frames | Native TAAU benchmark has frame generation disabled | Keep native measurement independent | Evaluate only in a separate frame generation test | Outside this benchmark |
+
+The RDNA1 reference was fetched through `7feb4fb4aafb3ddaca28fe4f3cf2649814ff135b`.
+Upstream PengVIn's unstable branch had advanced from `876533ab` to
+`772690b089b8a168ff2a3c9e80ecfc8ea78d8c81`. No measured gains from
+these forks are assumed to transfer to the RX 5700.
+
+### Related Vodka changes
+
+The source review used [Vodka 0.9.2](https://git.gtahub.st/skuza/vodka/commit/330ec3044bb28214297d22537148ecd81efd78fd)
+and [Vodka RDNA 1.5.0-pre.3](https://git.gtahub.st/VGLALALA/vodka-rdna/commit/84034f3640bd9ada041d774323a9e817baae41ce).
+The compatibility changes below preserve the Proton launcher.
+
+| Area | Source | Bittersweet path and decision |
+| --- | --- | --- |
+| Wine remapping | `ac00bbb8c03eb25766e743aa7769d7e1ffa6e313` | `crates/victory-hle/src/modules/xmem.rs`, `XMemAllocatePhysicalPages` reserves sections under Wine and commits through a private view. Alias pool pages still commit on demand. Set `VICTORY_WINE_RESERVED_PAGES=0` to compare the prior path. |
+| Shader writes followed by readback | `c73e23335727266c369837da9c7c450649666c2b` | `crates/victory-gpu/src/copyback/readbacks.rs`, `record` scopes the copy dependency to each source through `barriers::around_buffer_reads`. The before and after barriers reuse one buffer list. |
+| Incomplete mip growth | `bc51c2dc99eb97bc08b1ca208795b76b72598be1` | `crates/victory-gpu/src/mips.rs`, `level_delta`, `read_levels` and `complete` already track missing levels and preserve complete textures. Keep the existing implementation. |
+| Presentation | `2c42a212c8a0a4edd84b3a2c0101829ab775dbdb` | Upstream `frame/cadence.rs` shares a deadline between flip and present. Bittersweet uses the event clock in `crates/victory-gpu/src/frame.rs`. A capped comparison needs a route with headroom and separate measurements of deadline misses. |
+| Water motion | `19c7c9ff951e7d0f0a60262fe501281d14b58ab8` | Upstream `water_order.rs` requires build-specific rotation and writer hooks. Deferred pending compatibility checks and a reproducible water route. |
+| Headlights | `c4ef4b5806c4936ccaf7a7dfa57b09abc83ed099` | `crates/victory-gpu/src/resource.rs` translates format 118 to 45. `pipeline/host.rs` reads the rasterizer and depth subobjects independently. Scaling the integer bias requires preserving the original format across both orderings and checking nighttime shadows. Deferred. |
+
+The two Wine remapping modes passed 4,000 join and cut pairs each under
+Proton with concurrent readers and a writer. The regression test in
+`crates/victory-gpu/src/copyback/readbacks/tests.rs` verified 64 distinct
+shader results copied immediately after dispatch on the RX 5700. It
+serializes the test bindings explicitly because the Wine compiler may
+drop an embedded root signature. These tests do not establish the cause
+of any previous mission crash.

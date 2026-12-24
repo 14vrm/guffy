@@ -14,6 +14,11 @@ upstream patch retain their respective licensing terms.
 
 ## Vodka runtime
 
+Wine page remapping follows [timsan’s Vodka PR 23](https://git.gtahub.st/skuza/vodka/commit/ac00bbb8c03eb25766e743aa7769d7e1ffa6e313)
+and jfm1894’s LarpCity PR 6330. Scoped readback barriers and their hardware
+test follow [lighterme’s Vodka PR 9](https://git.gtahub.st/skuza/vodka/commit/c73e23335727266c369837da9c7c450649666c2b).
+Both changes were adapted from the GPL-3.0-or-later Vodka runtime.
+
 The experimental texture view checks adapt the view lifetime work from
 [Vodka PR 2424](https://github.com/skuza-oss/vodka/pull/2424) as integrated in
 [0.8.1](https://github.com/skuza-oss/vodka/commit/da4549a766325faecbd58d7c0b830b1614d2b44b).

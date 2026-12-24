@@ -129,6 +129,7 @@ struct App {
   Config cfg = {}, edit = {};
   bool ready = false, settings = false, failed = false;
   int page = 0, offset = 0;
+  int setupReason = 0;
   bool customOnly = false;
   Overrides saved, draft;
   string search;
@@ -354,8 +355,12 @@ struct App {
     if (!pid || waitpid(pid, &status, WNOHANG) != pid)
       return;
     pid = 0;
+    if (job == "check" || job == "setup" ||
+        (WIFEXITED(status) && WEXITSTATUS(status) == 42))
+      setupReason = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
     bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-    if (job != "play" || !fs::exists(fs::path(cfg[0]) / "runtime/ready"))
+    if (setupReason == 42 || job != "play" ||
+        !fs::exists(fs::path(cfg[0]) / "runtime/ready"))
       ready = ok;
     failed = !ok && job != "check";
     if (failed)
@@ -658,14 +663,20 @@ struct App {
                       (cfg[10] == "series-x" ? "X" : "S") + "    /    " + cfg[5]
           : cfg[1].empty()
               ? "Choose your game folder and where to keep launcher files."
-              : "Prepare the runtime and a private graphics driver.";
+          : setupReason == 42 ? "Install or refresh the private RDNA1 driver."
+          : setupReason == 43
+              ? "Build the updated runtime. Your driver is ready."
+              : "Prepare the runtime and Proton prefix.";
     label(44, h - 295, 88, title, black, w - 96);
     label(48, h - 185, 23, caption, black, w - 96);
     d->AddLine(xy(0, h - 145), xy(w, h - 145), black, 2);
     if (button(48, h - 107, 248, 66,
-               pid     ? "Working..."
-               : ready ? "Play"
-                       : "Patch RADV",
+               pid                 ? "Working..."
+               : ready             ? "Play"
+               : cfg[1].empty()    ? "Get started"
+               : setupReason == 42 ? "Patch RADV"
+               : setupReason == 43 ? "Update runtime"
+                                   : "Set up",
                black, white)) {
       if (cfg[1].empty() || !fs::exists(location))
         open(0);
@@ -757,6 +768,14 @@ int main(int argc, char **argv) {
     }
   }
   App app;
+  if (smoke) {
+    for (int i = 0; app.pid && i < 500; i++) {
+      app.poll();
+      SDL_Delay(10);
+    }
+    if (app.pid)
+      return 4;
+  }
   bool quit = false;
   int frame = 0;
   while (!quit) {

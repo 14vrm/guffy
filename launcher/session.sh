@@ -28,11 +28,56 @@ prefix="$root/prefix"
 exe="$root/bin/victory.exe"
 stamp="$root/runtime/ready"
 identity(){ printf '%s\0' "$root" "$proton" "$icd" "$(cat "$app/launcher/version" 2>/dev/null || echo source)" | sha256sum; }
+cache="$GUFFY_CACHE_DIR/pengvin-radv"
+managed=0
+if [[ $op == check ]]; then command -v python3 >/dev/null || fail "Install Python to check the driver."; fi
+revision=0dd61cbbc2172b580312b50c551c752cc0206806
+default="${XDG_DATA_HOME:-$HOME/.local/share}/PengVIn/deps/mesa-inst/share/vulkan/icd.d/radeon_icd.x86_64.json"
+driver_current(){
+  local source="${icd:-$default}"
+  if [[ ! -f $source ]]; then
+    # A staged install remains usable without its original build directory.
+    source="$cache/driver/radeon.json"
+    if [[ -z $icd && -f $cache/managed-revision ]]; then
+      [[ $(cat "$cache/managed-revision") == "$revision" ]] || return 1
+    fi
+  fi
+  python3 "$app/tasks/install_radv.py" --check "$source" "$cache" 2>/dev/null
+}
+stage_runtime(){
+  install -m755 "$build/victory.exe" "$exe.new"
+  mv "$exe.new" "$exe"
+  if [[ -d "$build/shader-replace" ]]; then
+    cp -a "$build/shader-replace" "$root/bin/shader-replace.new.$$"
+    if [[ -d "$root/bin/shader-replace" ]]; then mv "$root/bin/shader-replace" "$root/bin/shader-replace.old.$$"; fi
+    mv "$root/bin/shader-replace.new.$$" "$root/bin/shader-replace"
+    rm -rf "$root/bin/shader-replace.old.$$"
+  fi
+}
 verify(){
-  [[ -x $exe && -f $stamp && $(cat "$stamp") = "$(identity)" ]] || fail 'Run setup to prepare this installation.'
+  # 42 is reserved for an RDNA1 driver that actually needs installation.
+  local plan
+  plan=$("$app/target/release/guffy" plan) || fail 'Cannot detect the GPU.'
+  if grep -q '^export VK_DRIVER_FILES=' <<<"$plan"; then
+    driver_current || { echo 'Missing or outdated patched RADV.' >&2; exit 42; }
+    grep -q '^export VK_DRIVER_FILES=' "$GUFFY_RUNTIME/guffy.env" || fail 'Refresh the GPU plan.'
+  elif grep -q '^export VK_DRIVER_FILES=' "$GUFFY_RUNTIME/guffy.env" 2>/dev/null; then
+    fail 'Refresh the GPU plan.'
+  fi
+  [[ -x $exe && -f $stamp && -f $GUFFY_RUNTIME/prefix.env ]] || fail 'Run setup to prepare this installation.'
   source "$GUFFY_RUNTIME/guffy.env"
   source "$GUFFY_RUNTIME/prefix.env"
-  [[ -x $PROTONPATH/proton && -d $WINEPREFIX ]] || fail 'Proton or its prefix is missing.'
+  [[ -x $PROTONPATH/proton && -d $WINEPREFIX && $WINEPREFIX -ef "$prefix/pfx" ]] || fail 'Proton or its prefix is missing.'
+  [[ -z $proton || $proton -ef "$PROTONPATH" ]] || fail 'Set up the selected Proton version.'
+  if [[ $(cat "$stamp") != "$(identity)" ]]; then
+    [[ -x "$app/bin/victory.exe" ]] || exit 43
+    # Read-only startup check. Refresh bundled files only on explicit Play.
+    if [[ $op == play ]]; then
+      build="$app/bin"
+      stage_runtime
+      identity > "$stamp"
+    fi
+  fi
 }
 case "$op" in
 check) verify;;
@@ -58,30 +103,24 @@ setup)
     (cd "$src" && { cargo xwin --version >/dev/null 2>&1 || cargo install --locked cargo-xwin; } &&
       cargo xwin build --release --locked --target x86_64-pc-windows-msvc -p victory -j2)
   fi
-  install -m755 "$build/victory.exe" "$exe.new"
-  mv "$exe.new" "$exe"
-  if [[ -d "$build/shader-replace" ]]; then
-    cp -a "$build/shader-replace" "$root/bin/shader-replace.new.$$"
-    if [[ -d "$root/bin/shader-replace" ]]; then mv "$root/bin/shader-replace" "$root/bin/shader-replace.old.$$"; fi
-    mv "$root/bin/shader-replace.new.$$" "$root/bin/shader-replace"
-    rm -rf "$root/bin/shader-replace.old.$$"
-  fi
+  stage_runtime
   echo 'Checking graphics hardware'
   "$app/target/release/guffy" plan --write "$GUFFY_RUNTIME" >/dev/null
   args=()
   if grep -q '^export VK_DRIVER_FILES=' "$GUFFY_RUNTIME/guffy.env"; then
-    default="${XDG_DATA_HOME:-$HOME/.local/share}/PengVIn/deps/mesa-inst/share/vulkan/icd.d/radeon_icd.x86_64.json"
-    driver="$GUFFY_CACHE_DIR/pengvin-radv/driver"
-    if [[ -n $icd ]]; then
+    if driver_current; then
+      echo 'Reusing verified patched RADV'
+    elif [[ -n $icd ]]; then
       args+=(--radv-icd "$icd")
-    elif ! (cd "$driver" 2>/dev/null && sha256sum -c --quiet SHA256SUMS); then
+    else
       if [[ ! -f $default ]]; then
         echo 'Building a private copy of patched RADV'
+        managed=1
         export XDG_DATA_HOME="$root/deps"
         work="$root/deps/pengvin-src"
         mkdir -p "$XDG_DATA_HOME"
         if [[ ! -d $work/.git ]]; then git clone --filter=blob:none https://github.com/bit-twins/PengVIn-for-RDNA1.git "$work"; fi
-        (cd "$work" && git checkout --detach 0dd61cbbc2172b580312b50c551c752cc0206806 &&
+        (cd "$work" && git checkout --detach "$revision" &&
           unset CARGO_TARGET_DIR RUSTUP_TOOLCHAIN && cargo build --locked --release -p pengvin -j2 && ./target/release/pengvin setup mesa)
       fi
       args+=(--radv-icd "${XDG_DATA_HOME:-$HOME/.local/share}/PengVIn/deps/mesa-inst/share/vulkan/icd.d/radeon_icd.x86_64.json")
@@ -89,6 +128,11 @@ setup)
   fi
   bash "$app/setup.sh" --non-interactive --no-sysctl --prefix "$prefix" --proton "${proton:-auto}" --init-prefix "${args[@]}"
   [[ -d "$prefix/pfx/drive_c" ]] || fail 'Proton could not initialize the prefix. Check launcher.log.'
+  if [[ ${managed:-0} == 1 ]]; then
+    echo "$revision" > "$cache/managed-revision"
+  elif (( ${#args[@]} )); then
+    rm -f "$cache/managed-revision"
+  fi
   identity > "$stamp"
   verify;;
 play)

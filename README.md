@@ -36,7 +36,10 @@ with the runtime included skips that build.
 3. For existing saves, choose **Local saves** and select the data root
    containing the title ID directory. Leaving it blank uses the new
    prefix. Check this choice before starting a new game.
-4. Select **Save changes**, then **Patch RADV**. On RDNA1 the launcher
+4. Select **Save changes**. Choose **Set up** for a fresh prefix, or
+   **Update runtime** for a source build update. **Patch RADV** appears only
+   when a required driver is missing, damaged or differs from its source.
+   Bundled runtime updates install on **Play**. On RDNA1 the launcher
    imports a trusted patched ICD or builds PengVIn Mesa locally using the
    [Mesa prerequisites](docs/GUIDE.md#patched-radv-on-rdna1).
    The system driver stays intact. Other GPUs skip the driver step.

@@ -3965,8 +3965,8 @@ pub(crate) fn thin_frame(now: std::time::Instant) {
 
 /// The lists to run for a submission of the title's `lists`: with calls
 /// written down, the lists of ours they were translated into (waited for).
-pub(crate) fn thin_submitted(lists: &[This]) -> Vec<This> {
-    thin::submitted(lists)
+pub(crate) fn thin_submitted(lists: &[This]) -> impl std::ops::Deref<Target = [This]> {
+    thin::Batch(thin::submitted(lists))
 }
 
 /// Before the title rewrites a global block's table (the caller lets one

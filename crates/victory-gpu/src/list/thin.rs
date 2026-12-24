@@ -2124,6 +2124,53 @@ fn promote_pending(
     (first, wake)
 }
 
+// PengVIn AMD a430b208 QUEUE_SCRATCH, local to each submitting thread.
+// Take ownership before closing lists so nested submissions get fresh space.
+thread_local! {
+    static OUTPUT: std::cell::Cell<Vec<This>> = const { std::cell::Cell::new(Vec::new()) };
+    static SLOTS: std::cell::Cell<Vec<Option<Arc<Recording>>>> = const { std::cell::Cell::new(Vec::new()) };
+    static PENDING: std::cell::Cell<Vec<Arc<Recording>>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+fn recycle<T: 'static>(
+    slot: &'static std::thread::LocalKey<std::cell::Cell<Vec<T>>>,
+    mut data: Vec<T>,
+) {
+    if (1..=256).contains(&data.capacity()) {
+        data.clear();
+        let _ = slot.try_with(|cell| cell.set(data));
+    }
+}
+
+pub(crate) struct Batch(pub(super) Vec<This>);
+
+impl std::ops::Deref for Batch {
+    type Target = [This];
+
+    fn deref(&self) -> &[This] {
+        &self.0
+    }
+}
+
+impl Drop for Batch {
+    fn drop(&mut self) {
+        recycle(&OUTPUT, std::mem::take(&mut self.0));
+    }
+}
+
+#[test]
+fn submission_recycles_empty_storage_without_retaining_handles() {
+    let outer = Batch(vec![std::ptr::null(); 32]);
+    let address = outer.0.as_ptr();
+    drop(Batch(vec![std::ptr::null(); 4]));
+    drop(outer);
+    let reused = OUTPUT.take();
+    assert!(reused.is_empty());
+    assert_eq!(reused.as_ptr(), address);
+    drop(Batch(Vec::with_capacity(257)));
+    assert_eq!(OUTPUT.take().capacity(), 0);
+}
+
 /// The lists of ours for the title lists of a submission, in order, each
 /// translated to its end (lists not written down as they are).
 ///
@@ -2143,9 +2190,11 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     let mut sleep_us = 0u64;
     let mut inline_lists = 0usize;
     let mut waits = 0usize;
-    let mut out = Vec::with_capacity(lists.len());
-    let mut slots: Vec<Option<Arc<Recording>>> = Vec::with_capacity(lists.len());
-    let mut pending: Vec<Arc<Recording>> = Vec::new();
+    let mut out = OUTPUT.try_with(std::cell::Cell::take).unwrap_or_default();
+    let mut slots = SLOTS.try_with(std::cell::Cell::take).unwrap_or_default();
+    let mut pending = PENDING.try_with(std::cell::Cell::take).unwrap_or_default();
+    out.reserve(lists.len());
+    slots.reserve(lists.len());
     // Pre-mark every incomplete recording in this batch before closing any list
     // so workers waking or hitting a chunk boundary immediately see the full
     // batch (including large recordings near the end of `lists`).
@@ -2275,7 +2324,7 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     // Resolve placeholders in submission order in the original output buffer.
     // Only a missing translated list removes a slot, so written never passes i.
     let mut written = 0;
-    for (i, slot) in slots.into_iter().enumerate() {
+    for (i, slot) in slots.drain(..).enumerate() {
         let list = match slot {
             None => out[i],
             Some(recording) => {
@@ -2290,6 +2339,8 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
         written += 1;
     }
     out.truncate(written);
+    recycle(&SLOTS, slots);
+    recycle(&PENDING, pending);
     let total_us = thin_t0.elapsed().as_micros() as u64;
     crate::host::note_hitch_us(crate::host::HITCH_THIN_WAIT, total_us);
     if threshold != 0 && total_us >= threshold {

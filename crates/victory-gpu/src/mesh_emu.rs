@@ -858,9 +858,17 @@ pub(crate) fn flush_batch(
     let mut extra_root_elided = 0u64;
     let legacy_available = bufs.prep_compact.is_some() && bufs.compact.is_some();
     let ordered_available = bufs.ordered_index.is_some();
+    static LARGE_ONLY: OnceLock<bool> = OnceLock::new();
+    let large_only = ordered_available
+        && *LARGE_ONLY.get_or_init(|| {
+            std::env::var_os("VICTORY_MESH_EMU_INDEXED").is_some_and(|v| v == "large")
+        });
     let (output, indirect_source, ordered_mask, compact, indirect) = mesh_batch_masks(
         items.iter().map(|item| {
-            let ordered_candidate = ordered_available && item.indexed_pso.is_some();
+            let ordered_candidate = ordered_available
+                && item.indexed_pso.is_some()
+                && (!large_only
+                    || index_policy::large_direct(item.direct_groups, item.max_primitives));
             let fits = (legacy_available || ordered_candidate)
                 && compact_fits(
                     bufs.compact_bytes,

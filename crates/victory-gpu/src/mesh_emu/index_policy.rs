@@ -6,19 +6,29 @@ pub(super) fn indexed_unpack_enabled_for(
     wine: bool,
 ) -> bool {
     if wine {
-        return value == Some("ordered") && batch && !compact;
+        return matches!(value, Some("ordered" | "large")) && batch && !compact;
     }
     matches!(value, Some("1" | "2")) && (batch || compact)
 }
 
 #[test]
 fn wine_requires_explicit_ordered_batches() {
-    for value in [None, Some("0"), Some("1"), Some("2"), Some("ordered")] {
+    for value in [
+        None,
+        Some("0"),
+        Some("1"),
+        Some("2"),
+        Some("ordered"),
+        Some("large"),
+    ] {
         for batch in [false, true] {
             for compact in [false, true] {
                 assert_eq!(
                     indexed_unpack_enabled_for(value, batch, compact, true),
-                    matches!((value, batch, compact), (Some("ordered"), true, false))
+                    matches!(
+                        (value, batch, compact),
+                        (Some("ordered" | "large"), true, false)
+                    )
                 );
                 assert_eq!(
                     indexed_unpack_enabled_for(value, batch, compact, false),
@@ -73,4 +83,18 @@ fn indirect_indexing_requires_preparation_even_without_compaction() {
         pipelines(true, true, || Some(1), || Some(2), || None),
         (Some(1), Some(2), None)
     );
+}
+
+// Indirect draw capacity is only an upper bound. Never use it as an estimate
+// of actual work when deciding whether to pay for a second compute pass.
+pub(super) fn large_direct(groups: u32, primitives: u32) -> bool {
+    groups.saturating_mul(primitives) >= 1024
+}
+
+#[test]
+fn direct_work_threshold() {
+    assert!(!large_direct(0, u32::MAX));
+    assert!(!large_direct(31, 32));
+    assert!(large_direct(32, 32));
+    assert!(large_direct(257, 4));
 }

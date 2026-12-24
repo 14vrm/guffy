@@ -10,6 +10,66 @@ first mission and loaded a save inside the Key Lento house. Interior lighting,
 reflections, save reliability and frame pacing still have known issues.
 [Check the tested hardware and limitations](docs/STATUS.md) before installing.
 
+## Open the Linux launcher
+
+Download the **Guffy-Linux-x86_64** artifact from a successful
+[Actions run](https://github.com/14vrm/guffy/actions/workflows/ci.yml).
+Unzip it, extract the enclosed tar archive to preserve the executable
+permission and open the AppImage.
+
+```bash
+tar -xzf Guffy-x86_64.tar.gz
+./Guffy-x86_64.AppImage
+```
+
+If FUSE is unavailable, run `./Guffy-x86_64.AppImage --appimage-extract-and-run`.
+The UI opens without a Rust toolchain. The Linux CI package includes the
+runtime source. Its first setup builds the Proton runtime locally and needs
+the tools listed below, including Linux DXC. A locally packaged release
+with the runtime included skips that build.
+
+1. Open **Game files** and select the directory containing both title files.
+   Enter a Linux path or use **Browse** with Zenity installed.
+2. Keep `~/.guffy` or choose a dedicated writable launcher directory.
+   The location pointer stays at `~/.config/guffy/location`. Switching
+   folders selects a separate installation and leaves existing data in place.
+3. For existing saves, choose **Local saves** and select the data root
+   containing the title ID directory. Leaving it blank uses the new
+   prefix. Check this choice before starting a new game.
+4. Select **Save changes**, then **Patch RADV**. On RDNA1 the launcher
+   imports a trusted patched ICD or builds PengVIn Mesa locally using the
+   [Mesa prerequisites](docs/GUIDE.md#patched-radv-on-rdna1).
+   The system driver stays intact. Other GPUs skip the driver step.
+   Supply an installed Proton folder or leave it blank for verified GE-Proton.
+5. After verification, choose **Play**. Open **View log** for setup or launch
+   errors. The log is replaced on the next setup or launch.
+
+### In-game controls
+
+Open settings with **F10** or tap the top-right corner on a touchscreen
+that provides Windows pointer events or touch-tagged mouse events under
+Proton. Tap a tab, then a setting. Use **Previous** and **Next** to change
+a value, **OK** to confirm and **Back** to cancel or close. **Up** and
+**Down** scroll through options. Keyboard and gamepad navigation remain
+available. **F9** toggles performance statistics. Choose the game default
+in the launcher for settings you want to control in-game.
+
+### Build the launcher locally
+
+Install a C++17 compiler, SDL2 and libpng development headers, pkg-config,
+curl, util-linux, squashfs-tools and DejaVu Sans or Adwaita Sans. The build
+checks the Dear ImGui and AppImage runtime downloads against pinned hashes.
+
+```bash
+bash launcher/package.sh
+./target/Guffy-x86_64.AppImage
+```
+
+To include a previously built Proton runtime, pass its release directory
+to `launcher/package.sh`. It must contain `victory.exe` and the matching
+`shader-replace` directory. A standard in-tree Cargo build stores the
+latter at `target/shader-replace`. Keep game files out of the package.
+
 ## Before you start
 
 - Use x86-64 Linux with a working Vulkan driver and a case-sensitive filesystem.

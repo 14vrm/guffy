@@ -1,6 +1,6 @@
 # Güffy architecture
 
-Güffy builds two executables. The Linux CLI inspects the host and
+Güffy has a native Linux launcher, a host CLI and a Proton runtime. The Linux CLI inspects the host and
 prepares settings. The Windows runtime loads and executes the title under
 Proton. Both come from this repository.
 
@@ -15,6 +15,24 @@ setup.sh
                                       └─ graphics and shader translation
                                            └─ D3D12 → VKD3D-Proton → Vulkan
 ```
+
+## Launcher and overlay
+
+The [Dear ImGui launcher](../launcher/main.cpp) uses SDL2. It stores a
+location pointer under `~/.config/guffy` and preferences in the selected
+folder. [The session helper](../launcher/session.sh) receives positional
+arguments, checks the title directory and runs setup in a child process.
+A setup stamp ties the runtime to the package revision and installation
+paths. The helper checks the host plan and Proton prefix before enabling
+Play and checks them again on launch. It does not install system drivers.
+
+The in-game renderer builds Dear ImGui draw lists from the settings model.
+[The CPU backend](../crates/victory-gpu/src/overlay/imgui.cpp) composites
+the atlas into cached RGB panels. The normal D3D12 upload, HDR conversion
+and resource retirement paths remain in use. Compact HUDs below 80 percent
+scale retain bitmap text. Window events publish normalized coordinates.
+The game input poll resolves taps against the same panel geometry used
+for display and calls the existing menu actions.
 
 ## From setup to launch
 

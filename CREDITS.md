@@ -680,3 +680,9 @@ adapts the visibility history, rate lookup and group safeguards from
 commits `66d550ab9c9046da07c5c4eb015ead6977c2c93d` and
 `ebcfd966d99fe83bb1b181a848c66d8d65de8f64`. Güffy leaves the
 global simulation rate unchanged.
+
+The launcher and in-game overlay use [Dear ImGui v1.91.9b](https://github.com/ocornut/imgui/tree/v1.91.9b)
+by Omar Cornut and contributors (MIT). The launcher uses SDL2 and libpng.
+The Linux bundle uses the [AppImage type 2 runtime](https://github.com/AppImage/type2-runtime/releases/tag/20251108)
+and includes the selected font license. The launcher icon was supplied by
+the project owner and is separate from the source code license.

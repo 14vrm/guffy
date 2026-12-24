@@ -534,8 +534,8 @@ impl<L> CopyBatch<L> {
         self.counts.iter().skip(1).step_by(2).sum()
     }
 
-    fn flush_early(&self) -> bool {
-        self.pending_bytes() >= 256 * 1024
+    fn flush_early(&self, threshold: u64) -> bool {
+        self.pending_bytes() >= threshold
     }
 
     fn contains(&self, class: CopyClass) -> bool {
@@ -551,6 +551,23 @@ impl<L> CopyBatch<L> {
             );
         }
     }
+}
+
+fn early_copy_bytes(setting: Option<&str>) -> u64 {
+    match setting.map(str::trim) {
+        Some("64") => 64 * 1024,
+        Some("1024") => 1024 * 1024,
+        _ => 256 * 1024,
+    }
+}
+
+fn early_copy_threshold() -> u64 {
+    static THRESHOLD: OnceLock<u64> = OnceLock::new();
+    *THRESHOLD.get_or_init(|| {
+        let bytes = early_copy_bytes(std::env::var("VICTORY_EARLY_COPY_KIB").ok().as_deref());
+        tracing::info!(bytes, "early copy queue threshold");
+        bytes
+    })
 }
 
 impl CopyBatch {
@@ -683,40 +700,49 @@ mod copy_span_tests {
 
     #[test]
     fn copy_batch_defers_small_uploads_but_publishes_large_early_dma() {
-        for (bytes, expected) in [(256 * 1024 - 1, 1), (256 * 1024, 2)] {
-            let mut batch = CopyBatch::new();
-            let mut sends = 0;
-            for (class, len) in [(CopyClass::Pieces, bytes), (CopyClass::Heap, 8)] {
-                batch.record_with(
-                    1,
-                    |_| copy_stream::Upload {
-                        to: class as usize,
-                        from: 7,
-                        at: 0,
-                        offset: 0,
-                        len,
-                        class: class as usize,
-                    },
-                    class == CopyClass::Pieces,
-                    || (),
-                    |_, _, _, _, _| class,
-                );
-                if class == CopyClass::Pieces {
-                    assert_eq!(batch.pending_bytes(), bytes);
-                    if batch.flush_early() {
-                        batch.flush_with(|_, tiled, _| {
-                            assert!(tiled);
-                            sends += 1;
-                        });
+        for (value, kib) in [
+            (None, 256),
+            (Some("0"), 256),
+            (Some(" 64 "), 64),
+            (Some("1024"), 1024),
+        ] {
+            let threshold = super::early_copy_bytes(value);
+            assert_eq!(threshold, kib * 1024);
+            for (bytes, expected) in [(threshold - 1, 1), (threshold, 2)] {
+                let mut batch = CopyBatch::new();
+                let mut sends = 0;
+                for (class, len) in [(CopyClass::Pieces, bytes), (CopyClass::Heap, 8)] {
+                    batch.record_with(
+                        1,
+                        |_| copy_stream::Upload {
+                            to: class as usize,
+                            from: 7,
+                            at: 0,
+                            offset: 0,
+                            len,
+                            class: class as usize,
+                        },
+                        class == CopyClass::Pieces,
+                        || (),
+                        |_, _, _, _, _| class,
+                    );
+                    if class == CopyClass::Pieces {
+                        assert_eq!(batch.pending_bytes(), bytes);
+                        if batch.flush_early(threshold) {
+                            batch.flush_with(|_, tiled, _| {
+                                assert!(tiled);
+                                sends += 1;
+                            });
+                        }
                     }
                 }
+                batch.flush_with(|_, tiled, _| {
+                    assert_eq!(tiled, expected == 1);
+                    sends += 1;
+                });
+                assert_eq!(sends, expected);
+                assert_eq!(batch.pending_bytes(), 0);
             }
-            batch.flush_with(|_, tiled, _| {
-                assert_eq!(tiled, expected == 1);
-                sends += 1;
-            });
-            assert_eq!(sends, expected);
-            assert_eq!(batch.pending_bytes(), 0);
         }
     }
 
@@ -15760,7 +15786,7 @@ impl Host {
                 self.small_send(this_submission, prelude_sends.as_mut(), &mut copy_batch);
             }
             // Only large DMA is worth starting during CPU preparation.
-            if copy_batch.flush_early() {
+            if copy_batch.flush_early(early_copy_threshold()) {
                 copy_batch.publish(self, this_submission);
             }
         }

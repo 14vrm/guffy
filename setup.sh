@@ -288,20 +288,20 @@ if [ ! -d "$PREFIX/pfx" ]; then
   mkdir -p "$PREFIX/pfx"
 fi
 
-cat > "$RUNTIME/prefix.env" <<EOF
-# Prefix and compatibility-tool settings. Source after guffy.env.
-export STEAM_COMPAT_DATA_PATH="$PREFIX"
-export STEAM_COMPAT_CLIENT_INSTALL_PATH="$RUNTIME/steam-client"
-export WINEPREFIX="$PREFIX/pfx"
-export WINEDLLOVERRIDES="d3d12,d3d12core,d3d11,dxgi=n,b"
-export WINE_LARGE_ADDRESS_AWARE="1"
-export PROTON_LOG_DIR="$RUNTIME/proton-logs"
-EOF
+{
+  echo '# Prefix and compatibility-tool settings. Source after guffy.env.'
+  printf 'export STEAM_COMPAT_DATA_PATH=%q\n' "$PREFIX"
+  printf 'export STEAM_COMPAT_CLIENT_INSTALL_PATH=%q\n' "$RUNTIME/steam-client"
+  printf 'export WINEPREFIX=%q\n' "$PREFIX/pfx"
+  echo 'export WINEDLLOVERRIDES="d3d12,d3d12core,d3d11,dxgi=n,b"'
+  echo 'export WINE_LARGE_ADDRESS_AWARE="1"'
+  printf 'export PROTON_LOG_DIR=%q\n' "$RUNTIME/proton-logs"
+} > "$RUNTIME/prefix.env"
 mkdir -p "$RUNTIME/proton-logs"
 info "wrote $RUNTIME/prefix.env"
 
 if [ -n "${PROTONPATH:-}" ]; then
-  printf 'export PROTONPATH="%s"\n' "$PROTONPATH" >> "$RUNTIME/prefix.env"
+  printf 'export PROTONPATH=%q\n' "$PROTONPATH" >> "$RUNTIME/prefix.env"
 fi
 
 if [ "$INIT_PREFIX" -eq 1 ] && [ -n "${PROTONPATH:-}" ]; then

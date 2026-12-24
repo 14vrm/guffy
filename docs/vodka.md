@@ -2130,3 +2130,28 @@ safeguard while investigating the longer waits. On both off runs the
 street captures showed the character, road, vehicles and foliage. Both
 logged a suspend timeout on exit without a recorded game exception or
 kernel GPU reset.
+
+### Adaptive dispatch with dedicated transfers and Wine reservation
+
+With reservation on, two further runs enabled
+`VICTORY_INDIRECT_ADAPTIVE_SPLIT=1`. Both logs confirmed the shorter
+decal resolve. The controls are the first two rows above.
+
+| Dispatch | FPS | 1% low FPS | P99 ms | Worst ms | Mesh items/frame |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Adaptive | 25.57 | 14.82 | 60.38 | 91.36 | 6,126 |
+| Adaptive | 26.33 | 15.12 | 61.00 | 71.01 | 5,755 |
+
+Matching 100-item bins with at least 20 frames in every run and weighting
+by the smallest count per bin gave 26.24 and 26.52 FPS for fixed dispatch
+and 26.87 and 25.62 FPS for adaptive. The 1% lows improved in both raw
+samples, but the average gain at similar mesh counts did not repeat.
+Keep adaptive dispatch optional.
+
+Half-second samples during gameplay showed 88.1% and 89.9% mean GPU
+utilization. Total device VRAM peaked at 7.43 and 7.44 GiB. Process RSS
+peaked at 7.55 and 7.47 GiB with zero process swap reported. Both runs
+had some system swap reads and no swap writes during sampling.
+Both captures showed the character, road, traffic and trees. Neither run
+logged a pipeline wait or GPU reset. Both logged a suspend timeout on
+close. Around ten dropped indirect executions per frame remain unresolved.

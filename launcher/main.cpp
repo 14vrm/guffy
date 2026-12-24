@@ -371,10 +371,12 @@ struct App {
     InputTextWithHint("##path", hint, &edit[id]);
     if (button(984, y + 27, 144, 44, "Browse", IM_COL32(55, 54, 55, 255),
                white)) {
-      auto file =
-          popen(id == 4 ? "zenity --file-selection --file-filter='*.json'"
-                        : "zenity --file-selection --directory",
-                "r");
+      string picker = fs::exists("/.flatpak-info")
+                          ? "flatpak-spawn --host --directory=/ "
+                          : "";
+      picker += id == 4 ? "zenity --file-selection --file-filter='*.json'"
+                        : "zenity --file-selection --directory";
+      auto file = popen(picker.c_str(), "r");
       if (file) {
         char path[4096];
         if (fgets(path, sizeof path, file)) {
@@ -709,6 +711,10 @@ int main(int argc, char **argv) {
   if (!getenv("HOME"))
     return 1;
   bool smoke = argc == 2 && string(argv[1]) == "--smoke-test";
+  const char *desktopId = "io.github._14vrm.Guffy";
+  SDL_setenv("SDL_VIDEO_X11_WMCLASS", desktopId, 1);
+  SDL_setenv("SDL_VIDEO_WAYLAND_WMCLASS", desktopId, 1);
+  SDL_SetHint("SDL_APP_ID", desktopId);
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
     std::cerr << SDL_GetError();
     return 1;

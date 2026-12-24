@@ -44,7 +44,7 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
-  appimage:
+  linux-packages:
     runs-on: ubuntu-24.04
     needs: check
     timeout-minutes: 30
@@ -53,13 +53,14 @@ jobs:
       - name: Install Linux launcher dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsdl2-dev libpng-dev fonts-dejavu-core squashfs-tools pkg-config
+          sudo apt-get install -y libsdl2-dev libpng-dev fonts-dejavu-core squashfs-tools pkg-config flatpak imagemagick desktop-file-utils
           channel=$(python3 -c 'import tomllib; print(tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])')
           rustup toolchain install "$channel" --profile minimal
           echo "RUSTUP_TOOLCHAIN=$channel" >> "$GITHUB_ENV"
       - name: Build and test the native launcher
         run: |
-          bash launcher/package.sh
+          GUFFY_FLATPAK=1 bash launcher/package.sh
+          bash tests/flatpak.sh
           bash tests/launcher.sh
           SDL_VIDEODRIVER=dummy target/Guffy-x86_64.AppImage --appimage-extract-and-run --smoke-test
           tar -C target -czf Guffy-x86_64.tar.gz Guffy-x86_64.AppImage
@@ -67,4 +68,9 @@ jobs:
         with:
           name: Guffy-Linux-x86_64
           path: Guffy-x86_64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Guffy-Flatpak-x86_64
+          path: target/Guffy-x86_64.flatpak
           if-no-files-found: error

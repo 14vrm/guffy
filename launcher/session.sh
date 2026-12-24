@@ -2,6 +2,12 @@
 # Every user value is passed as one argument. Never evaluate the launcher file.
 set -eo pipefail
 umask 077
+if [[ -f /.flatpak-info && $PWD == /app/guffy ]]; then
+  # Use the host path of this exact deployment, even across an update.
+  bundle=$(sed -n 's/^app-path=//p' /.flatpak-info)
+  [[ $bundle == /*/files ]] || { echo "Cannot locate the Flatpak deployment." >&2; exit 1; }
+  exec flatpak-spawn --host --directory=/ bash "$bundle/guffy/launcher/session.sh" "$@"
+fi
 if [[ -v GUFFY_LD_PATH ]];then export LD_LIBRARY_PATH="$GUFFY_LD_PATH";fi
 app=$(cd "$(dirname "$0")/.." && pwd)
 op=$1 root=$2 game=$3 saves=$4 proton=$5 icd=$6 resolution=$7

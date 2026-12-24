@@ -10,7 +10,13 @@ trap 'rm -rf "$dir"' EXIT
 root=$dir/AppDir
 mkdir -p "$root"/{launcher,lib,tasks,target/release}
 cp launcher/{guffy.png,session.sh} "$root/launcher"
-cp launcher/guffy.png "$root/guffy.png"
+id=io.github._14vrm.Guffy
+share=$root/usr/share
+icons=$share/icons/hicolor/256x256/apps
+mkdir -p "$icons" "$share/applications"
+if command -v magick >/dev/null;then resize=magick;else resize=convert;fi
+"$resize" launcher/guffy.png -resize 256x256 -gravity center -background none -extent 256x256 "$icons/$id.png"
+cp "$icons/$id.png" "$root/$id.png"
 cp target/launcher/guffy "$root/"
 cp target/release/guffy "$root/target/release"
 cp setup.sh LICENSE NOTICE CREDITS.md "$root"
@@ -40,16 +46,22 @@ fi
 for copyright in /usr/share/doc/{libsdl2-2.0-0,libpng16-16t64,libpng16-16}/copyright /usr/share/licenses/{sdl2,sdl2-compat,libpng}/LICENSE;do
   if [[ -f $copyright ]];then cp "$copyright" "$root/$(basename "$(dirname "$copyright")")-LICENSE.txt";fi
 done
-cat > "$root/guffy.desktop" <<'DESKTOP'
+cat > "$root/$id.desktop" <<DESKTOP
 [Desktop Entry]
 Type=Application
 Name=Güffy
 Exec=guffy
-Icon=guffy
+Icon=$id
+StartupWMClass=$id
 Categories=Game;
 Terminal=false
 DESKTOP
-ln -s guffy.png "$root/.DirIcon"
+cp "$root/$id.desktop" "$share/applications/"
+desktop-file-validate "$root/$id.desktop"
+ln -s "$id.png" "$root/.DirIcon"
+if [[ ${GUFFY_FLATPAK:-0} == 1 ]]; then
+  bash launcher/flatpak.sh "$root" "$dir"
+fi
 cat > "$root/AppRun" <<'RUN'
 #!/bin/bash
 set -e

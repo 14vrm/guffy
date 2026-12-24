@@ -44,6 +44,28 @@ with the runtime included skips that build.
 5. After verification, choose **Play**. Open **View log** for setup or launch
    errors. The log is replaced on the next setup or launch.
 
+
+### Flatpak
+
+Download and unzip the **Guffy-Flatpak-x86_64** Actions artifact. Install
+the bundle in your software center or run these commands with Flathub
+configured for GNOME Platform 51.
+
+```bash
+flatpak install --user ./Guffy-x86_64.flatpak
+flatpak run io.github._14vrm.Guffy
+```
+
+Both packages share the launcher directory, settings and selected saves.
+Use one at a time. The Flatpak exports the Güffy icon to the desktop menu.
+For AppImage, use your desktop's AppImage integration to register the
+embedded desktop entry and icon.
+
+The Flatpak UI can read and write host files. It runs
+the folder picker, setup and Proton on the host through `flatpak-spawn`.
+This grants host command access. Only install a build you trust.
+The same host tools are required for first setup in either package.
+
 ### Console graphics and individual settings
 
 Under **Graphics**, choose the **console profile** that the game sees.
@@ -79,8 +101,12 @@ in the launcher for settings you want to control in-game.
 
 ### Build the launcher locally
 
+To build both formats, install Flatpak and run
+`GUFFY_FLATPAK=1 bash launcher/package.sh`. Both files land in `target/`.
+
+
 Install a C++17 compiler, SDL2 and libpng development headers, pkg-config,
-curl, util-linux, squashfs-tools and DejaVu Sans or Adwaita Sans. The build
+curl, util-linux, ImageMagick, desktop-file-utils, squashfs-tools and DejaVu Sans or Adwaita Sans. The build
 checks the Dear ImGui and AppImage runtime downloads against pinned hashes.
 
 ```bash

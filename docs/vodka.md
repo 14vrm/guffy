@@ -2041,3 +2041,32 @@ The compute program identified as `CS_TAA2_Resolve` in the LumeGX review
 (`639af729ff90d8241d82d04825c17ad79a7a0f98`,
 `docs/oldwolf-v0.3.3-review.md`) measured 1.90 ms in both runs.
 These measurements include timestamp overhead.
+
+### Early copy submission with dedicated RADV transfers
+
+The renderer normally sends at least 256 KiB of pending uploads to the
+copy queue before CPU preparation continues. Smaller batches can merge
+with later uploads. To compare schedules, set `VICTORY_EARLY_COPY_KIB`
+to `64` or `1024`. Other values preserve 256 KiB. The switch leaves
+the dependency waits and the final drain in place.
+
+Each RX 5700 run loaded a fresh copy of the same street save. The
+48-second sample began after 16 seconds of settling. All used the
+transfer queue, a 4 KiB heap gap with a 4 MiB budget, synchronized
+texture views, hardware DRED, grid 64 and Series S TAAU from 1280×720
+to 1920×1080. Async compute and frame generation were off.
+
+| Threshold KiB | FPS | Matched FPS | 1% low FPS | P99 ms | Mesh items/frame | Peak local GiB |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 25.92 | 26.22 | 14.92 | 59.60 | 5,961 | 7.08 |
+| 256 | 25.85 | 26.08 | 14.92 | 58.35 | 5,929 | 7.03 |
+| 1024 | 26.38 | 26.27 | 14.57 | 61.73 | 5,805 | 7.06 |
+
+Matching used the same mesh count groups as the transfer queue test.
+Traffic differed across captures. All three runs exited with code zero,
+logged a suspend timeout on window close and recorded no pipeline waits
+during sampling. The kernel logs showed no GPU resets. Dropped draws
+ranged from 5.2 to 10.4 per frame. The captures showed intact street
+geometry, foliage, characters and vehicles. They cannot establish visual
+parity in motion or indoors. The default had the lowest P99 frame time.
+Repeat the comparison before adopting either small average FPS gain.

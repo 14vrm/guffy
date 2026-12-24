@@ -89,6 +89,44 @@ cache identity. Set one at a time before launch and unset it to revert.
   `empty pool slot avoided lock`. An uneventful load alone cannot confirm
   that a previous crash is fixed.
 
+## Experimental offscreen crowd scheduling
+
+Set `VICTORY_CROWD_OFFSCREEN=probe` to sample the scheduling decisions
+without changing updates. Use `1` for the experiment and unset the variable
+to restore the original scheduler. Neither mode changes shader cache identity.
+
+After the game distributes simulation work, Bittersweet can postpone a
+pending pedestrian update by one frame. The pedestrian must be more than
+50 meters from the player and outside all tracked views for nine consecutive
+frames. Entity and frame parity stagger the requests. Nearby people,
+multi-person groups, forced updates and the player keep the game schedule.
+Distant combatants can still be delayed if they pass all eligibility checks.
+Crowd density, traffic, rendering distances and graphics settings stay unchanged.
+
+Check `crowd: offscreen pass totals` in the runtime log. Each line samples
+one frame every 240 frames. `hidden` counts pedestrians past the visibility
+grace period. `eligible` counts the subset that passed the remaining checks
+on that frame. Compare repeated runs with the same street save and camera,
+and check motion when turning quickly or approaching a crowd.
+
+### Busy street measurements
+
+The original scheduler remains the default. On a Ryzen 5 5600 and RX 5700,
+two 48-second samples per setting from the same stationary street save gave
+the following means. Series S used the game upscaler at 1280×720 with
+1920×1080 output and frame generation off. The scene averaged about 7,450
+mesh items per frame. Pedestrians and traffic varied between loads.
+
+| Simulation policy | FPS | 1% low FPS | P99 frame time |
+| --- | ---: | ---: | ---: |
+| Original | 23.08 | 12.17 | 77.42 ms |
+| Offscreen delay | 23.01 | 10.88 | 77.30 ms |
+| Six workers per wake, original cadence | 22.86 | 11.51 | 77.95 ms |
+
+Neither experiment consistently improved FPS. A 286 ms frame during the
+second delay run coincided with a pipeline wait. These short samples cannot
+isolate the effect on rare stalls or establish animation quality in motion.
+
 ## Experimental CPU audio mixing
 
 Set `VICTORY_NATIVE_MIXER=1` before launch to test four routines from

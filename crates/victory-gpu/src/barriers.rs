@@ -1618,6 +1618,38 @@ pub(crate) fn clamp_after(list: &HostList, dst: &ID3D12Resource) {
 }
 
 fn record_buffers(list: &HostList, barriers: &[Buffer]) {
+    record_buffers_on(&list.list7, barriers);
+}
+
+// Adapted from lighterme, Vodka #9 (c73e2333). A UAV-only barrier does
+// not order copy reads after shader writes. Keep each source scoped.
+pub(crate) fn around_buffer_reads<'a>(
+    list: &ID3D12GraphicsCommandList,
+    sources: impl Iterator<Item = &'a ID3D12Resource>,
+    copies: impl FnOnce(),
+) {
+    let list7: ID3D12GraphicsCommandList7 = list.cast().unwrap_or_else(|e| {
+        crate::host::fail(format_args!("readback list lacks enhanced barriers ({e})"))
+    });
+    let mut barriers: smallvec::SmallVec<[Buffer; 8]> = sources
+        .map(|src| Buffer {
+            sync: [SYNC_ALL, SYNC_COPY],
+            access: [ACCESS_COMMON, ACCESS_COPY_SOURCE],
+            resource: src.as_raw(),
+            offset: 0,
+            size: u64::MAX,
+        })
+        .collect();
+    record_buffers_on(&list7, &barriers);
+    copies();
+    for barrier in &mut barriers {
+        barrier.sync.reverse();
+        barrier.access.reverse();
+    }
+    record_buffers_on(&list7, &barriers);
+}
+
+fn record_buffers_on(list7: &ID3D12GraphicsCommandList7, barriers: &[Buffer]) {
     let group = D3D12_BARRIER_GROUP {
         Type: D3D12_BARRIER_TYPE_BUFFER,
         NumBarriers: barriers.len() as u32,
@@ -1627,7 +1659,7 @@ fn record_buffers(list: &HostList, barriers: &[Buffer]) {
     };
     // SAFETY: Buffer matches D3D12_BUFFER_BARRIER. Callers hold the
     // resources and the slice through this call on an open list.
-    unsafe { list.list7.Barrier(&[group]) };
+    unsafe { list7.Barrier(&[group]) };
 }
 
 fn card_copy_barriers_before(

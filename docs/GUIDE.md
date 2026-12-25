@@ -98,7 +98,14 @@ use it to construct the executable name as in the README.
 
 ## DualSense input and PlayStation prompts
 
-Connect the controller before launch. To prefer the physical Sony pad over
+With `Prompts = auto` in `bindings.ini` (the default), press a button, pull
+a trigger or move a stick to switch the in-game symbols. DualSense and
+DualShock use PlayStation symbols. Xbox and unidentified XInput controllers
+use the original Xbox symbols. Keyboard and mouse input selects keycaps.
+A button held on another pad does not continually reclaim the prompts.
+
+If Steam Input exposes only a virtual Xbox controller, Güffy may have no
+way to identify the underlying pad. To prefer the physical Sony pad over
 a duplicate Xbox device under Proton, add these lines after sourcing the
 environment files in the [launch instructions](../README.md#3-launch).
 
@@ -109,9 +116,10 @@ export VICTORY_PROMPTS=playstation
 
 Native mode gives the Sony controller priority while it reports input.
 The fixed prompt style keeps PlayStation symbols visible even after a
-keyboard press. Use `VICTORY_PROMPTS=auto` for mixed input. Changes take
-effect when the game reloads the prompt artwork. Animated prompts can
-retain the original icons.
+keyboard press. Use `VICTORY_PROMPTS=auto` for mixed input. Restart after changing
+a forced style. Automatic changes appear live on supported builds. If the
+lookup hook is unavailable, symbols refresh when the game reloads the
+prompt artwork. Animated prompts can retain the original icons.
 
 The native HID reader supports rumble, adaptive triggers, light bar and
 touchpad input over Bluetooth and USB. Leave `VICTORY_DS_TRIGGERS` unset

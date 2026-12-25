@@ -187,7 +187,7 @@ pub fn run(
     };
     // On-screen button prompts (PC keyboard key caps, PlayStation, or stock Xbox):
     //   VICTORY_PROMPTS env var overrides; otherwise `Prompts` in `bindings.ini`
-    //   (`auto` selects PC keyboard key caps whenever `bindings.ini` is active).
+    //   (`auto` follows the last active input device).
     {
         use victory_game::prompts::Style;
         use victory_hle::modules::gameinput::mnk::{self, PromptMode};

@@ -968,8 +968,175 @@ impl HidPresses {
     }
 }
 
+// Keep the last deliberate motion as the reference point. A held stick or
+// repeated packet must not take prompts back from another controller.
+#[derive(Default)]
+struct PromptPad {
+    id: u64,
+    previous: PadState,
+}
+
+impl PromptPad {
+    fn sample(&mut self, sample: Option<(u64, PadState)>) -> u8 {
+        let Some((id, pad)) = sample else {
+            *self = Self::default();
+            return 0;
+        };
+        if self.id != id {
+            self.id = id;
+            self.previous = PadState::default();
+        }
+        let old = &mut self.previous;
+        let pressed = pad.buttons & !old.buttons != 0;
+        old.buttons = pad.buttons;
+        let mut motion = false;
+        for (axis, value) in [
+            (&mut old.left_x, pad.left_x),
+            (&mut old.left_y, pad.left_y),
+            (&mut old.right_x, pad.right_x),
+            (&mut old.right_y, pad.right_y),
+            (&mut old.left_trigger, pad.left_trigger),
+            (&mut old.right_trigger, pad.right_trigger),
+        ] {
+            if value.abs() <= 0.20 {
+                *axis = 0.0;
+            } else if value.abs() > 0.25 && (value - *axis).abs() >= 0.10 {
+                motion |= value.signum() != axis.signum() || value.abs() > axis.abs();
+                *axis = value;
+            }
+        }
+        if pressed { 2 } else { u8::from(motion) }
+    }
+}
+
+#[derive(Default)]
+struct PromptPads {
+    slots: [PromptPad; PADS],
+    sony: PromptPad,
+    // XInput may deliver the same Sony button one or two polls after HID.
+    recent_buttons: [u32; 2],
+}
+
+impl PromptPads {
+    fn changed(
+        &mut self,
+        pads: &[Option<PadState>; PADS],
+        ids: &[u32; PADS],
+        ps: &[bool; PADS],
+        hid: Option<(u64, PadState)>,
+        native: bool,
+    ) -> Option<LastInput> {
+        let prior = self.sony.previous.buttons;
+        let same = hid.is_some_and(|(id, _)| id == self.sony.id);
+        let mut sony = self.sony.sample(hid);
+        if !same {
+            self.recent_buttons = [0; 2];
+        }
+        let held = self.sony.previous.buttons;
+        let mirrored = held & (self.recent_buttons[0] | self.recent_buttons[1]);
+        self.recent_buttons = [
+            held & if same { !prior } else { u32::MAX },
+            self.recent_buttons[0],
+        ];
+        let mut xbox = 0;
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            let prior = slot.previous.buttons;
+            let event = slot.sample(pads[i].map(|pad| (u64::from(ids[i]), pad)));
+            if native && hid.is_some() {
+                continue;
+            }
+            if ps[i] {
+                sony = sony.max(event);
+            } else {
+                let down = slot.previous.buttons & !prior;
+                if down == 0 || down & !mirrored != 0 {
+                    xbox = xbox.max(event);
+                }
+            }
+        }
+        // Buttons outrank motion. Prefer the physical Sony report if Proton
+        // mirrors the same action through a virtual XInput pad.
+        if xbox > sony {
+            Some(LastInput::Pad)
+        } else if sony != 0 {
+            Some(LastInput::PlayStationPad)
+        } else {
+            None
+        }
+    }
+}
+
+#[test]
+fn prompts_ignore_delayed_xinput_echo_but_accept_another_button() {
+    let mut tracker = PromptPads::default();
+    let mut pads = [None; PADS];
+    let button = PadState {
+        buttons: A,
+        ..Default::default()
+    };
+    let mut poll = |pads: &[Option<PadState>; PADS]| {
+        tracker.changed(pads, &[0; PADS], &[false; PADS], Some((1, button)), false)
+    };
+    assert_eq!(poll(&pads), Some(LastInput::PlayStationPad));
+    pads[0] = Some(button);
+    assert_eq!(poll(&pads), None);
+    pads[0].as_mut().unwrap().buttons |= B;
+    assert_eq!(poll(&pads), Some(LastInput::Pad));
+}
+
+#[test]
+fn prompts_follow_fresh_controller_actions() {
+    use LastInput::{Pad, PlayStationPad};
+    let mut tracker = PromptPads::default();
+    let mut pads = [None; PADS];
+    let mut ids = [0; PADS];
+    let mut ps = [false; PADS];
+    ps[1] = true;
+    let button = PadState {
+        buttons: A,
+        ..Default::default()
+    };
+    pads[1] = Some(button);
+    assert_eq!(
+        tracker.changed(&pads, &ids, &ps, None, false),
+        Some(PlayStationPad)
+    );
+    pads[0] = Some(button);
+    assert_eq!(tracker.changed(&pads, &ids, &ps, None, false), Some(Pad));
+    assert_eq!(tracker.changed(&pads, &ids, &ps, None, false), None);
+    pads[1].as_mut().unwrap().left_x = 0.12;
+    assert_eq!(tracker.changed(&pads, &ids, &ps, None, false), None);
+    pads[1].as_mut().unwrap().left_x = 0.8;
+    assert_eq!(
+        tracker.changed(&pads, &ids, &ps, None, false),
+        Some(PlayStationPad)
+    );
+    pads[1].as_mut().unwrap().left_x = 0.78;
+    assert_eq!(tracker.changed(&pads, &ids, &ps, None, false), None);
+    ids[0] = 9;
+    assert_eq!(tracker.changed(&pads, &ids, &ps, None, false), Some(Pad));
+    pads[0] = None;
+    assert_eq!(tracker.changed(&pads, &ids, &ps, None, false), None);
+    pads[0] = Some(button);
+    assert_eq!(
+        tracker.changed(&pads, &ids, &ps, Some((1, button)), false),
+        Some(PlayStationPad)
+    );
+    pads[0].as_mut().unwrap().buttons |= B;
+    assert_eq!(
+        tracker.changed(&pads, &ids, &ps, Some((1, button)), true),
+        None
+    );
+    pads[0].as_mut().unwrap().right_trigger = 0.7;
+    assert_eq!(
+        tracker.changed(&pads, &ids, &ps, Some((1, button)), false),
+        Some(Pad)
+    );
+}
+
 #[derive(Default)]
 struct AutoHid {
+    prompts: PromptPads,
     id: Option<u64>,
     presses: HidPresses,
     slots: [HostOverlap; PADS],
@@ -1008,7 +1175,10 @@ impl AutoHid {
         if mode == playstation::Mode::Auto {
             self.route(pads, reports.first_mut());
         } else {
-            *self = Self::default();
+            *self = Self {
+                prompts: std::mem::take(&mut self.prompts),
+                ..Self::default()
+            };
         }
     }
 
@@ -2133,7 +2303,21 @@ impl Hub {
             stats::poll_host(wait, typed.elapsed());
             (pads, host_ids, ps_slots, keys, scripted, script_b)
         };
-        auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
+        // Identify the original input before virtual-pad suppression or scripts.
+        let mut raw_hid = None;
+        auto.sample_into(mode, &pads, &ps_slots, reports, |out| {
+            playstation::pads_into(out);
+            raw_hid = out.first().copied();
+        });
+        if let Some(input) = auto.prompts.changed(
+            &pads,
+            &host_ids,
+            &ps_slots,
+            raw_hid,
+            mode == playstation::Mode::Native,
+        ) {
+            note_input(input);
+        }
         {
             let mut targets = lock(&self.motor_targets);
             if mode == playstation::Mode::Native {
@@ -2152,7 +2336,6 @@ impl Hub {
         let hid_ps_pad = hid.map(|(_, pad)| pad);
         let activity = select_host_pads(mode, &mut pads, activity, hid_ps_pad);
         if let Some(input) = activity {
-            note_input(input);
             menumouse::on_pad_activity();
             if !HOST_PAD_USED.load(Ordering::Relaxed) {
                 HOST_PAD_USED.store(true, Ordering::Relaxed);

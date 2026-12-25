@@ -387,7 +387,7 @@ impl Default for AimSettings {
 /// On-screen button prompt style (`Prompts` in `bindings.ini`, read at startup).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PromptMode {
-    /// Keyboard key caps while `bindings.ini` is active, stock Xbox icons otherwise.
+    /// Follow the last active keyboard, mouse, PlayStation or Xbox-style pad.
     #[default]
     Auto,
     /// Force PC keyboard & mouse key caps matching `bindings.ini`.

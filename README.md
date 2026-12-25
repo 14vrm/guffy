@@ -108,6 +108,10 @@ The save data folder determines which settings file you see.
 
 ### In-game controls
 
+Button prompts follow the last controller you use. With automatic prompts
+enabled, press a button to switch between PlayStation and Xbox symbols.
+See [controller detection and manual overrides](docs/GUIDE.md#dualsense-input-and-playstation-prompts).
+
 Press **F10** to open the Dear ImGui settings menu. On a touchscreen,
 tap the top-right corner. Touch requires pointer events or touch-tagged
 mouse events under Proton.

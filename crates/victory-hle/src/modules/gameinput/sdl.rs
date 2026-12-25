@@ -166,6 +166,8 @@ api! {
     open_gamepad: c"SDL_OpenGamepad" => unsafe extern "C" fn(u32) -> Gamepad,
     close_gamepad: c"SDL_CloseGamepad" => unsafe extern "C" fn(Gamepad),
     gamepad_connected: c"SDL_GamepadConnected" => unsafe extern "C" fn(Gamepad) -> bool,
+    get_gamepad_type: c"SDL_GetGamepadType" => unsafe extern "C" fn(Gamepad) -> c_int,
+    get_gamepad_vendor: c"SDL_GetGamepadVendor" => unsafe extern "C" fn(Gamepad) -> u16,
     get_gamepad_name: c"SDL_GetGamepadName" => unsafe extern "C" fn(Gamepad) -> *const c_char,
     get_gamepad_button: c"SDL_GetGamepadButton" => unsafe extern "C" fn(Gamepad, c_int) -> bool,
     get_gamepad_axis: c"SDL_GetGamepadAxis" => unsafe extern "C" fn(Gamepad, c_int) -> i16,
@@ -239,7 +241,18 @@ unsafe fn text(s: *const c_char) -> String {
     }
 }
 
-fn is_playstation_name(name: &str) -> bool {
+fn playstation_layout(kind: c_int, vendor: u16, name: &str) -> bool {
+    // SDL_GamepadType (SDL3). Explicit layout wins for remapped devices.
+    match kind {
+        2 | 3 => return false, // Xbox 360 / One
+        4..=6 => return true,  // PS3 / PS4 / PS5
+        _ => {}
+    }
+    match vendor {
+        0x054c => return true,
+        0x045e => return false,
+        _ => {}
+    }
     let lower = name.to_ascii_lowercase();
     lower.contains("dualsense")
         || lower.contains("dualshock")
@@ -274,20 +287,23 @@ struct Shared {
 pub(super) struct Sdl {
     shared: Arc<Shared>,
     packets: Packets,
+    ps_slots: [bool; PADS],
 }
 
 impl Source for Sdl {
     fn pad(&mut self, slot: usize) -> Option<(PadState, u32)> {
+        self.ps_slots[slot] = false;
         let Some(pad) = lock(&self.shared.pads)[slot] else {
             self.packets.gone(slot);
             return None;
         };
+        self.ps_slots[slot] = pad.is_playstation;
         self.packets.read(slot, pad.changes, pad.down);
         Some((pad.state, pad.id))
     }
 
     fn pad_is_playstation(&self, slot: usize) -> bool {
-        lock(&self.shared.pads)[slot].is_some_and(|p| p.is_playstation)
+        self.ps_slots[slot]
     }
 
     fn keys(&mut self) -> Vec<KeyState> {
@@ -322,6 +338,7 @@ pub(super) fn start() -> Result<Box<dyn Source>, String> {
             Ok(Box::new(Sdl {
                 shared,
                 packets: Packets::default(),
+                ps_slots: [false; PADS],
             }))
         }
         Ok(Err(why)) => Err(why),
@@ -378,6 +395,7 @@ struct Pad {
     id: u32,
     gamepad: Gamepad,
     name: String,
+    is_playstation: bool,
     raw: Raw,
     /// The speeds being held, and when they were last sent.
     rumble: Option<(Motors, Instant)>,
@@ -535,13 +553,21 @@ impl Thread<'_> {
             }
             // SAFETY: an open gamepad; its name or null.
             let name = unsafe { text((self.api.get_gamepad_name)(gamepad)) };
-            let is_playstation = is_playstation_name(&name);
+            // SAFETY: the SDL worker owns this open gamepad until disconnect.
+            let (kind, vendor) = unsafe {
+                (
+                    (self.api.get_gamepad_type)(gamepad),
+                    (self.api.get_gamepad_vendor)(gamepad),
+                )
+            };
+            let is_playstation = playstation_layout(kind, vendor, &name);
             tracing::info!(slot, is_playstation, "host pads: connected: {name}");
             let raw = Raw::read(&self.api, gamepad);
             self.pads[slot] = Some(Pad {
                 id,
                 gamepad,
                 name,
+                is_playstation,
                 raw,
                 rumble: None,
             });
@@ -572,7 +598,7 @@ impl Thread<'_> {
                     state: raw.state(),
                     down: raw.down(),
                     changes: self.changes[slot],
-                    is_playstation: is_playstation_name(&pad.name),
+                    is_playstation: pad.is_playstation,
                 });
             }
         }
@@ -653,6 +679,18 @@ fn pump() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prompt_layout_uses_type_then_vendor_then_name() {
+        for kind in 4..=6 {
+            assert!(playstation_layout(kind, 0, "Wireless Controller"));
+        }
+        assert!(playstation_layout(1, 0x054c, "Wireless Controller"));
+        assert!(playstation_layout(0, 0, "DualSense Edge"));
+        assert!(!playstation_layout(3, 0x054c, "DualSense"));
+        assert!(!playstation_layout(2, 0, "Xbox 360"));
+        assert!(!playstation_layout(0, 0, "Generic"));
+    }
 
     #[test]
     fn explicit_native_wins_over_sdl_without_changing_other_modes() {

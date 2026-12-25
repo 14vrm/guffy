@@ -1,3 +1,5 @@
+<img src="launcher/guffy.png" width="96" alt="Güffy icon">
+
 # Güffy
 
 Güffy is an experimental Linux compatibility layer for Xbox Series X|S
@@ -49,6 +51,9 @@ with the runtime included skips that build.
    For shader preparation diagnostics, compare `runtime.log` with
    `runtime.previous.log` in the selected launcher folder. A custom
    `VICTORY_LOG_FILE` keeps its own location and bypasses rotation.
+   Keep the same launcher folder between sessions to reuse the shader cache.
+   A new folder starts cold. Driver or shader translator changes may require
+   rebuilding some pipelines even when your saves are unchanged.
 
 
 ### Flatpak

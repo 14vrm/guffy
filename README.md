@@ -20,18 +20,19 @@ and still need gameplay testing on those GPUs.
 
 ## Open the Linux launcher
 
-Download the **Guffy-Linux-x86_64** artifact from a successful
-[Actions run](https://github.com/14vrm/guffy/actions/workflows/ci.yml).
-Unzip it, extract the enclosed tar archive to preserve the executable
-permission and open the AppImage.
+Download the [AppImage](https://github.com/14vrm/guffy/releases/latest/download/Guffy-x86_64.AppImage)
+or follow the [Flatpak instructions](#flatpak). The
+[release page](https://github.com/14vrm/guffy/releases/latest) includes
+SHA-256 checksums for both downloads. See [Before you start](#before-you-start)
+for the tools needed to build the Proton runtime during first setup.
 
 ```bash
-tar -xzf Guffy-x86_64.tar.gz
+chmod +x Guffy-x86_64.AppImage
 ./Guffy-x86_64.AppImage
 ```
 
 If FUSE is unavailable, run `./Guffy-x86_64.AppImage --appimage-extract-and-run`.
-The UI opens without a Rust toolchain. The Linux CI package includes the
+The UI opens without a Rust toolchain. The Linux release includes the
 runtime source. Its first setup builds the Proton runtime locally and needs
 the tools listed below, including Linux DXC. A locally packaged release
 with the runtime included skips that build.
@@ -64,7 +65,7 @@ with the runtime included skips that build.
 
 ### Flatpak
 
-Download and unzip the **Guffy-Flatpak-x86_64** Actions artifact. Install
+Download the [Flatpak](https://github.com/14vrm/guffy/releases/latest/download/Guffy-x86_64.flatpak). Install
 the bundle in your software center or run these commands with Flathub
 configured for GNOME Platform 51.
 

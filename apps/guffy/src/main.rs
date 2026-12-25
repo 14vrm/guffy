@@ -17,6 +17,7 @@ USAGE:
                        [--vendor amd|nvidia|intel] [--device 0xID] [--vram MB]
     guffy check  [--warm] [--cache]
     guffy pipeline [--cap N] KEY...
+    guffy --version
     guffy help
 
 COMMANDS:
@@ -33,6 +34,10 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None | Some("help") | Some("-h") | Some("--help") => {
             print!("{HELP}");
+            ExitCode::SUCCESS
+        }
+        Some("--version" | "-V") => {
+            println!("Güffy {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         Some("doctor") => doctor(&args[1..]),

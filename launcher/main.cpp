@@ -714,6 +714,10 @@ static void icon(SDL_Window *win) {
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && (string(argv[1]) == "--version" || string(argv[1]) == "-V")) {
+    std::cout << "Güffy " GUFFY_VERSION "\n";
+    return 0;
+  }
   umask(077);
   if (!getenv("HOME"))
     return 1;
@@ -727,7 +731,7 @@ int main(int argc, char **argv) {
     return 1;
   }
   auto *win = SDL_CreateWindow(
-      "Güffy", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
+      "Güffy " GUFFY_VERSION, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1280, 720,
       SDL_WINDOW_RESIZABLE | (smoke ? SDL_WINDOW_HIDDEN : 0));
   if (!win)
     return 1;

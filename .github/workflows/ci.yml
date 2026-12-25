@@ -60,6 +60,7 @@ jobs:
       - name: Build and test the native launcher
         run: |
           GUFFY_FLATPAK=1 bash launcher/package.sh
+          test "$(target/launcher/guffy --version)" = "$(target/release/guffy --version)"
           bash tests/flatpak.sh
           bash tests/launcher.sh
           SDL_VIDEODRIVER=dummy target/Guffy-x86_64.AppImage --appimage-extract-and-run --smoke-test

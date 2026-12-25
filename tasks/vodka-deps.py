@@ -70,7 +70,7 @@ def install_inputs(inputs, dest):
 def prepare(tmp):
     if not (DEST / LEGACY).exists():
         vodka, legacy = tmp / "vodka", tmp / "legacy"
-        checkout("skuza-oss/vodka", VODKA, vodka, ["LICENSE", "third-party", "shaders"])
+        checkout("vruizz22/vodka", VODKA, vodka, ["LICENSE", "third-party", "shaders"])
         checkout("cgz12345/vodka-legacy", LEGACY, legacy,
                  ["tools/vodka077_candidate", "tools/prepare_vodka_shaders.py",
                   "larp/shaders/replace/no_ray_query.hlsli"])

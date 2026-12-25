@@ -37,6 +37,8 @@ and discards it at command boundaries.
 
 The streaming pool change uses the diagnosis in [Vodka issue 2950](https://github.com/skuza-oss/vodka/issues/2950#issuecomment-7841213730) with Güffy’s call redirection helper.
 
+Builds fetch the original Vodka 0.7.7 inputs from the [GPL fork at the same commit](https://github.com/vruizz22/vodka/tree/6a4f304a73eb96a7ba3504a956ec93f4d6527614). The combined input checksum is unchanged.
+
 The runtime derives from [Vodka](https://github.com/skuza-oss/vodka)
 and [Vodka Legacy](https://github.com/cgz12345/vodka-legacy), GPL-3.0-or-later.
 See [revisions and PRs](docs/vodka.md), [Legacy contributor credits](https://github.com/cgz12345/vodka-legacy/blob/89e7e3bd9da594239dbc4f1847b14e68c8edd8ed/README.md#license--credits)

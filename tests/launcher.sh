@@ -5,7 +5,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 export HOME="$dir/home"
-unset VICTORY_FRAME_RATE VICTORY_UPSCALER VICTORY_DISPLAY_MODE VICTORY_DATA_DIR VICTORY_GAME_DIR PROTONPATH
+unset VICTORY_LOG_FILE VICTORY_FRAME_RATE VICTORY_UPSCALER VICTORY_DISPLAY_MODE VICTORY_DATA_DIR VICTORY_GAME_DIR PROTONPATH
 app=$dir/app
 data="$dir/save data"
 game="$dir/game files"
@@ -26,6 +26,8 @@ if [[ $2 == wineboot ]];then mkdir -p "$WINEPREFIX/drive_c"; exit 0;fi
 [[ $4 == "$VICTORY_GAME_DIR\\game_scarlett_master.exe" ]]
 [[ $VICTORY_DATA_DIR == "Z:$expected" && ! -v VICTORY_FRAME_RATE && ! -v VICTORY_UPSCALER && ! -v VICTORY_DISPLAY_MODE ]]
 [[ $VICTORY_RESOLUTION == 1920x1080 && $VICTORY_VSYNC == 0 ]]
+[[ $VICTORY_LOG_FILE == "Z:$PWD/runtime.log" ]]
+echo "started $6" > runtime.log
 echo launched
 SH
 chmod +x "$proton/proton"
@@ -42,6 +44,8 @@ session setup
 session check
 session play | grep -q launched
 expected_console=series-x session play series-x | grep -q launched
+grep -Fx 'started series-s' "$root/runtime.previous.log"
+grep -Fx 'started series-x' "$root/runtime.log"
 if session check ps5; then exit 1;fi
 expect_status(){
   local status=0

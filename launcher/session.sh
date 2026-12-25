@@ -139,6 +139,15 @@ play)
   verify
   cd "$root"
   export VICTORY_GAME_DIR="Z:${game//\//\\}" SteamAppId=0 STEAM_COMPAT_APP_ID=0
+  # Wine may detach the runtime from the launcher's redirected stderr.
+  # The runtime writer replaces this file on start. Keep one comparison run.
+  if [[ -z ${VICTORY_LOG_FILE:-} ]]; then
+    if [[ -f runtime.log && ! -L runtime.log ]]; then
+      mv -fT runtime.log runtime.previous.log
+    fi
+    export VICTORY_LOG_FILE="Z:$root/runtime.log"
+  fi
+  printf 'Runtime log %s\nShader cache %s\n' "$VICTORY_LOG_FILE" "${VICTORY_CACHE_DIR:-default}"
   export VICTORY_RESOLUTION="$resolution"
   [[ $vsync == Default ]] || export VICTORY_VSYNC=$vsync
   if [[ -n $saves ]];then export VICTORY_DATA_DIR="Z:$saves";fi

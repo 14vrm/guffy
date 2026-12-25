@@ -45,7 +45,10 @@ with the runtime included skips that build.
    The system driver stays intact. Other GPUs skip the driver step.
    Supply an installed Proton folder or leave it blank for verified GE-Proton.
 5. After verification, choose **Play**. Open **View log** for setup or launch
-   errors. The log is replaced on the next setup or launch.
+   errors. The launcher log is replaced on the next setup or launch.
+   For shader preparation diagnostics, compare `runtime.log` with
+   `runtime.previous.log` in the selected launcher folder. A custom
+   `VICTORY_LOG_FILE` keeps its own location and bypasses rotation.
 
 
 ### Flatpak

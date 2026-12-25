@@ -55,9 +55,84 @@ impl Fonts {
     /// The character's outline from the first face that has it.
     pub(super) fn glyph(&self, character: char) -> Option<Glyph> {
         let from = |font: &Option<Font>| font.as_ref()?.glyph(character);
-        from(&self.letters).or_else(|| from(&self.signs))
+        from(&self.letters)
+            .or_else(|| from(&self.signs))
+            .or_else(|| key_symbol(character))
     }
 }
+
+// A minimal Proton prefix may have no font containing Backspace or Return.
+// Keep the keyboard layer available when swapping from controller prompts.
+// Coordinates are hundredths of an em, y up. Holes wind counterclockwise.
+fn key_symbol(character: char) -> Option<Glyph> {
+    fn polygon(points: &[[i32; 2]]) -> Contour<EmPoint> {
+        let scale = |[x, y]: [i32; 2]| [f64::from(x) / 100., f64::from(y) / 100.];
+        Contour {
+            start: scale(points[0]),
+            edges: points[1..]
+                .iter()
+                .chain(&points[..1])
+                .copied()
+                .map(scale)
+                .map(Edge::Line)
+                .collect(),
+        }
+    }
+    let contours = match character {
+        '⌫' => vec![
+            polygon(&[[3, 35], [29, 66], [101, 66], [101, 4], [29, 4]]),
+            polygon(&[[15, 35], [33, 13], [92, 13], [92, 57], [33, 57]]),
+            polygon(&[
+                [45, 46],
+                [51, 52],
+                [62, 41],
+                [73, 52],
+                [79, 46],
+                [68, 35],
+                [79, 24],
+                [73, 18],
+                [62, 29],
+                [51, 18],
+                [45, 24],
+                [56, 35],
+            ]),
+        ],
+        '↵' => vec![polygon(&[
+            [5, 28],
+            [32, 55],
+            [40, 47],
+            [27, 34],
+            [86, 34],
+            [86, 71],
+            [98, 71],
+            [98, 22],
+            [27, 22],
+            [40, 9],
+            [32, 1],
+        ])],
+        _ => return None,
+    };
+    Some(Glyph {
+        contours,
+        advance_ems: 1.05,
+    })
+}
+
+#[test]
+fn missing_symbol_fonts_still_give_closed_key_outlines() {
+    let fonts = Fonts {
+        letters: None,
+        signs: None,
+    };
+    for key in ['⌫', '↵'] {
+        let glyph = fonts.glyph(key).unwrap();
+        for contour in glyph.contours {
+            assert_eq!(contour.edges.last(), Some(&Edge::Line(contour.start)));
+        }
+    }
+    assert!(fonts.glyph('Z').is_none());
+}
+
 /// The size outlines are taken at.
 const EM_PIXELS: i32 = 1024;
 /// The largest outline taken.

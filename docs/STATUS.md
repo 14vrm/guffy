@@ -5,6 +5,14 @@ system. The player completed the first mission, landed the Dodo and
 loaded a copy of the subsequent Key Lento save. Other titles, GPUs and
 full playthroughs remain unverified.
 
+## Radeon profile coverage
+
+Synthetic PCI IDs exercise the planner for RX 6000, 7000 and 9000 cards
+and selected RDNA2 and RDNA3 APUs. Launcher tests simulate changing cards,
+refreshing the plan and launching through a test Proton command. They
+verify cache selection and setup behavior. They cannot establish driver
+stability, image quality or frame rates on those devices.
+
 ## RDNA1 driver transition
 
 A GE-Proton11-19 device probe on RX 5700 loaded the imported Mesa 26.3.1

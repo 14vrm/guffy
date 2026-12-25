@@ -12,6 +12,12 @@ first mission and loaded a save inside the Key Lento house. Interior lighting,
 reflections, save reliability and frame pacing still have known issues.
 [Check the tested hardware and limitations](docs/STATUS.md) before installing.
 
+**Radeon support** — RDNA1 requires the private patched driver. Supported
+RDNA2, RDNA3 and RDNA4 adapters use system RADV. After changing cards,
+run setup again if prompted. The new adapter gets its own shader cache.
+The newer profiles have [automated coverage](docs/STATUS.md#radeon-profile-coverage)
+and still need gameplay testing on those GPUs.
+
 ## Open the Linux launcher
 
 Download the **Guffy-Linux-x86_64** artifact from a successful

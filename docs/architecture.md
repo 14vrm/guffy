@@ -63,6 +63,14 @@ continues to query mesh shaders and barycentrics separately. Loading this
 ICD does not route D3D12 memory management through PengVIn's private ABI.
 See the [comparison](PENGVIN_COMPARISON.md).
 
+[Radeon generation detection](../crates/radeon.rs) is shared by the
+Linux planner and DXGI adapter policy. Recognized RDNA2–4 devices use
+system RADV and separate caches under `radv-<PCI device ID>`. The planner
+requests local buffer objects on discrete cards and the partial HiZ
+workaround on RDNA4. APUs keep the normal placement policy. Shader cache
+profile matching still requires compatible translator settings and
+capabilities. The glass prepass keeps its narrower list of tested IDs.
+
 The Linux planner chooses a profile from reported hardware. Proton and
 VKD3D-Proton determine which device the runtime actually sees. On systems
 with multiple GPUs, compare the host probe with the runtime adapter log.

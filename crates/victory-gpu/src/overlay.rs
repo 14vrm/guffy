@@ -17,9 +17,8 @@
 //! uploaded by its own worker, so a present only records the copy.
 
 pub mod advisor;
-mod font;
 mod ui;
-pub use ui::{MENU_ROWS, Tap, menu_tap};
+pub use ui::{MENU_ROWS, Tap, menu_hover, menu_tap};
 pub mod perf;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -231,8 +230,7 @@ pub(crate) fn shown() -> bool {
     SHOWN.load(Ordering::Acquire)
 }
 
-/// A cell of the grid before scaling: the smoothed glyph (10 x 18) and a
-/// pixel of space on either side and below it.
+/// Logical layout units for HUD columns and text height before ImGui scaling.
 const CELL_W: u32 = 12;
 const GLYPH_H: u32 = 18;
 /// Rows' heights before scaling, and the panel's margin.
@@ -323,6 +321,16 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 }
 
 impl OverlayPalette {
+    const GUFFY: Self = Self {
+        bg: [27, 26, 27],
+        bg_elevated: [36, 35, 36],
+        surface: [47, 45, 47],
+        surface_hover: [62, 59, 61],
+        fg: [251, 250, 251],
+        fg_muted: [187, 182, 185],
+        accent: [255, 187, 62],
+        ..Self::EMBER
+    };
     const EMBER: Self = Self {
         bg: [0x0c, 0x0b, 0x0a],
         bg_elevated: [0x14, 0x12, 0x10],
@@ -421,6 +429,7 @@ impl OverlayPalette {
 
     fn from_preset(name: &str) -> Option<Self> {
         match name.trim().to_ascii_lowercase().as_str() {
+            "guffy" => Some(Self::GUFFY),
             "ember" => Some(Self::EMBER),
             "obsidian" => Some(Self::OBSIDIAN),
             "paper" => Some(Self::PAPER),
@@ -483,7 +492,7 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::GUFFY)
     })
 }
 
@@ -581,11 +590,7 @@ pub(crate) struct Picture {
     pub(crate) pixels: Vec<[u8; 3]>,
 }
 
-/// Draws `panel` as `look` has it. An edge is its place before scaling
-/// times the look's scale, rounded to a pixel. A glyph's pixels are laid
-/// over the picture by how much of each of the picture's they cover, so
-/// text keeps its shape at a scale that is not whole; at a whole scale
-/// every pixel is covered wholly or not at all.
+/// Prepare the HUD graph and backgrounds, then draw the text with ImGui.
 fn raster(panel: &Panel, look: Look) -> Picture {
     let p = palette();
     let (w, h) = size(panel, &look);
@@ -729,59 +734,7 @@ fn raster(panel: &Panel, look: Look) -> Picture {
             p.accent,
         );
     }
-    if look.scale >= 0.8 {
-        return ui::hud(width, height, pixels, look, &texts);
-    }
-    for (column, top, big, text, colour) in texts {
-        for (i, c) in text.chars().enumerate() {
-            let column = column + i as u32 * big;
-            if column + big > u32::from(panel.columns) {
-                break;
-            }
-            if c == ' ' {
-                continue;
-            }
-            let glyph = font::glyph(c);
-            let left = look.margin + column * CELL_W + big;
-            // The picture's pixels for one of the glyph's.
-            let k = look.scale * big as f32;
-            let (x0, y0) = (px(left), px(top));
-            // Sampling below uses the rounded origin. Rounding the far
-            // edge separately can lose the final partial column or row.
-            let x1 = (x0 + (glyph[0].len() as f32 * k).ceil() as u32).min(width);
-            let y1 = (y0 + (GLYPH_H as f32 * k).ceil() as u32).min(height);
-            for y in y0..y1 {
-                let (v0, v1) = ((y - y0) as f32 / k, (y + 1 - y0) as f32 / k);
-                for x in x0..x1 {
-                    let (u0, u1) = ((x - x0) as f32 / k, (x + 1 - x0) as f32 / k);
-                    let mut cover = 0.0f32;
-                    for gy in (v0 as usize)..glyph.len().min(v1.ceil() as usize) {
-                        let tall = v1.min(gy as f32 + 1.0) - v0.max(gy as f32);
-                        for gx in (u0 as usize)..glyph[gy].len().min(u1.ceil() as usize) {
-                            if glyph[gy][gx] {
-                                cover += tall * (u1.min(gx as f32 + 1.0) - u0.max(gx as f32));
-                            }
-                        }
-                    }
-                    let cover = (cover / ((u1 - u0) * (v1 - v0))).clamp(0.0, 1.0);
-                    if cover > 0.0 {
-                        let at = (y * width + x) as usize;
-                        let under = pixels[at];
-                        pixels[at] = std::array::from_fn(|n| {
-                            (f32::from(under[n])
-                                + (f32::from(colour[n]) - f32::from(under[n])) * cover)
-                                .round() as u8
-                        });
-                    }
-                }
-            }
-        }
-    }
-    Picture {
-        width,
-        height,
-        pixels,
-    }
+    ui::hud(width, height, pixels, look, &texts)
 }
 
 /// How a back buffer's texel is laid out.
@@ -1852,7 +1805,7 @@ mod theme_tests {
     use super::*;
 
     #[test]
-    fn small_f9_glyphs_keep_the_last_partial_column() {
+    fn small_f9_text_is_visible_with_imgui() {
         let look = Look::corner(0.5625); // 75% at 96 DPI.
         let mut panel = Panel {
             columns: 5,
@@ -1868,11 +1821,12 @@ mod theme_tests {
             tone: Tone::Text,
         });
         let image = raster(&panel, look);
-        let x = look.px(look.margin + 2 * CELL_W + 1) + 5;
-        assert!((0..image.height).any(|y| {
+        let left = look.px(look.margin + 2 * CELL_W);
+        let right = look.px(look.margin + 3 * CELL_W);
+        assert!((0..image.height).any(|y| (left..right).any(|x| {
             let i = (y * image.width + x) as usize;
             image.pixels[i] != blank.pixels[i]
-        }));
+        })));
     }
 
     #[test]

@@ -17,100 +17,35 @@ struct Label {
     width: f32,
 }
 #[repr(C)]
-struct Card {
-    x: f32,
-    y: f32,
-    w: f32,
-    h: f32,
-    radius: f32,
-    color: u32,
+struct Cell {
+    text: *const u8,
+    length: u32,
+    row: u32,
+    column: u32,
+    selected: u32,
+    slider: f32,
 }
 unsafe extern "C" {
-    fn guffy_panel(
+    fn guffy_hover(x: f32, y: f32) -> i32;
+    fn guffy_hud(rgb: *mut u8, w: i32, h: i32, labels: *const Label, n: usize);
+    fn guffy_menu(
         rgb: *mut u8,
         w: i32,
         h: i32,
-        labels: *const Label,
+        cells: *const Cell,
         n: usize,
-        cards: *const Card,
-        count: usize,
-    );
+        k: f32,
+        rows: i32,
+        x: f32,
+        y: f32,
+    ) -> i32;
 }
-const W: f32 = 1200.;
+// One context shared by the present thread, F9 worker and game input poll.
+static LOCK: Mutex<()> = Mutex::new(());
+const W: f32 = 1440.;
 const H: f32 = 1024.;
-const STEP: f32 = 48.;
+const STEP: f32 = 46.;
 pub const MENU_ROWS: usize = 14;
-const WHITE: u32 = 0xfffaf9fb;
-const MUTED: u32 = 0xffc3baba;
-const GOLD: u32 = 0xff41bbff;
-const DARK: u32 = 0xff201b1c;
-const GREY: u32 = 0xff393335;
-
-#[derive(Default)]
-struct Canvas<'a> {
-    labels: Vec<Label>,
-    cards: Vec<Card>,
-    life: std::marker::PhantomData<&'a str>,
-}
-impl<'a> Canvas<'a> {
-    fn text(&mut self, s: &'a str, x: f32, y: f32, size: f32, width: f32, color: u32) {
-        self.labels.push(Label {
-            text: s.as_ptr(),
-            length: s.len() as u32,
-            color,
-            x,
-            y,
-            size,
-            width,
-        });
-    }
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, radius: f32, color: u32) {
-        self.cards.push(Card {
-            x,
-            y,
-            w,
-            h,
-            radius,
-            color,
-        });
-    }
-    fn finish(mut self, w: u32, h: u32, scale: f32, mut pixels: Vec<[u8; 3]>) -> Picture {
-        for l in &mut self.labels {
-            l.x *= scale;
-            l.y *= scale;
-            l.size *= scale;
-            l.width *= scale;
-        }
-        for c in &mut self.cards {
-            c.x *= scale;
-            c.y *= scale;
-            c.w *= scale;
-            c.h *= scale;
-            c.radius *= scale;
-        }
-        static LOCK: Mutex<()> = Mutex::new(());
-        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        assert_eq!(pixels.len(), w as usize * h as usize);
-        // SAFETY: all labels borrow live strings until the synchronous draw returns.
-        // The panel mutex serializes the private ImGui context across F9 and present.
-        unsafe {
-            guffy_panel(
-                pixels.as_mut_ptr().cast(),
-                w as i32,
-                h as i32,
-                self.labels.as_ptr(),
-                self.labels.len(),
-                self.cards.as_ptr(),
-                self.cards.len(),
-            )
-        };
-        Picture {
-            width: w,
-            height: h,
-            pixels,
-        }
-    }
-}
 
 pub(super) fn hud(
     w: u32,
@@ -119,32 +54,54 @@ pub(super) fn hud(
     look: super::Look,
     texts: &[(u32, u32, u32, &str, [u8; 3])],
 ) -> Picture {
-    let mut ui = Canvas::default();
-    for &(col, y, big, s, [r, g, b]) in texts {
-        ui.text(
-            s,
-            (look.margin + col * super::CELL_W) as f32,
-            y as f32,
-            19. * big as f32,
-            (s.chars().count() as u32 * big * super::CELL_W) as f32,
-            u32::from_le_bytes([r, g, b, 255]),
-        );
+    let k = look.scale;
+    let labels: Vec<_> = texts
+        .iter()
+        .map(|&(col, y, big, s, [r, g, b])| Label {
+            text: s.as_ptr(),
+            length: s.len() as u32,
+            color: u32::from_le_bytes([r, g, b, 255]),
+            x: (look.margin + col * super::CELL_W) as f32 * k,
+            y: y as f32 * k,
+            size: 19. * big as f32 * k,
+            width: (s.chars().count() as u32 * big * super::CELL_W) as f32 * k,
+        })
+        .collect();
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut pixels = pixels;
+    assert_eq!(pixels.len(), w as usize * h as usize);
+    // SAFETY: the synchronous renderer borrows labels and RGB storage under LOCK.
+    unsafe {
+        guffy_hud(
+            pixels.as_mut_ptr().cast(),
+            w as i32,
+            h as i32,
+            labels.as_ptr(),
+            labels.len(),
+        )
+    };
+    Picture {
+        width: w,
+        height: h,
+        pixels,
     }
-    ui.finish(w, h, look.scale, pixels)
 }
 
 fn geometry((w, h): (u32, u32)) -> (u32, u32, f32) {
     let scale = (w as f32 / W).min(h as f32 / H) * 0.96;
     ((W * scale) as u32, (H * scale) as u32, scale)
 }
-fn point(output: (u32, u32), p: [f32; 2]) -> [f32; 2] {
+fn dimensions(output: (u32, u32)) -> (u32, u32) {
     // Before the settings block settles, use the actual presented dimensions.
     let packed = OUTPUT.load(Ordering::Relaxed);
-    let output = if output.0 == 0 || output.1 == 0 {
+    if output.0 == 0 || output.1 == 0 {
         ((packed >> 32) as u32, packed as u32)
     } else {
         output
-    };
+    }
+}
+fn point(output: (u32, u32), p: [f32; 2]) -> [f32; 2] {
+    let output = dimensions(output);
     let (w, h, k) = geometry(output);
     [
         (p[0] * output.0 as f32 - ((output.0 - w) / 2) as f32) / k,
@@ -162,40 +119,103 @@ pub enum Tap {
     Back,
     Apply,
 }
-pub fn menu_tap(output: (u32, u32), p: [f32; 2]) -> Option<Tap> {
+fn widgets(
+    panel: &Panel,
+    output: (u32, u32),
+    pixels: Option<&mut [[u8; 3]]>,
+    pointer: [f32; 2],
+) -> i32 {
+    let (w, h, k) = geometry(output);
+    let mut cells = Vec::new();
+    for (row, r) in panel.rows.iter().enumerate() {
+        for (index, s) in r.spans.iter().enumerate() {
+            let (text, column, selected) = if row == 0 {
+                if index == 0 {
+                    continue;
+                }
+                (
+                    s.text.trim_matches(['[', ']', ' ']),
+                    (index - 1) as u32,
+                    s.tone == Tone::Value,
+                )
+            } else {
+                (
+                    s.text.as_str(),
+                    u32::from(s.column),
+                    matches!(r.band, Band::Selected | Band::Slider { selected: true, .. }),
+                )
+            };
+            cells.push(Cell {
+                text: text.as_ptr(),
+                length: text.len() as u32,
+                row: row as u32,
+                column,
+                selected: u32::from(selected),
+                slider: match r.band {
+                    Band::Slider { mark, .. } => f32::from(mark) / 65535.,
+                    _ => -1.,
+                },
+            });
+        }
+    }
+    let rgb = pixels.map_or(std::ptr::null_mut(), |buf| {
+        assert_eq!(buf.len(), w as usize * h as usize);
+        buf.as_mut_ptr().cast()
+    });
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: cells borrow the live panel. Null RGB requests only widget events.
+    unsafe {
+        guffy_menu(
+            rgb,
+            w as i32,
+            h as i32,
+            cells.as_ptr(),
+            cells.len(),
+            k,
+            MENU_ROWS as i32,
+            pointer[0],
+            pointer[1],
+        )
+    }
+}
+pub fn menu_hover(output: (u32, u32), p: [f32; 2]) -> Option<usize> {
     let [x, y] = point(output, p);
-    if (320.0..1176.).contains(&x) && (14.0..78.).contains(&y) {
-        return Some(Tap::Tab(((x - 320.) / 214.) as usize));
+    let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: rendered widget bounds are read under the same lock as writes.
+    usize::try_from(unsafe { guffy_hover(x, y) }).ok()
+}
+pub fn menu_tap(output: (u32, u32), p: [f32; 2]) -> Option<Tap> {
+    let slot = &super::SLOTS[super::Place::Middle as usize];
+    let guard = slot.panel.lock().unwrap_or_else(|e| e.into_inner());
+    tap(&guard.as_ref()?.1, output, p)
+}
+fn tap(panel: &Panel, output: (u32, u32), p: [f32; 2]) -> Option<Tap> {
+    let output = dimensions(output);
+    if output.0 == 0 || output.1 == 0 {
+        return None;
     }
-    if (24.0..1176.).contains(&x) && (136.0..808.).contains(&y) {
-        return Some(Tap::Row(((y - 136.) / STEP) as usize));
+    match widgets(panel, output, None, point(output, p)) {
+        id @ 0..=3 => Some(Tap::Tab(id as usize)),
+        id @ 10..=23 => Some(Tap::Row((id - 10) as usize)),
+        30 => Some(Tap::Up),
+        31 => Some(Tap::Down),
+        32 => Some(Tap::Left),
+        33 => Some(Tap::Right),
+        34 => Some(Tap::Back),
+        35 => Some(Tap::Apply),
+        _ => None,
     }
-    if (24.0..1176.).contains(&x) && (948.0..1012.).contains(&y) {
-        return Some(
-            [
-                Tap::Up,
-                Tap::Down,
-                Tap::Left,
-                Tap::Right,
-                Tap::Back,
-                Tap::Apply,
-            ]
-            .into_iter()
-            .nth(((x - 24.) / 192.) as usize)?,
-        );
-    }
-    None
 }
 pub(super) fn slider(panel: &Panel, output: (u32, u32), p: [f32; 2], drag: bool) -> Option<f32> {
     let [x, y] = point(output, p);
     for (i, r) in panel.rows.iter().skip(4).take(MENU_ROWS).enumerate() {
         if let Band::Slider { start, end, .. } = r.band {
-            let top = 136. + STEP * i as f32;
+            let top = 137. + STEP * i as f32;
             if drag || (top..top + STEP).contains(&y) {
-                if !drag && (952.0..1064.).contains(&x) {
+                if !drag && (1146.0..1260.).contains(&x) {
                     return Some(60.);
                 }
-                return Some(start as f32 + ((x - 554.) / 366.) * f32::from(end - start));
+                return Some(start as f32 + ((x - 853.) / 254.) * f32::from(end - start));
             }
         }
     }
@@ -207,120 +227,38 @@ pub(super) fn menu(panel: &Panel, output: (u32, u32)) -> Picture {
         (u64::from(output.0) << 32) | u64::from(output.1),
         Ordering::Relaxed,
     );
-    let (w, h, k) = geometry(output);
-    let mut ui = Canvas::default();
-    ui.rect(0., 0., 600., 5., 0., 0xffc634de);
-    ui.rect(600., 0., 600., 5., 0., GOLD);
-    ui.text("Settings", 32., 22., 42., 260., WHITE);
-    for (i, tab) in panel.rows[0].spans.iter().skip(1).enumerate() {
-        let x = 320. + 214. * i as f32;
-        let active = tab.tone == Tone::Value;
-        ui.rect(x, 17., 206., 56., 12., if active { GOLD } else { GREY });
-        ui.text(
-            tab.text.trim_matches(['[', ']', ' ']),
-            x + 24.,
-            31.,
-            26.,
-            160.,
-            if active { DARK } else { WHITE },
-        );
+    let (w, h, _) = geometry(output);
+    let mut pixels = vec![[27, 26, 27]; (w * h) as usize];
+    widgets(panel, output, Some(&mut pixels), [0.; 2]);
+    Picture {
+        width: w,
+        height: h,
+        pixels,
     }
-    for (i, r) in panel.rows[1..3].iter().enumerate() {
-        for s in &r.spans {
-            ui.text(
-                &s.text,
-                32. + s.column as f32 * 14.5,
-                82. + 23. * i as f32,
-                20.,
-                if s.column > 60 { 130. } else { 950. },
-                MUTED,
-            );
-        }
-    }
-    for (i, r) in panel.rows.iter().skip(4).take(MENU_ROWS).enumerate() {
-        if r.spans.is_empty() {
-            continue;
-        }
-        let y = 136. + STEP * i as f32;
-        let active = matches!(r.band, Band::Selected | Band::Slider { selected: true, .. });
-        ui.rect(
-            24.,
-            y,
-            1152.,
-            45.,
-            9.,
-            if active { 0xff473444 } else { 0xff2a2526 },
-        );
-        if active {
-            ui.rect(24., y + 4., 5., 37., 2., GOLD);
-        }
-        if let Band::Slider { mark, .. } = r.band {
-            ui.rect(554., y + 20., 366., 6., 3., MUTED);
-            let at = 366. * f32::from(mark) / 65535.;
-            ui.rect(554., y + 20., at, 6., 3., GOLD);
-            ui.rect(544. + at, y + 13., 20., 20., 10., WHITE);
-        }
-        for s in &r.spans {
-            let (x, width, c) = match s.column {
-                0..=20 => (48., 385., WHITE),
-                21..=59 => (
-                    450.,
-                    if matches!(r.band, Band::Slider { .. }) {
-                        98.
-                    } else {
-                        480.
-                    },
-                    GOLD,
-                ),
-                60..=69 => (956., 176., MUTED),
-                _ => (1090., 80., MUTED),
-            };
-            ui.text(&s.text, x, y + 10., 24., width, c);
-        }
-    }
-    for (i, r) in panel.rows.iter().skip(5 + MENU_ROWS).take(5).enumerate() {
-        for s in &r.spans {
-            ui.text(
-                &s.text,
-                40.,
-                816. + 21. * i as f32,
-                20.,
-                1110.,
-                if i < 2 { WHITE } else { MUTED },
-            );
-        }
-    }
-    for (i, label) in [
-        "Up",
-        "Down",
-        "<  Previous",
-        "Next  >",
-        "Back / Esc",
-        "OK / Enter",
-    ]
-    .iter()
-    .enumerate()
-    {
-        let x = 24. + 192. * i as f32;
-        ui.rect(x, 948., 184., 60., 12., if i == 5 { GOLD } else { GREY });
-        ui.text(
-            label,
-            x + 28.,
-            965.,
-            25.,
-            144.,
-            if i == 5 { DARK } else { WHITE },
-        );
-    }
-    ui.finish(w, h, k, vec![[28, 27, 32]; (w * h) as usize])
 }
 
 #[test]
 fn touch_matches_scaled_panel() {
+    use super::{Row, Span};
+    let mut rows = vec![
+        Row {
+            band: Band::Plain,
+            spans: vec![Span {
+                column: 1,
+                text: "value".into(),
+                tone: Tone::Value
+            }]
+        };
+        26
+    ];
+    let copy = rows[1].spans[0].clone();
+    rows[0].spans.resize(5, copy);
+    let panel = Panel { columns: 76, rows };
     for output in [(1280, 720), (1920, 1080), (2560, 1440)] {
         let (w, h, k) = geometry(output);
         let hit = |x: f32, y: f32| {
-            menu_tap(
+            tap(
+                &panel,
                 output,
                 [
                     (((output.0 - w) / 2) as f32 + x * k) / output.0 as f32,
@@ -328,10 +266,12 @@ fn touch_matches_scaled_panel() {
                 ],
             )
         };
-        assert_eq!(hit(1120., 32.), Some(Tap::Tab(3)));
-        assert_eq!(hit(45., 800.), Some(Tap::Row(13)));
-        assert_eq!(hit(1100., 978.), Some(Tap::Apply));
+        assert_eq!(hit(132., 390.), Some(Tap::Tab(3)));
+        assert_eq!(hit(422., 765.), Some(Tap::Row(13)));
+        assert_eq!(hit(1290., 970.), Some(Tap::Apply));
         assert_eq!(hit(500., 900.), None);
+        assert_eq!(hit(99., 970.), Some(Tap::Up));
+        assert_eq!(hit(1050., 970.), Some(Tap::Back));
     }
 }
 
@@ -368,8 +308,8 @@ fn imgui_slider_hit_testing_and_rendering() {
     for output in [(1280, 720), (1920, 1080), (3440, 1440)] {
         let (w, h, k) = geometry(output);
         let p = [
-            (((output.0 - w) / 2) as f32 + 920. * k) / output.0 as f32,
-            (((output.1 - h) / 2) as f32 + 159. * k) / output.1 as f32,
+            (((output.0 - w) / 2) as f32 + 1107. * k) / output.0 as f32,
+            (((output.1 - h) / 2) as f32 + 160. * k) / output.1 as f32,
         ];
         assert!((slider(&panel, output, p, false).unwrap() - 57.).abs() < 0.001);
         assert_eq!(slider(&panel, output, [p[0], 0.], false), None);
@@ -379,8 +319,8 @@ fn imgui_slider_hit_testing_and_rendering() {
         );
         let picture = menu(&panel, output);
         assert_eq!(
-            picture.pixels[((159. * k) as u32 * w + (920. * k) as u32) as usize],
-            [251, 249, 250]
+            picture.pixels[((160. * k) as u32 * w + (1107. * k) as u32) as usize],
+            [251, 250, 251]
         );
         assert!(
             picture

@@ -18,6 +18,7 @@ fn main() {
     inputs::ensure();
     println!("cargo:rerun-if-changed=../../tasks/imgui.sh");
     println!("cargo:rerun-if-changed=src/overlay/imgui.cpp");
+    println!("cargo:rerun-if-changed=../../launcher/theme.h");
     let dep = Command::new("bash")
         .arg("../../tasks/imgui.sh")
         .output()

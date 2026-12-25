@@ -1,7 +1,7 @@
-#include "imgui.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 #include "imgui_stdlib.h"
+#include "theme.h"
 #include <SDL.h>
 #include <algorithm>
 #include <array>
@@ -72,10 +72,7 @@ static void applyProfile(Overrides &values, size_t n) {
     if (!o.preset[n].empty())
       values[o.key] = o.preset[n];
 }
-static const auto black = IM_COL32(24, 23, 24, 255),
-                  white = IM_COL32(251, 250, 251, 255),
-                  muted = IM_COL32(187, 182, 185, 255),
-                  gold = IM_COL32(255, 187, 62, 255);
+using namespace guffy;
 static float k;
 static ImFont *normal, *hero;
 static ImVec2 xy(float x, float y) { return {x * k, y * k}; }
@@ -491,7 +488,7 @@ struct App {
     float x = (width - 1160) / 2, y = (height - 650) / 2;
     SetNextWindowPos(xy(x, y));
     SetNextWindowSize(xy(1160, 650));
-    PushStyleColor(ImGuiCol_WindowBg, IM_COL32(27, 26, 27, 255));
+    PushStyleColor(ImGuiCol_WindowBg, guffy::panel);
     Begin("Settings", nullptr,
           ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
               ImGuiWindowFlags_NoSavedSettings);
@@ -505,8 +502,7 @@ struct App {
     int i = 0;
     for (auto title :
          {"Game files", "Display", "Graphics", "Local saves", "Advanced"}) {
-      if (button(28, 106 + 61 * i, 215, 52, title,
-                 page == i ? IM_COL32(47, 45, 47, 255) : 0,
+      if (button(28, 106 + 61 * i, 215, 52, title, page == i ? guffy::field : 0,
                  page == i ? white : muted)) {
         page = i;
         message.clear();
@@ -628,7 +624,7 @@ struct App {
   void draw(float w, float h) {
     poll();
     auto *d = GetBackgroundDrawList();
-    auto a = IM_COL32(216, 25, 215, 255), b = IM_COL32(235, 104, 143, 255);
+    auto a = pink, b = coral;
     d->AddRectFilledMultiColor({0, 0}, xy(w, h * .46f), a, a, b, b);
     d->AddRectFilledMultiColor(xy(0, h * .46f), xy(w, h * .81f), b, b, gold,
                                gold);

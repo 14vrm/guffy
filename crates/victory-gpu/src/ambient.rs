@@ -669,7 +669,7 @@ fn make(
     };
     let stable = std::env::var("VICTORY_AMBIENT_STABLE").as_deref() == Ok("1");
     let tint = std::env::var("VICTORY_AMBIENT_TINTED_FILL").as_deref() == Ok("1");
-    let use_dxil = crate::host::on_wine()
+    let use_dxil = crate::vendor::wine_runtime()
         && turn_hold_def.is_empty()
         && hold() == 0.45
         && floor_level() == 0.15;
@@ -798,7 +798,7 @@ fn make(
         None
     };
     let raise = pipeline("RAISE", s!("raise"))?;
-    let raise_without_depth = if victory_shader::emit::host_is_amd()
+    let raise_without_depth = if crate::vendor::radeon_translation()
         && victory_shader::emit::mesh_emulation()
         && !crate::rt::on()
     {
@@ -1379,7 +1379,7 @@ static DIFFUSE_DEPTH_FREE: AtomicU64 = AtomicU64::new(0);
 pub(crate) fn note_diffuse(role: Role, recorded: bool) {
     use AtomicOrdering::Relaxed;
     if crate::rt::on()
-        || !victory_shader::emit::host_is_amd()
+        || !crate::vendor::radeon_translation()
         || !victory_shader::emit::mesh_emulation()
         || !matches!(role, Role::Resolve | Role::Radiance)
     {
@@ -1412,7 +1412,7 @@ pub(crate) fn resolve_without_depth(
     size: [u32; 2],
 ) -> bool {
     if crate::rt::on()
-        || !victory_shader::emit::host_is_amd()
+        || !crate::vendor::radeon_translation()
         || !victory_shader::emit::mesh_emulation()
     {
         return false;

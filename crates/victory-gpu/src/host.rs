@@ -3567,14 +3567,14 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         if let Some(max) = wave {
             let requested = std::env::var("VICTORY_HOST_MAX_WAVE").ok();
             let effective = effective_host_max_wave(o1.WaveLaneCountMin, max, requested.as_deref());
-            victory_shader::emit::set_host_wave_range(o1.WaveLaneCountMin, effective);
+            crate::vendor::publish_wave_range(o1.WaveLaneCountMin, effective);
             if victory_shader::emit::host_wave64_only() {
                 tracing::info!(
                     "Wave64-only adapter: partition physical waves into logical 32-lane waves for console Wave32 shaders"
                 );
             }
         }
-        let is_amd = desc.VendorId == 0x1002;
+        let is_amd = crate::vendor::is_radeon_adapter(desc.VendorId);
         let no_mesh = mesh_shaders_supported(&device) == Some(false);
         let no_barycentrics = barycentrics_supported(&device) == Some(false);
         if is_amd && no_mesh {
@@ -3588,9 +3588,10 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
                 .as_deref()
                 == Some("1");
         victory_shader::emit::set_emulate_barycentrics(emulate);
-        victory_shader::emit::set_ps_keep_waterfall_default(
-            is_amd && !on_wine() && no_barycentrics,
-        );
+        victory_shader::emit::set_ps_keep_waterfall_default(crate::vendor::keep_waterfall(
+            desc.VendorId,
+            no_barycentrics,
+        ));
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -3809,7 +3810,7 @@ fn require_ray_queries(device: &ID3D12Device) -> windows::core::Result<()> {
             "the host device lacks ray tracing and VICTORY_ALLOW_NO_RT=0",
         ));
     }
-    victory_shader::emit::sites::set_host_no_rt(no_rt);
+    crate::vendor::publish_no_ray_queries(no_rt);
     tracing::info!(
         ?tier,
         no_rt,
@@ -11500,7 +11501,7 @@ pub fn mesh_shader_support(device: &ID3D12Device) -> Option<bool> {
 
 impl Host {
     pub(crate) fn is_amd(&self) -> bool {
-        self.vendor_id == Some(0x1002)
+        self.vendor_id.is_some_and(crate::vendor::is_radeon_adapter)
     }
 
     /// Whether the host runs mesh shaders at shader model 6.6 (translated

@@ -2751,7 +2751,7 @@ fn drop_unbuilt() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         drop_unbuilt_for(
-            victory_shader::emit::host_is_amd(),
+            crate::vendor::radeon_translation(),
             victory_shader::emit::sites::host_no_rt(),
             std::env::var("VICTORY_DROP_UNBUILT_RT").ok().as_deref(),
         )
@@ -5174,7 +5174,7 @@ fn rdna2_refit_probe() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = rdna2_refit_probe_requested(
-            victory_shader::emit::host_is_rdna2(),
+            crate::vendor::rdna2_translation(),
             victory_shader::emit::sites::host_no_rt(),
             std::env::var("VICTORY_AMD_RT_REBUILD").ok().as_deref(),
         );

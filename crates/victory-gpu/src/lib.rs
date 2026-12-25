@@ -167,7 +167,7 @@ pub use host::{
 };
 /// Whether the process runs under Wine, including Proton.
 pub fn runs_under_wine() -> bool {
-    host::on_wine()
+    vendor::wine_runtime()
 }
 pub use hostmem::title_wc_heap;
 pub use titleviews::title_memory_view;

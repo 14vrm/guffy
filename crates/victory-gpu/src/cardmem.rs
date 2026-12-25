@@ -1982,7 +1982,7 @@ pub(crate) fn pack_copies() -> bool {
             *BY_CARD.get_or_init(|| {
                 packs_on(
                     crate::host::host().is_some_and(|h| h.is_amd()),
-                    crate::host::on_wine(),
+                    crate::vendor::wine_runtime(),
                     f.budget,
                 )
             })

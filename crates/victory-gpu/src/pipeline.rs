@@ -1809,7 +1809,7 @@ pub fn left_out_on_amd(hash: &str) -> bool {
 pub fn worker_builder() -> std::thread::Builder {
     let builder = std::thread::Builder::new();
     let mb = worker_stack_mb(
-        crate::host::on_wine(),
+        crate::vendor::wine_runtime(),
         std::env::var("VICTORY_WORKER_STACK_MB").ok().as_deref(),
     );
     if mb == 0 {

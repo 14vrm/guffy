@@ -436,7 +436,7 @@ fn legacy_translation_settings(float_bits: u32, wave32: bool, wave64_only: bool)
     // known once the host is made, as it is now.
     hash.update(&[
         u8::from(wave32),
-        u8::from(victory_shader::emit::host_is_rdna2()),
+        u8::from(crate::vendor::rdna2_translation()),
         u8::from(wave64_only),
         u8::from(emit::global_mesh_emulation()),
         u8::from(victory_shader::emit::no_barycentrics()),
@@ -454,8 +454,8 @@ fn legacy_translation_settings(float_bits: u32, wave32: bool, wave64_only: bool)
     hash.update(&float_bits.to_le_bytes());
     // And whether the host is NVIDIA's, whose graphics stages read user
     // data at rows the driver cannot know (`victory_shader::emit::USER_ZERO`).
-    hash.update(&[u8::from(victory_shader::emit::host_nvidia())]);
-    if victory_shader::emit::host_is_amd() {
+    hash.update(&[u8::from(crate::vendor::nvidia_translation())]);
+    if crate::vendor::radeon_translation() {
         hash.update(b"AMD_SAFE_DESCRIPTOR_JOINS\0");
     }
     // So are the switches a translation reads: without them here a
@@ -558,7 +558,7 @@ fn screen_probe_compat_requested(value: Option<&str>) -> bool {
 
 fn screen_probe_compat_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    victory_shader::emit::host_is_amd()
+    crate::vendor::radeon_translation()
         && victory_shader::emit::sites::host_no_rt()
         && *ENABLED.get_or_init(|| {
             screen_probe_compat_requested(

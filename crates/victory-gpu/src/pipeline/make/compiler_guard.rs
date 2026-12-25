@@ -104,7 +104,7 @@ fn install() -> Option<Guard> {
             })
             .ok()?
     };
-    if unsafe { adapter.GetDesc1().ok()? }.VendorId != 0x1002 {
+    if !crate::vendor::is_radeon_adapter(unsafe { adapter.GetDesc1().ok()? }.VendorId) {
         return None;
     }
     let mut image: MODULEINFO = unsafe { std::mem::zeroed() };

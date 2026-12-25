@@ -515,7 +515,7 @@ pub(crate) fn indexed_unpack_enabled() -> bool {
             std::env::var("VICTORY_MESH_EMU_INDEXED").ok().as_deref(),
             batch_enabled(),
             compact_enabled(),
-            crate::host::on_wine(),
+            crate::vendor::wine_runtime(),
         )
     })
 }
@@ -530,7 +530,7 @@ pub(crate) fn fused_index_enabled() -> bool {
         fused_index_enabled_for(
             std::env::var("VICTORY_MESH_EMU_INDEXED").ok().as_deref(),
             batch_enabled(),
-            crate::host::on_wine(),
+            crate::vendor::wine_runtime(),
             std::env::var_os("VICTORY_MESH_EMU_CLEAR").is_some_and(|v| v == "1"),
         )
     })
@@ -670,7 +670,7 @@ pub(crate) fn fast_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         let value = std::env::var("VICTORY_MESH_FAST").ok();
-        let amd = victory_shader::emit::host_is_amd();
+        let amd = crate::vendor::radeon_translation();
         let wave64 = victory_shader::emit::host_wave64_only();
         let dedicated = if amd && wave64 {
             host().map_or(0, |h| h.adapter_memory())
@@ -680,7 +680,7 @@ pub(crate) fn fast_enabled() -> bool {
         let auto = gcn_fast_default(amd, wave64, dedicated);
         let enabled = fast_enabled_for(
             value.as_deref(),
-            crate::host::on_wine(),
+            crate::vendor::wine_runtime(),
             std::env::var_os("VICTORY_MESH_EMU_CLEAR").is_some_and(|v| v == "1"),
             auto,
         );

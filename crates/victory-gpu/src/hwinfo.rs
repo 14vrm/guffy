@@ -104,7 +104,7 @@ fn ram_bytes() -> u64 {
 
 #[cfg(windows)]
 fn os() -> Os {
-    if crate::host::on_wine() {
+    if crate::vendor::wine_runtime() {
         return if std::env::var("SteamDeck").is_ok_and(|v| v.trim() == "1") { Os::SteamDeck } else { Os::Proton };
     }
     #[repr(C)]

@@ -5,6 +5,9 @@ use std::sync::{LazyLock, OnceLock};
 
 use victory_shader::emit;
 
+#[path = "../../radeon.rs"]
+mod radeon;
+
 pub(crate) const AMD: u32 = 0x1002;
 pub(crate) const NVIDIA: u32 = 0x10de;
 const INTEL: u32 = 0x8086;
@@ -51,13 +54,11 @@ pub(crate) enum GpuFamily {
 impl GpuFamily {
     fn detect(vendor: Vendor, device: u32, name: &str) -> Self {
         match vendor {
-            Vendor::Amd => match device {
-                // Only the reported Navi 31-33 IDs are known safe for glass.
-                // The RX 7600M XT (73F0) sits inside an older Navi range.
-                0x744C | 0x747E | 0x73F0 | 0x7480 | 0x7483 | 0x7499 | 0x749F => Self::Rdna3,
-                0x7550 | 0x7590 => Self::Rdna4,
-                id if emit::rdna2_device(id) => Self::Rdna2,
-                _ => Self::Other,
+            Vendor::Amd => match radeon::generation(device) {
+                Some(radeon::Generation::Rdna2) => Self::Rdna2,
+                Some(radeon::Generation::Rdna3) => Self::Rdna3,
+                Some(radeon::Generation::Rdna4) => Self::Rdna4,
+                None => Self::Other,
             },
             Vendor::Nvidia if blackwell(name) => Self::NvidiaBlackwell,
             _ => Self::Other,
@@ -247,7 +248,11 @@ impl HostPolicy {
             journal_startup_psos: amd && wine,
             static_sampler_order_nvidia: native_nvidia,
             adaptive_driver_cache: native_nvidia,
-            skip_amd_glass_prepass: amd && !glass.unwrap_or(family == GpuFamily::Rdna3),
+            skip_amd_glass_prepass: amd
+                && !glass.unwrap_or(matches!(
+                    device_id,
+                    0x744C | 0x747E | 0x73F0 | 0x7480 | 0x7483 | 0x7499 | 0x749F
+                )),
             glass_setting,
             compiler_guard: cfg!(all(windows, target_env = "msvc", target_arch = "x86_64"))
                 && compiler_guard(amd, wine, setting("VICTORY_COMPILER_GUARD").as_deref()),
@@ -646,6 +651,24 @@ mod tests {
     }
 
     #[test]
+    fn radeon_translation_keeps_glass_allowlist_separate() {
+        for (id, family) in [
+            (0x163f, GpuFamily::Rdna2),
+            (0x1681, GpuFamily::Rdna2),
+            (0x15bf, GpuFamily::Rdna3),
+            (0x1586, GpuFamily::Rdna3),
+            (0x7590, GpuFamily::Rdna4),
+        ] {
+            let policy = defaults(AMD, id, true);
+            assert_eq!(policy.family, family);
+            assert!(policy.translation_supported && policy.skip_amd_glass_prepass);
+        }
+        for id in [0x731f, 0x7408, 0x74a1, 0x7551] {
+            assert!(!defaults(AMD, id, true).translation_supported);
+        }
+    }
+
+    #[test]
     fn glass_prepass_defaults_to_known_rdna3_devices() {
         for id in [0x744C, 0x747E, 0x73F0, 0x7480, 0x7483, 0x7499, 0x749F] {
             assert!(
@@ -740,7 +763,9 @@ mod tests {
         }
         for id in 0..=0xffff {
             let family = GpuFamily::detect(Vendor::Amd, id, "");
-            assert_eq!(family == Rdna2, emit::rdna2_device(id), "{id:#06x}");
+            // The shader helper specifically identifies discrete RX 6000 cards.
+            let apu = matches!(id, 0x163f | 0x1435 | 0x1506 | 0x1681 | 0x164e);
+            assert_eq!(family == Rdna2, emit::rdna2_device(id) || apu, "{id:#06x}");
             assert_eq!(family == Rdna4, matches!(id, 0x7550 | 0x7590), "{id:#06x}");
         }
     }

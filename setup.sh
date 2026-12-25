@@ -167,6 +167,10 @@ if grep -q '^export VK_DRIVER_FILES=' "$RUNTIME/guffy.env"; then
   info "verified the isolated RDNA1 driver"
 elif [[ -n "$RADV_ICD" ]]; then
   die "--radv-icd requires a detected RDNA1 adapter"
+elif grep -q '^export GUFFY_RADV_DEVICE=' "$RUNTIME/guffy.env"; then
+  ( . "$RUNTIME/guffy.env"
+    mkdir -p "$MESA_SHADER_CACHE_DIR" "$VKD3D_SHADER_CACHE_PATH" "$DXVK_LOG_PATH" "$DXVK_STATE_CACHE_PATH" "${VICTORY_CACHE_DIR#Z:}"
+  )
 fi
 
 MAX_MAP="$(cat /proc/sys/vm/max_map_count 2>/dev/null || echo 0)"

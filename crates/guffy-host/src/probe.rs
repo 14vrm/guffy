@@ -175,7 +175,7 @@ mod tests {
         let r = probe_from(&f.0);
         assert_eq!(r.vendor, Vendor::Amd);
         assert_eq!(r.device, 0x7550);
-        assert_eq!(r.amd_family, AmdFamily::Rdna2Plus);
+        assert_eq!(r.amd_family, AmdFamily::Rdna4);
         assert_eq!(r.vram_mb, 16368);
         assert_eq!(r.gpu_name.as_deref(), Some("Navi 48"));
         assert_eq!(r.max_map_count, Some(1_048_576));

@@ -8,6 +8,9 @@
 //! than refusing the pipeline, so a mesh pipeline must be refused before it
 //! reaches the driver.
 
+#[path = "../../radeon.rs"]
+mod radeon;
+
 /// PCI vendor ids we care about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Vendor {
@@ -47,8 +50,9 @@ pub enum AmdFamily {
     Gcn,
     /// gfx10.1: Navi 10/12/14.
     Rdna1,
-    /// gfx10.3 and newer: RDNA2/3/4, where RADV exposes mesh shaders.
-    Rdna2Plus,
+    Rdna2,
+    Rdna3,
+    Rdna4,
     /// An AMD id we do not classify; treated as RDNA2+ for mesh purposes,
     /// matching the driver's feature query rather than a guess.
     Unknown,
@@ -64,9 +68,8 @@ pub fn amd_mesh_refusal_family(device: u16) -> Option<&'static str> {
     match device {
         // Vega 10 (gfx900), Vega 12 (gfx904), Vega 20 (gfx906).
         0x6860..=0x687f | 0x69a0..=0x69af | 0x66a0..=0x66af => Some("gfx9 (Vega)"),
-        // Vega APUs: Raven Ridge, Picasso, Renoir, Lucienne, Cezanne,
-        // Van Gogh, Mendocino (gfx902/gfx909/gfx90c/gfx1033).
-        0x15d8 | 0x15dd | 0x1636 | 0x1638 | 0x163f | 0x164c | 0x1506 => Some("gfx9 APU"),
+        // Vega APUs: Raven Ridge, Picasso, Renoir, Lucienne, Cezanne.
+        0x15d8 | 0x15dd | 0x1636 | 0x1638 | 0x164c => Some("gfx9 APU"),
         // Navi 10/12/14 (gfx1010-1012): pipelines create, but the driver
         // does not advertise VK_EXT_mesh_shader.
         0x7310..=0x731f | 0x7340..=0x734f | 0x7360..=0x736f => Some("gfx10.1 (RDNA1)"),
@@ -79,14 +82,11 @@ pub fn amd_family(device: u16) -> AmdFamily {
         Some("gfx9 (Vega)") | Some("gfx9 APU") => AmdFamily::Gcn,
         Some("gfx10.1 (RDNA1)") => AmdFamily::Rdna1,
         Some(_) => AmdFamily::Unknown,
-        None => match device {
-            // A few well-known ids, for a readable report. Policy does not
-            // depend on the distinction between RDNA2, 3 and 4.
-            0x73bf => AmdFamily::Rdna2Plus, // Navi 21
-            // RX 7000 ids, also listed in libdrm's amdgpu.ids.
-            0x744c | 0x747e | 0x7480 => AmdFamily::Rdna2Plus, // Navi 31/32/33
-            0x7550 => AmdFamily::Rdna2Plus,                   // Navi 48 (RX 9070 XT)
-            _ => AmdFamily::Unknown,
+        None => match radeon::generation(device.into()) {
+            Some(radeon::Generation::Rdna2) => AmdFamily::Rdna2,
+            Some(radeon::Generation::Rdna3) => AmdFamily::Rdna3,
+            Some(radeon::Generation::Rdna4) => AmdFamily::Rdna4,
+            None => AmdFamily::Unknown,
         },
     }
 }
@@ -101,7 +101,11 @@ pub fn max_wave_lanes(vendor: Vendor, amd: AmdFamily) -> u32 {
     match vendor {
         Vendor::Amd => match amd {
             AmdFamily::Gcn => 64,
-            AmdFamily::Rdna1 | AmdFamily::Rdna2Plus | AmdFamily::Unknown => 64,
+            AmdFamily::Rdna1
+            | AmdFamily::Rdna2
+            | AmdFamily::Rdna3
+            | AmdFamily::Rdna4
+            | AmdFamily::Unknown => 64,
         },
         // Ampere/Ada/Blackwell execute 32-wide; two warps can be fused by the
         // compiler, but a wave64 intrinsic is not native.
@@ -167,7 +171,7 @@ mod tests {
     #[test]
     fn wave64_is_native_on_amd_and_emulated_elsewhere() {
         assert_eq!(max_wave_lanes(Vendor::Amd, AmdFamily::Gcn), 64);
-        assert_eq!(max_wave_lanes(Vendor::Amd, AmdFamily::Rdna2Plus), 64);
+        assert_eq!(max_wave_lanes(Vendor::Amd, AmdFamily::Rdna3), 64);
         assert!(needs_wave64_emulation(Vendor::Nvidia, AmdFamily::Unknown));
         assert!(needs_wave64_emulation(Vendor::Intel, AmdFamily::Unknown));
         assert!(!needs_wave64_emulation(Vendor::Amd, AmdFamily::Rdna1));
@@ -177,10 +181,10 @@ mod tests {
     fn family_classification() {
         assert_eq!(amd_family(0x687f), AmdFamily::Gcn);
         assert_eq!(amd_family(0x731f), AmdFamily::Rdna1);
-        assert_eq!(amd_family(0x7550), AmdFamily::Rdna2Plus);
-        assert_eq!(amd_family(0x744c), AmdFamily::Rdna2Plus);
-        assert_eq!(amd_family(0x747e), AmdFamily::Rdna2Plus);
-        assert_eq!(amd_family(0x7480), AmdFamily::Rdna2Plus);
+        assert_eq!(amd_family(0x7550), AmdFamily::Rdna4);
+        assert_eq!(amd_family(0x744c), AmdFamily::Rdna3);
+        assert_eq!(amd_family(0x747e), AmdFamily::Rdna3);
+        assert_eq!(amd_family(0x7480), AmdFamily::Rdna3);
         assert_eq!(Vendor::from_pci(0x1002), Vendor::Amd);
         assert_eq!(Vendor::from_pci(0x10de), Vendor::Nvidia);
         assert_eq!(Vendor::from_pci(0x1234), Vendor::Other(0x1234));

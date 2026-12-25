@@ -52,6 +52,16 @@ expect_status(){
   session check || status=$?
   [[ $status == "$1" ]] || { echo "Expected $1, got $status"; exit 1; }
 }
+for test_device in 0x73bf 0x747e 0x7550; do
+  export test_device
+  if [[ $test_device != 0x73bf ]]; then
+    expect_status 1
+    session setup
+  fi
+  expect_status 0
+  [[ -d $root/cache/radv-${test_device#0x}/victory ]]
+  session play | grep -q launched
+done
 # A source-only update needs a runtime build, never a RADV patch.
 echo next > "$app/launcher/version"
 mv "$app/bin/victory.exe" "$app/bin/old"

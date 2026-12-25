@@ -139,7 +139,9 @@ fn amd_family_label(f: AmdFamily) -> &'static str {
     match f {
         AmdFamily::Gcn => "gfx9",
         AmdFamily::Rdna1 => "gfx10.1",
-        AmdFamily::Rdna2Plus => "gfx10.3+",
+        AmdFamily::Rdna2 => "gfx10.3",
+        AmdFamily::Rdna3 => "gfx11",
+        AmdFamily::Rdna4 => "gfx12",
         AmdFamily::Unknown => "unknown AMD",
     }
 }
@@ -196,6 +198,17 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
         put!("VK_DRIVER_FILES", format!("{private}/driver/radeon.json"));
         put!("VICTORY_CACHE_DIR", format!("Z:{private}/victory"));
         private
+    } else if vendor == Vendor::Amd
+        && matches!(
+            profile.amd_family,
+            AmdFamily::Rdna2 | AmdFamily::Rdna3 | AmdFamily::Rdna4
+        )
+    {
+        // Do not reuse a different adapter's VKD3D or driver cache on GPU swaps.
+        let adapter = format!("{cache}/radv-{:04x}", profile.device);
+        put!("GUFFY_RADV_DEVICE", format!("{:04x}", profile.device));
+        put!("VICTORY_CACHE_DIR", format!("Z:{adapter}/victory"));
+        adapter
     } else {
         cache
     };
@@ -263,7 +276,16 @@ pub fn build(profile: &HostReport, cache_root: &Path, proton: bool) -> TuningPla
             put!("AMD_VULKAN_ICD", "RADV");
             // Graphics pipeline library: a slower first compile, much less
             // stutter once the cache is warm.
-            put!("RADV_PERFTEST", "gpl");
+            // PengVIn Driver::env. Keep local BOs off shared-memory APUs.
+            let discrete =
+                matches!(profile.device, 0x73a0..=0x73ff | 0x7420..=0x749f | 0x7550 | 0x7590);
+            put!(
+                "RADV_PERFTEST",
+                if discrete { "gpl,localbos" } else { "gpl" }
+            );
+            if profile.amd_family == AmdFamily::Rdna4 {
+                put!("radv_gfx12_hiz_wa", "partial");
+            }
             if budget.texture_mb < profile.vram_mb * 7 / 10 {
                 // Do not park uploads in host-visible memory on cards that
                 // are already tight; vkd3d-proton honours this.
@@ -432,7 +454,7 @@ mod tests {
                 .map(|(_, v)| v.as_str())
         };
         assert_eq!(get("AMD_VULKAN_ICD"), Some("RADV"));
-        assert_eq!(get("RADV_PERFTEST"), Some("gpl"));
+        assert_eq!(get("RADV_PERFTEST"), Some("gpl,localbos"));
         assert_eq!(get("GUFFY_MESH_PIPELINES"), Some("1"));
         assert_eq!(get("GUFFY_WAVE64"), Some("native"));
         assert!(!get("VKD3D_CONFIG").is_some_and(|v| v.contains("no_upload_hvv")));
@@ -521,6 +543,41 @@ mod tests {
     }
 
     #[test]
+    fn newer_radeons_use_adapter_caches_and_system_radv() {
+        for (id, family, discrete) in [
+            (0x73df, AmdFamily::Rdna2, true),
+            (0x163f, AmdFamily::Rdna2, false),
+            (0x1506, AmdFamily::Rdna2, false),
+            (0x73f0, AmdFamily::Rdna3, true),
+            (0x15bf, AmdFamily::Rdna3, false),
+            (0x7590, AmdFamily::Rdna4, true),
+        ] {
+            let plan = plan_for_ids(0x1002, id, 8192, Path::new("/cache"));
+            let get = |key: &str| {
+                plan.env
+                    .iter()
+                    .find(|(k, _)| k == key)
+                    .map(|(_, v)| v.as_str())
+            };
+            assert_eq!(plan.profile.amd_family, family);
+            assert_eq!(get("GUFFY_MESH_PIPELINES"), Some("1"));
+            assert_eq!(get("VK_DRIVER_FILES"), None);
+            assert_eq!(
+                get("RADV_PERFTEST"),
+                Some(if discrete { "gpl,localbos" } else { "gpl" })
+            );
+            assert_eq!(
+                get("radv_gfx12_hiz_wa"),
+                (family == AmdFamily::Rdna4).then_some("partial")
+            );
+            assert_eq!(
+                get("VICTORY_CACHE_DIR").unwrap(),
+                format!("Z:/cache/radv-{id:04x}/victory")
+            );
+        }
+    }
+
+    #[test]
     fn a_vega_plan_refuses_mesh_and_lowers_vram_uploads() {
         let plan = plan_for_ids(0x1002, 0x687f, 8192, Path::new("/tmp/bs"));
         let get = |k: &str| {
@@ -557,7 +614,12 @@ mod tests {
         );
 
         let roomy = plan_for_ids(0x1002, 0x7550, 16384, Path::new("/tmp/bs"));
-        assert!(!roomy.env.iter().any(|(k, _)| k.starts_with("VICTORY_")));
+        assert!(
+            !roomy
+                .env
+                .iter()
+                .any(|(k, _)| k.starts_with("VICTORY_") && k != "VICTORY_CACHE_DIR")
+        );
     }
 
     #[test]

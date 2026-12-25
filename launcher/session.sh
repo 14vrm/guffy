@@ -65,6 +65,9 @@ verify(){
     fail 'Refresh the GPU plan.'
   fi
   [[ -x $exe && -f $stamp && -f $GUFFY_RUNTIME/prefix.env ]] || fail 'Run setup to prepare this installation.'
+  # A GPU swap can change tuning and cache location without changing the ICD.
+  [[ $(grep '^export GUFFY_RADV_DEVICE=' <<<"$plan" || :) == "$(grep '^export GUFFY_RADV_DEVICE=' "$GUFFY_RUNTIME/guffy.env" || :)" ]] ||
+    fail 'Refresh the GPU plan for the selected adapter.'
   source "$GUFFY_RUNTIME/guffy.env"
   source "$GUFFY_RUNTIME/prefix.env"
   [[ -x $PROTONPATH/proton && -d $WINEPREFIX && $WINEPREFIX -ef "$prefix/pfx" ]] || fail 'Proton or its prefix is missing.'

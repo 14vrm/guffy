@@ -26,13 +26,15 @@ A setup stamp ties the runtime to the package revision and installation
 paths. The helper checks the host plan and Proton prefix before enabling
 Play and checks them again on launch. It does not install system drivers.
 
-The in-game renderer builds Dear ImGui draw lists from the settings model.
-[The CPU backend](../crates/victory-gpu/src/overlay/imgui.cpp) composites
-the atlas into cached RGB panels. The normal D3D12 upload, HDR conversion
-and resource retirement paths remain in use. Compact HUDs below 80 percent
-scale retain bitmap text. Window events publish normalized coordinates.
-The game input poll resolves taps against the same panel geometry used
-for display and calls the existing menu actions.
+The F10 settings panel uses Dear ImGui buttons, selectable rows and a
+slider. It shares [the launcher palette](../launcher/theme.h). The
+[CPU backend](../crates/victory-gpu/src/overlay/imgui.cpp) composites
+the ImGui font atlas at every HUD scale and caches the resulting RGB
+panels. It retains the D3D12 upload, HDR conversion and retirement paths.
+The window thread forwards pointer events to the input poll. ImGui hit
+tests use the same widgets as rendering. Mouse hover reads cached row
+bounds so movement inside a row does not rerender the panel. The settings
+model handles editing, cancellation and persistence for all input devices.
 
 ## From setup to launch
 

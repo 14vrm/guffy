@@ -94,13 +94,19 @@ The save data folder determines which settings file you see.
 
 ### In-game controls
 
-Open settings with **F10** or tap the top-right corner on a touchscreen
-that provides Windows pointer events or touch-tagged mouse events under
-Proton. Tap a tab, then a setting. Use **Previous** and **Next** to change
-a value, **OK** to confirm and **Back** to cancel or close. **Up** and
-**Down** scroll through options. Keyboard and gamepad navigation remain
-available. **F9** toggles performance statistics. Choose the game default
-in the launcher for settings you want to control in-game.
+Press **F10** to open the Dear ImGui settings menu. On a touchscreen,
+tap the top-right corner. Touch requires pointer events or touch-tagged
+mouse events under Proton.
+
+- **Mouse** — Hover to highlight a row. Scroll to browse. Click a setting
+  to edit it, then turn the wheel to change the value. Click the same row
+  again or choose **Confirm** to save. Right-click to cancel or go back.
+  Drag the first-person field of view slider and release to save.
+- **Touch** — Tap a category or setting. Use **Up** and **Down** to browse,
+  **Previous** and **Next** to change a value, then **Confirm** or **Back**.
+- **Keyboard and controller** — Use arrows or the D-pad to navigate,
+  Enter or A to select, and Esc or B to cancel. **F9** toggles performance
+  statistics.
 
 ### Build the launcher locally
 

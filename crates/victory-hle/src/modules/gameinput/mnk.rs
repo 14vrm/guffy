@@ -3550,6 +3550,33 @@ pub(crate) fn window_message(
         }
         PAD_CURSOR_HIDDEN.store(false, Relaxed);
     }
+    if menu_open() && !REBIND_CAPTURING.load(Acquire) {
+        match message {
+            wm::WM_SETCURSOR if (lparam & 0xffff) as u32 == wm::HTCLIENT => {
+                // SAFETY: set the shared system cursor on the window thread.
+                unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
+                return Some(1);
+            }
+            wm::WM_MOUSEWHEEL => {
+                crate::settings::mouse_wheel((wparam >> 16) as i16);
+                return Some(0);
+            }
+            wm::WM_MOUSEMOVE | wm::WM_MOUSEHWHEEL => return Some(0),
+            wm::WM_RBUTTONDOWN => {
+                note_button(message, wparam);
+                crate::settings::mouse_back();
+                return Some(0);
+            }
+            wm::WM_LBUTTONDOWN => {
+                note_button(message, wparam);
+            }
+            _ if button_message(message, wparam).is_some() => {
+                note_button(message, wparam);
+                return Some(0);
+            }
+            _ => {}
+        }
+    }
     if matches!(message, wm::WM_POINTERDOWN | wm::WM_LBUTTONDOWN) {
         use windows_sys::Win32::Foundation::{POINT, RECT};
         let mut rect = RECT::default();

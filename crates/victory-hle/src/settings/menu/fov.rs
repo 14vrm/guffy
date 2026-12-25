@@ -100,7 +100,7 @@ pub(super) fn adjust(s: &mut State, o: usize, index: usize, act: u32) {
     }
 }
 
-fn cursor() -> Option<[f32; 2]> {
+pub(super) fn cursor() -> Option<[f32; 2]> {
     let mut pid = 0;
     let mut point = POINT::default();
     let mut rect = RECT::default();
@@ -132,9 +132,7 @@ pub(super) fn mouse(s: &mut State) -> bool {
     let Some(slider) = &mut s.menu.slider else {
         return false;
     };
-    if !mnk::enabled() {
-        return false;
-    }
+
     // Read the held bit of the primary button, never the press latch.
     let down = mnk::os_button_down(1);
     let held = std::mem::replace(&mut slider.held, down);

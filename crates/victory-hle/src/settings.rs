@@ -28,7 +28,7 @@
 
 mod file;
 mod menu;
-pub(crate) use menu::touch;
+pub(crate) use menu::{mouse_back, mouse_wheel, touch};
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

@@ -164,6 +164,7 @@ struct CloseHold {
 #[derive(Default)]
 pub(super) struct Menu {
     open: bool,
+    pointer: Option<[f32; 2]>,
     page: usize,
     /// Per page: the option the cursor is on and the first one shown.
     cursor: [usize; PAGE_COUNT],
@@ -321,6 +322,87 @@ fn poll_with_pad_ids(
 // The window thread only publishes input. The game poll owns all menu state.
 static TOUCH_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static TOUCH: std::sync::Mutex<Option<[f32; 2]>> = std::sync::Mutex::new(None);
+// The window thread accumulates fractional wheel deltas. Only the game
+// input poll changes settings, even on a high-rate mouse.
+static WHEEL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static MOUSE_BACK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn mouse_wheel(delta: i16) {
+    WHEEL.fetch_add(i32::from(delta), std::sync::atomic::Ordering::Relaxed);
+}
+pub(crate) fn mouse_back() {
+    MOUSE_BACK.store(true, std::sync::atomic::Ordering::Release);
+}
+fn scroll(s: &mut State, steps: i32) {
+    if s.menu.edit.is_some() {
+        for _ in 0..steps.unsigned_abs().min(8) {
+            act_on(s, if steps > 0 { RIGHT } else { LEFT });
+        }
+        return;
+    }
+    let page = s.menu.page;
+    let length = if page == CONTROLS_PAGE {
+        control_rows(s).len()
+    } else {
+        on_page(s, page).len()
+    };
+    let top = s.menu.top[page];
+    let next = top
+        .saturating_add_signed(-(steps as isize) * 3)
+        .min(length.saturating_sub(VISIBLE));
+    let slot = s.menu.cursor[page].saturating_sub(top);
+    s.menu.top[page] = next;
+    s.menu.cursor[page] = (next + slot).min(length.saturating_sub(1));
+    s.menu.note = None;
+}
+fn mouse(s: &mut State) -> bool {
+    use std::sync::atomic::Ordering;
+    if MOUSE_BACK.swap(false, Ordering::AcqRel) {
+        act_on(s, BACK);
+        return true;
+    }
+    if fov::mouse(s) {
+        return true;
+    }
+    let steps = WHEEL
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+            (v.unsigned_abs() >= 120).then_some(v % 120)
+        })
+        .unwrap_or_default()
+        / 120;
+    if steps != 0 {
+        scroll(s, steps);
+        return true;
+    }
+    let p = fov::cursor();
+    if s.menu.pointer == p {
+        return false;
+    }
+    s.menu.pointer = p;
+    if s.menu.edit.is_some() {
+        return false;
+    }
+    let Some(p) = p else { return false };
+    let output = super::RUN_OUTPUT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .size;
+    let Some(slot) = overlay::menu_hover(output, p) else {
+        return false;
+    };
+    let page = s.menu.page;
+    let at = s.menu.top[page] + slot;
+    let len = if page == CONTROLS_PAGE {
+        control_rows(s).len()
+    } else {
+        on_page(s, page).len()
+    };
+    if at >= len || s.menu.cursor[page] == at {
+        return false;
+    }
+    s.menu.cursor[page] = at;
+    s.menu.note = None;
+    true
+}
 pub(crate) fn touch(p: [f32; 2]) {
     *TOUCH.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
     TOUCH_PENDING.store(true, std::sync::atomic::Ordering::Release);
@@ -359,7 +441,7 @@ fn tap(s: &mut State, p: [f32; 2]) {
             }
             if s.menu.slider.as_ref().is_some_and(|v| v.row == at)
                 && let Some(column) = overlay::menu_slider_column(output, p, false)
-                && fov::drag(s, column, false)
+                && fov::drag(s, column, mnk::os_button_down(1))
             {
                 return;
             }
@@ -398,6 +480,9 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             close_with(s, TOGGLE);
         } else {
+            s.menu.pointer = fov::cursor();
+            WHEEL.store(0, std::sync::atomic::Ordering::Relaxed);
+            MOUSE_BACK.store(false, std::sync::atomic::Ordering::Relaxed);
             s.menu.open = true;
             s.menu.swallow = None;
             show(s);
@@ -519,7 +604,7 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         if s.menu.open {
             show(s);
         }
-    } else if fov::mouse(s) || s.menu.limiter_seen != advisor::generation() {
+    } else if (mouse(s) || s.menu.limiter_seen != advisor::generation()) && s.menu.open {
         // The `Limiter:` row follows the advisor's samples (twice a
         // second at most, only when its text changed).
         show(s);
@@ -1448,6 +1533,27 @@ mod tests {
         let mut s = open_menu();
         s.opts = crate::settings::options(&s.path, &s.file);
         s
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_without_wrapping_or_committing() {
+        let mut s = menu_with_options();
+        s.menu.page = UNTESTED_PAGE;
+        let count = on_page(&s, UNTESTED_PAGE).len();
+        s.menu.cursor[UNTESTED_PAGE] = 4;
+        scroll(&mut s, -1);
+        assert_eq!(s.menu.top[UNTESTED_PAGE], 3);
+        assert_eq!(s.menu.cursor[UNTESTED_PAGE], 7);
+        scroll(&mut s, -100);
+        assert_eq!(s.menu.top[UNTESTED_PAGE], count - VISIBLE);
+        scroll(&mut s, 100);
+        assert_eq!(s.menu.top[UNTESTED_PAGE], 0);
+        act_on(&mut s, CONFIRM);
+        let old = s.menu.edit.unwrap();
+        scroll(&mut s, 1);
+        assert_ne!(s.menu.edit, Some(old));
+        act_on(&mut s, BACK);
+        assert!(s.menu.edit.is_none());
     }
 
     #[test]
